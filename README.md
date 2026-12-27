@@ -13,6 +13,13 @@ Luciole is Ozzlo's independent Windows overlay for Final Fantasy XIV, with a com
 - Adjustable overlay, minimized badge, keyboard shortcuts, animated sprites and a cache panel.
 - English on first launch, 100 interface languages and flag selection. Some translations are machine-assisted and not native-speaker reviewed.
 
+## Download and quick start (Windows x64)
+
+1. Download **Luciole-1.0.0-Windows-x64.zip** from [Releases](https://github.com/julienlegac/Luciole/releases), not the automatically generated source archive.
+2. Extract the entire ZIP into its own folder. Install [Python 3.13 x64 with Tkinter](https://www.python.org/downloads/windows/) and [.NET 8 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) if they are missing.
+3. Double-click `Setup.cmd` once. Read the warning, then explicitly confirm if you want to retrieve the public game catalog data and the official Deucalion 1.5.1 DLL. The DLL is verified against the pinned SHA-256. No game is launched during setup.
+4. Double-click `Luciole.cmd` to open the app. You do not need ACT or the .NET SDK for the Windows release.
+
 ## Setup from source (Windows x64)
 
 Requirements: [Python 3.13 for Windows](https://www.python.org/downloads/windows/) with Tkinter, and the [.NET 8 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) for building the collector. Install from their official sites. The .NET 8 runtime is required to run an already-built collector.
@@ -25,7 +32,7 @@ Requirements: [Python 3.13 for Windows](https://www.python.org/downloads/windows
    dotnet build collector/src/Collector.csproj --configuration Release --output collector/bin
    ```
 
-3. Obtain Deucalion 1.5.1 separately from its [official release](https://github.com/ff14wed/deucalion/releases/tag/1.5.1). Luciole neither distributes nor automatically downloads the DLL. Verify the SHA-256 of the upstream file before placing it in `collector/bin/deucalion-1.5.1.dll`:
+3. Obtain Deucalion 1.5.1 separately from its [official release](https://github.com/ff14wed/deucalion/releases/tag/1.5.1). The DLL is not redistributed; the optional Windows Setup.cmd downloads it only after explicit consent. Verify the SHA-256 of the upstream file before placing it in `collector/bin/deucalion-1.5.1.dll`:
 
    ```
    4ac5d10790baa319027108cb1aecfa74c4f8d0423464a31642b186fe507ca9b8
@@ -67,6 +74,13 @@ Luciole est un overlay Windows indépendant pour Final Fantasy XIV qui réunit u
 - Fenêtre ajustable, miniature, raccourcis, sprites et gestion du cache.
 - Anglais au premier lancement, 100 langues et drapeaux. Certaines traductions automatiques n'ont pas été relues par un locuteur natif.
 
+### Téléchargement et installation rapide (Windows x64)
+
+1. Télécharger **Luciole-1.0.0-Windows-x64.zip** depuis les [Releases](https://github.com/julienlegac/Luciole/releases), et non l'archive des sources générée automatiquement.
+2. Extraire entièrement le ZIP dans un dossier. Installer [Python 3.13 x64 avec Tkinter](https://www.python.org/downloads/windows/) et le [runtime .NET 8 x64](https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0) s'ils manquent.
+3. Double-cliquer sur `Setup.cmd` une fois. Lire l'avertissement et confirmer explicitement le téléchargement des catalogues publics et de la DLL officielle Deucalion 1.5.1, vérifiée par SHA-256. Aucun jeu n'est lancé durant cette configuration.
+4. Double-cliquer sur `Luciole.cmd` pour ouvrir l'application. ACT et le SDK .NET ne sont pas nécessaires pour le ZIP Windows.
+
 ### Installation depuis les sources (Windows x64)
 
 Installer [Python 3.13](https://www.python.org/downloads/windows/) avec Tkinter et le [SDK .NET 8](https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0) depuis les sites officiels. Le runtime .NET 8 permet d'exécuter un collecteur déjà compilé.
@@ -79,7 +93,7 @@ Installer [Python 3.13](https://www.python.org/downloads/windows/) avec Tkinter 
    dotnet build collector/src/Collector.csproj --configuration Release --output collector/bin
    ```
 
-3. Récupérer Deucalion 1.5.1 séparément depuis sa [publication officielle](https://github.com/ff14wed/deucalion/releases/tag/1.5.1). Vérifier le SHA-256 indiqué dans la section anglaise avant de déposer la DLL dans `collector/bin/deucalion-1.5.1.dll`. Luciole ne redistribue ni ne télécharge automatiquement cette DLL. La version du jeu est vérifiée.
+3. Récupérer Deucalion 1.5.1 séparément depuis sa [publication officielle](https://github.com/ff14wed/deucalion/releases/tag/1.5.1). Vérifier le SHA-256 indiqué dans la section anglaise avant de déposer la DLL dans `collector/bin/deucalion-1.5.1.dll`. La DLL n'est pas redistribuée ; le Setup.cmd du ZIP Windows la télécharge uniquement après confirmation explicite. La version du jeu est vérifiée.
 4. Vérifier les prérequis sans lancer Luciole avec `Luciole.cmd --check`, puis double-cliquer sur `Luciole.cmd` pour ouvrir l'application.
 
 Les catalogues sont générés localement à partir des CSV de référence ; ils ne sont pas inclus dans le dépôt et ne relèvent pas de sa licence GPL.

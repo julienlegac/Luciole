@@ -30,7 +30,7 @@ goto :failed
 echo .NET 8 Runtime x64 is required. See README.md.
 goto :failed
 :setup_missing
-echo Luciole is not prepared yet. Follow the build instructions in README.md.
+echo Luciole is not prepared yet. Run Setup.cmd, or follow README.md if building from source.
 :failed
 if /i not "%~1"=="--check" pause
 exit /b 1

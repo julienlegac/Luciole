@@ -1,0 +1,99 @@
+"""One-time, opt-in preparation of the Windows release. No game is launched."""
+# SPDX-License-Identifier: GPL-3.0-only
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import sys
+import urllib.request
+
+from build_catalogs import DATA_REF, build
+
+ROOT = Path(__file__).resolve().parents[1]
+COLLECTOR = ROOT / "collector" / "bin"
+DLL = COLLECTOR / "deucalion-1.5.1.dll"
+URL = "https://github.com/ff14wed/deucalion/releases/download/1.5.1/deucalion.dll"
+SHA256 = "4ac5d10790baa319027108cb1aecfa74c4f8d0423464a31642b186fe507ca9b8"
+CATALOGS = ("actions", "item_jobs", "collectable_ids", "zones", "monsters",
+            "game_names_en", "game_names_fr", "game_names_de", "game_names_ja")
+
+def valid_dll(path: Path = DLL) -> bool:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest() == SHA256
+    except OSError:
+        return False
+
+def valid_catalogs(root: Path = ROOT / "engine") -> bool:
+    try:
+        for name in CATALOGS:
+            with gzip.open(root / (name + ".json.gz"), "rt", encoding="utf-8") as handle:
+                value = json.load(handle)
+            if not isinstance(value, (dict, list)) or not value:
+                return False
+            if name == "item_jobs" and (not isinstance(value, dict) or not value.get("jobs")):
+                return False
+            if name.startswith("game_names_") and (not isinstance(value, dict) or not all(value.get(k) for k in ("zones", "actions", "npc"))):
+                return False
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+def download_dll(path: Path = DLL) -> None:
+    req = urllib.request.Request(URL, headers={"User-Agent": "Luciole-setup/1.0"})
+    with urllib.request.urlopen(req, timeout=60) as response:
+        data = response.read(16 * 1024 * 1024 + 1)
+    if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != SHA256:
+        raise ValueError("Deucalion checksum mismatch. No file was installed.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".download")
+    temp.write_bytes(data)
+    temp.replace(path)
+
+def main() -> int:
+    if "--check" in sys.argv:
+        return 0 if valid_dll() and valid_catalogs() and (COLLECTOR / "DottyDeucalionCollector.exe").is_file() else 1
+    print("LUCIOLE 1.0.0 - One-time setup / Configuration initiale")
+    print()
+    print("WARNING: Square Enix does not authorize third-party tools. Using Luciole may result in account penalties.")
+    print("ATTENTION : Square Enix n'autorise pas les outils tiers. Des sanctions sur le compte sont possibles.")
+    print("Official notice / Avis officiel:")
+    print("https://fr.finalfantasyxiv.com/lodestone/topics/detail/db4c60cfe917201c4cf8c03e82102503ae5d3b34")
+    print()
+    print("Setup downloads public catalog CSVs and the official Deucalion 1.5.1 DLL, verifies its SHA-256,")
+    print("and prepares local files. It does not launch FFXIV or Luciole.")
+    print("La configuration telecharge les CSV publics et la DLL officielle Deucalion 1.5.1, verifie son SHA-256,")
+    print("puis prepare les fichiers locaux. Elle ne lance ni FFXIV ni Luciole.")
+    if not (COLLECTOR / "DottyDeucalionCollector.exe").is_file():
+        print("Collector missing. Download the Windows release ZIP (not Source code.zip), or build from source.")
+        print("Collecteur absent. Telecharger le ZIP Windows, pas l'archive Source code, ou compiler le projet.")
+        return 1
+    try:
+        answer = input("Continue / Continuer [y/o/N]? ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return 1
+    if answer not in ("y", "yes", "o", "oui"):
+        print("Cancelled / Annule.")
+        return 1
+    try:
+        if not valid_catalogs():
+            print("Preparing game catalogs / Preparation des catalogues...")
+            build(DATA_REF, ROOT / "engine")
+            if not valid_catalogs():
+                raise ValueError("Catalog validation failed")
+        if not valid_dll():
+            print("Downloading Deucalion from its official GitHub release...")
+            download_dll()
+        if not valid_dll():
+            raise ValueError("Deucalion checksum mismatch")
+    except (OSError, ValueError) as error:
+        print("Setup failed / Echec :", error)
+        return 1
+    print()
+    print("Setup complete. Start Luciole.cmd after installing the .NET 8 runtime.")
+    print("Configuration terminee. Lance Luciole.cmd apres avoir installe le runtime .NET 8.")
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
