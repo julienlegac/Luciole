@@ -1,0 +1,2629 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Ozzlo
+from __future__ import annotations
+import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string
+from pathlib import Path
+from dataclasses import dataclass, field
+import tkinter as tk
+import importlib.machinery, importlib.util, subprocess, threading, urllib.request, re, sqlite3, uuid, webbrowser, queue
+
+JOBS = {1:"GLA",2:"PGL",3:"MRD",4:"LNC",5:"ARC",6:"CNJ",7:"THM",19:"PLD",20:"MNK",21:"WAR",22:"DRG",23:"BRD",24:"WHM",25:"BLM",26:"ACN",27:"SMN",28:"SCH",29:"ROG",30:"NIN",31:"MCH",32:"DRK",33:"AST",34:"SAM",35:"RDM",36:"BLU",37:"GNB",38:"DNC",39:"RPR",40:"SGE",41:"VPR",42:"PCT"}
+TANKS = {1,3,19,21,32,37}
+HEALS = {6,24,28,33,40}
+COLORS={"DPS":"#ee727d","TANK":"#6daffb","HEAL":"#73ddae","COMP":"#edc66c"}
+def role(job): return "TANK" if job in TANKS else "HEAL" if job in HEALS else "DPS"
+def hx(x): return int(x or "0",16)
+def player(x): return len(x)==8 and x.startswith("1")
+def timestamp(x): return dt.datetime.fromisoformat(x).timestamp()
+def amount(x):
+    v=hx(x)
+    return (v>>16)+((v&255)*65536 if v&0x4000 else 0)
+
+# Tiny original job-inspired pixel sprites; drawn from a 24 x 26 pixel grid.
+# No game assets, memory reads, or external image downloads.
+PIXEL_JOBS={
+    "WAIT":("#62638d","#d3c4ff","#8d573b","cap","none","coat"),
+    "PLD":("#486a8f","#dcecff","#eacb8c","helmet","swordshield","plate"),
+    "WAR":("#9b493c","#f2aa66","#584031","horns","axe","plate"),
+    "DRK":("#302d45","#b85083","#171826","darkhelm","greatsword","plate"),
+    "GNB":("#374a68","#c8c0a3","#bda26f","cap","gunblade","coat"),
+    "WHM":("#e2e8e5","#d45c73","#d3b49b","hood","staff","robe"),
+    "SCH":("#375c4d","#dbc680","#8a522e","glasses","book","coat"),
+    "AST":("#4e3b78","#f0c65e","#bb835c","tiara","globe","robe"),
+    "SGE":("#426b9a","#c8f6ff","#8d9cb8","visor","noulith","coat"),
+    "MNK":("#c38537","#ffe4a0","#533c28","band","fists","coat"),
+    "DRG":("#454578","#ae8eea","#283049","dragon","spear","plate"),
+    "NIN":("#263743","#8ab4a5","#323244","mask","daggers","coat"),
+    "SAM":("#8e3947","#e8e1c9","#332431","straw","katana","robe"),
+    "RPR":("#283a46","#8de8d0","#342738","hood","scythe","coat"),
+    "VPR":("#435f46","#d9d3a6","#b98c67","band","twinblade","coat"),
+    "BRD":("#426d47","#e9ce76","#b57547","feather","bow","coat"),
+    "MCH":("#325d70","#e6bb73","#a47558","goggles","gun","coat"),
+    "DNC":("#954d73","#fcc498","#65415d","tiara","chakram","robe"),
+    "BLM":("#3d3158","#d2a3f1","#19191e","magehat","staff","robe"),
+    "SMN":("#527b49","#e2d772","#b9a468","summon","book","coat"),
+    "RDM":("#9a3547","#eee4dc","#7d402f","redhat","rapier","coat"),
+    "PCT":("#557ba2","#ef96c1","#b88b60","beret","brush","coat"),
+    "BLU":("#35599a","#e9c764","#594478","mask","staff","robe"),
+    "CRP":("#986d45","#e9c28a","#68472b","band","saw","apron"),
+    "BSM":("#555963","#e1a15e","#453126","band","hammer","apron"),
+    "ARM":("#50677b","#bdc9ca","#59403a","goggles","tongs","apron"),
+    "GSM":("#a28550","#f2da8a","#4a3435","glasses","pliers","apron"),
+    "LTW":("#79513b","#cab68c","#75513c","cap","knife","apron"),
+    "WVR":("#80517f","#eac6c3","#7e4f43","beret","needle","apron"),
+    "ALC":("#4e8575","#c9e6d3","#725139","glasses","flask","coat"),
+    "CUL":("#ded9cc","#bd544f","#775243","chef","pan","apron"),
+    "MIN":("#6f6470","#d9a14b","#503c36","miner","pickaxe","coat"),
+    "BTN":("#55794c","#d5c88c","#805b3b","straw","hatchet","coat"),
+    "FSH":("#4e7e9b","#e2d4a9","#7b5136","cap","rod","coat"),
+}
+CLASS_SPRITES={"GLA":"PLD","PGL":"MNK","MRD":"WAR","LNC":"DRG","ARC":"BRD","CNJ":"WHM","THM":"BLM","ACN":"SMN","ROG":"NIN"}
+PIXEL_CACHE={}
+def pixel_sprite(job):
+    """Original 32×36 SNES/JRPG-inspired chibi sprites, in three-quarter battle poses."""
+    job=CLASS_SPRITES.get(job,job)
+    if job in PIXEL_CACHE:return PIXEL_CACHE[job]
+    armor,trim,hair,head,weapon,body=PIXEL_JOBS.get(job,("#5b657a","#c6bb98","#684b3d","cap","swordshield","coat"))
+    edge="#191b2a"; skin="#e9b18a"; skinshade="#ba775c"; skinlight="#ffe0ad"
+    steel="#8eabbc"; steelhi="#e0eaf0"; steeldark="#4d617a"
+    def shade(c,k):
+        v=[int(c[i:i+2],16) for i in (1,3,5)]
+        return "#"+"".join(f"{min(255,max(0,int(n*k))):02x}" for n in v)
+    low=shade(armor,.57);mid=shade(armor,.83);high=shade(armor,1.30)
+    trimlow=shade(trim,.61);trimhi=shade(trim,1.22);hairlow=shade(hair,.58);hairhi=shade(hair,1.38)
+    p={}
+    def point(x,y,c):
+        if 0<=x<32 and 0<=y<36:p[x,y]=c
+    def box(x,y,w,h,c):
+        for yy in range(y,y+h):
+            for xx in range(x,x+w):point(xx,yy,c)
+    def line(x1,y1,x2,y2,c,width=1):
+        steps=max(abs(x2-x1),abs(y2-y1),1)
+        for k in range(steps+1):box(round(x1+(x2-x1)*k/steps),round(y1+(y2-y1)*k/steps),width,width,c)
+    def poly(verts,c):
+        # Pixel centers, even-odd fill. Edges remain square rather than anti-aliased.
+        xmin,xmax=min(x for x,y in verts),max(x for x,y in verts)
+        ymin,ymax=min(y for x,y in verts),max(y for x,y in verts)
+        for y in range(ymin,ymax+1):
+            for x in range(xmin,xmax+1):
+                inside=False;j=len(verts)-1
+                for i,(xi,yi) in enumerate(verts):
+                    xj,yj=verts[j]
+                    if ((yi>y+.5)!=(yj>y+.5)) and x+.5<(xj-xi)*(y+.5-yi)/(yj-yi)+xi:inside=not inside
+                    j=i
+                if inside:point(x,y,c)
+        for i,(x,y) in enumerate(verts):
+            nx,ny=verts[(i+1)%len(verts)];line(x,y,nx,ny,c)
+
+    # Cloak silhouette and asymmetrical legs. Far leg is darker and set back.
+    if body in ("robe","coat") or job in ("DRK","PLD","DRG"):
+        poly([(11,15),(21,15),(24,26),(22,32),(8,31),(6,26)],edge)
+        poly([(12,17),(20,17),(22,26),(20,30),(9,29),(8,25)],low)
+        poly([(11,18),(14,18),(13,28),(9,29),(9,25)],mid)
+        line(20,25,19,29,trimlow)
+    poly([(12,25),(18,25),(18,29),(16,33),(10,33),(10,30)],edge)
+    poly([(13,26),(17,26),(17,29),(15,31),(11,31),(12,29)],low)
+    poly([(18,25),(23,25),(24,30),(22,34),(17,34),(17,30)],edge)
+    poly([(19,26),(22,26),(23,30),(21,32),(18,32),(19,29)],armor)
+    poly([(10,30),(15,30),(16,33),(14,34),(9,34),(8,33),(8,32)],edge)
+    box(10,31,5,2,mid);box(9,33,5,1,steeldark);point(12,31,high)
+    poly([(18,30),(23,30),(25,32),(24,34),(17,34),(17,32)],edge)
+    box(19,31,4,2,armor);box(18,33,6,1,steeldark);point(23,32,high)
+    if body=="plate":
+        line(13,27,12,30,trimlow,2);line(21,27,21,30,trim,2)
+    # Back arm, body tunic, sleeves, waist.
+    poly([(10,15),(14,15),(15,21),(11,25),(8,23),(8,19)],edge)
+    poly([(10,16),(13,16),(13,21),(10,23),(9,22),(9,19)],mid)
+    box(8,22,3,2,skinshade)
+    poly([(12,14),(20,14),(23,16),(24,22),(23,27),(12,28),(10,24),(10,18)],edge)
+    poly([(12,15),(20,15),(22,17),(23,22),(22,25),(12,26),(11,23),(11,18)],armor)
+    poly([(12,16),(15,16),(15,24),(12,25),(11,22),(11,18)],low)
+    poly([(17,16),(21,16),(22,18),(21,21),(16,21),(15,18)],high)
+    if body=="plate":
+        poly([(8,16),(10,14),(14,14),(16,17),(14,20),(9,20)],edge)
+        poly([(10,15),(13,15),(14,17),(12,19),(9,18)],mid)
+        line(10,15,12,15,trim);point(13,16,trimhi)
+        poly([(16,16),(21,15),(24,17),(22,20),(17,21),(15,19)],edge)
+        poly([(17,17),(21,16),(23,17),(21,19),(17,20)],armor)
+        line(17,17,21,16,high);line(21,17,22,18,trim)
+        line(15,21,18,23,trimlow);line(18,23,21,21,trim);point(19,20,trimhi)
+        poly([(14,24),(22,24),(23,27),(18,29),(13,27)],edge)
+        poly([(15,25),(21,25),(22,26),(18,27),(14,26)],mid)
+        line(15,25,20,25,trim)
+    elif body=="robe":
+        poly([(12,17),(16,18),(15,24),(13,29),(11,29),(11,24)],trimlow)
+        line(14,17,13,25,trim,2);line(20,17,21,26,trim)
+        line(12,27,21,27,high)
+        if job=="WHM":
+            for y in (18,21,24):box(12,y,2,1,trim)
+        if job=="SAM":
+            box(13,21,9,2,trim);line(15,24,17,27,high)
+        if job=="DNC":
+            box(15,20,6,2,skin);point(14,19,trimhi);point(21,20,trimhi)
+    else:
+        line(15,17,15,24,trim,2);line(21,17,20,24,trimlow)
+        line(17,18,19,18,trimhi);point(17,23,trimhi)
+        box(13,24,8,2,low)
+        if job=="MCH":box(15,23,3,2,trim);box(19,23,3,2,trimlow)
+        if job=="NIN":line(16,16,21,20,trimlow,2)
+    if body=="apron":
+        poly([(15,17),(20,17),(22,26),(21,30),(12,29),(13,23)],edge)
+        poly([(16,18),(19,18),(21,26),(20,29),(13,28),(14,23)],trimlow)
+        line(16,19,15,27,trim);box(17,24,3,3,trim);point(18,24,trimhi)
+    box(12,25,10,2,edge);box(13,25,8,1,trimlow);box(17,25,3,2,trim);point(18,25,trimhi)
+    # Front arm, elbow and glove, naturally angled towards the weapon.
+    poly([(21,16),(24,16),(25,19),(24,22),(27,23),(27,26),(24,27),(21,25),(20,21)],edge)
+    poly([(22,17),(23,17),(24,19),(23,22),(25,24),(24,25),(22,23),(21,20)],high)
+    box(24,23,2,2,low);box(25,24,2,2,skinshade);point(26,24,skinlight)
+    if body=="plate":line(22,18,24,19,trim);box(24,23,2,1,trim)
+    # Hair and face in 3/4 view: lit front, shaded temple and distinct ear/nose.
+    poly([(11,5),(14,3),(20,3),(23,6),(24,9),(24,13),(21,16),(15,16),(11,13),(10,9)],edge)
+    poly([(12,6),(14,4),(20,4),(22,6),(23,9),(22,13),(20,15),(15,15),(12,12),(11,9)],hairlow)
+    poly([(13,7),(15,5),(21,6),(23,9),(23,12),(21,14),(19,15),(15,14),(13,12)],skin)
+    poly([(13,8),(15,8),(16,13),(15,14),(12,12),(12,10)],skinshade)
+    box(12,10,2,3,skin);point(12,11,skinlight)
+    poly([(16,8),(22,8),(23,11),(22,12),(19,13),(17,12)],skinlight)
+    point(18,10,edge);point(21,10,edge);point(18,9,hairlow);point(21,9,hairlow)
+    point(23,11,skinshade);box(20,13,2,1,skinshade);point(21,13,"#965a54")
+    # Layered hair clusters make individual head shapes instead of single squares.
+    poly([(11,8),(11,5),(14,3),(20,3),(23,5),(24,8),(20,9),(20,6),(16,8),(14,10),(12,10)],hairlow)
+    poly([(12,6),(14,4),(19,4),(22,6),(20,7),(17,6),(15,8),(13,8)],hair)
+    line(14,5,18,4,hairhi);line(14,6,13,8,hairhi);box(17,5,3,1,hairhi)
+    point(19,7,hair);point(12,9,hair)
+    # Distinctive headgear, with highlights and deep shadows.
+    if head in ("helmet","darkhelm","dragon","horns"):
+        poly([(10,9),(9,6),(12,3),(16,2),(21,3),(24,5),(25,10),(24,13),(21,15),(12,13)],edge)
+        poly([(11,8),(11,5),(14,4),(16,3),(20,4),(23,5),(24,9),(22,12),(13,12)],low)
+        poly([(12,5),(15,3),(19,3),(22,5),(20,7),(13,8)],armor)
+        line(14,4,18,3,high);line(20,4,22,6,high)
+        if head=="darkhelm":
+            poly([(10,8),(8,3),(9,1),(12,5),(15,7),(22,7),(25,3),(27,2),(25,9),(22,12),(15,12)],edge)
+            poly([(11,7),(10,3),(12,5),(14,7),(22,7),(25,4),(24,8),(22,10),(14,10)],mid)
+            line(11,5,14,7,trimlow);line(23,7,25,4,trimlow);line(14,9,22,8,high)
+            box(16,10,7,3,edge);point(18,10,"#fb688e");point(21,10,"#fb688e");box(18,13,3,1,trimlow)
+        elif head=="dragon":
+            poly([(10,8),(7,4),(8,2),(12,5),(16,5),(18,1),(20,4),(24,5),(27,3),(25,9),(21,11),(14,11)],edge)
+            line(11,6,9,4,trim);line(16,5,18,2,trim);line(23,6,26,4,trim)
+            box(16,9,7,3,shade(armor,.35));point(18,10,trimhi);point(21,10,trimhi)
+        elif head=="horns":
+            poly([(11,7),(8,6),(5,3),(5,2),(9,4),(12,5)],trimlow)
+            line(6,3,10,5,trimhi)
+            poly([(22,5),(26,4),(28,2),(28,5),(25,8),(22,8)],trimlow);line(25,5,27,3,trimhi)
+            box(14,8,9,2,edge);box(16,9,6,3,skin)
+            point(18,10,edge);point(21,10,edge)
+        else:
+            box(14,8,9,2,trimlow);line(14,8,22,8,trimhi)
+            box(16,10,6,3,skin);point(18,10,edge);point(21,10,edge)
+    elif head=="miner":
+        poly([(8,9),(9,5),(12,3),(20,2),(24,4),(25,8),(28,9),(26,11),(9,11)],edge)
+        poly([(10,8),(11,5),(15,3),(20,3),(23,5),(24,8),(26,9),(10,9)],trim)
+        line(12,5,20,3,trimhi);line(9,9,26,9,trimlow);box(20,5,5,4,edge);box(21,6,3,2,"#fff3ba");point(22,6,"#ffffff")
+    elif head=="chef":
+        poly([(10,8),(9,5),(11,2),(15,1),(18,3),(21,1),(25,3),(26,6),(23,9),(12,9)],edge)
+        poly([(11,7),(10,5),(12,3),(15,2),(18,4),(21,2),(24,3),(25,6),(23,8),(12,8)],"#efebe0")
+        line(12,7,23,7,"#adb3b4");line(12,5,14,3,"#ffffff");line(20,4,22,3,"#ffffff")
+    elif head=="hood":
+        poly([(9,14),(9,8),(11,4),(15,2),(21,3),(25,7),(25,14),(21,18),(12,17)],edge)
+        poly([(10,13),(10,8),(12,5),(15,3),(21,4),(24,7),(24,14),(21,16),(12,16)],armor)
+        line(12,5,15,3,high);line(15,4,21,5,trim);line(12,7,12,13,trimlow)
+        poly([(15,7),(20,6),(23,8),(23,12),(20,15),(16,14),(14,11)],low)
+        poly([(16,8),(21,7),(23,9),(22,12),(20,13),(16,12)],skin);point(18,10,edge);point(21,10,edge);point(22,11,skinlight)
+    elif head=="straw":
+        poly([(7,8),(10,6),(12,3),(17,2),(21,3),(24,6),(28,8),(27,10),(10,10),(7,9)],edge)
+        poly([(8,8),(12,6),(13,4),(17,3),(21,4),(23,6),(27,8),(26,9),(10,9)],"#c59a53")
+        line(9,8,26,8,"#ffe0a0");line(12,6,23,6,"#8d643b");line(14,4,18,3,"#f3cc7a")
+        point(15,5,"#f3cc7a");point(19,5,"#f3cc7a");point(22,7,"#e4bc6c")
+    elif head in ("magehat","redhat"):
+        poly([(7,9),(11,7),(13,4),(14,1),(18,0),(21,2),(22,6),(27,8),(28,10),(21,11),(9,11)],edge)
+        poly([(8,9),(12,7),(14,4),(15,2),(18,1),(20,3),(21,6),(26,8),(26,9),(20,10),(10,10)],armor)
+        poly([(14,5),(15,2),(18,1),(19,3),(18,6),(13,7)],high)
+        line(12,7,22,7,trimlow);line(11,8,24,8,trim);point(17,7,trimhi)
+        if head=="redhat":
+            poly([(21,6),(22,3),(25,0),(26,0),(25,4),(23,7)],skinlight)
+            line(22,5,25,1,steelhi)
+        else:
+            box(15,10,8,4,edge);point(18,11,"#ffe27c");point(21,11,"#ffe27c")
+    elif head in ("cap","beret","feather"):
+        poly([(10,7),(11,4),(15,2),(21,3),(24,5),(24,7),(27,8),(25,9),(11,9)],edge)
+        poly([(11,7),(12,4),(15,3),(20,3),(23,5),(23,7),(25,8),(12,8)],armor)
+        line(13,4,19,3,high);line(12,7,23,7,trim)
+        if head=="feather":poly([(21,6),(22,2),(26,0),(27,1),(25,4),(23,7)],trimhi);line(23,5,26,1,trimlow)
+        if head=="beret":box(16,1,3,2,trim);point(17,1,trimhi)
+    elif head in ("glasses","goggles","visor"):
+        if head=="goggles":
+            box(14,5,9,2,edge);box(15,5,3,2,trim);box(19,5,3,2,trim);point(16,5,steelhi);point(20,5,steelhi)
+        else:
+            line(14,9,23,9,edge);box(16,9,3,2,edge);box(20,9,3,2,edge);point(17,10,trimhi);point(21,10,trimhi)
+        if head=="visor":box(14,8,10,2,trim);line(16,8,22,8,trimhi)
+    elif head=="mask":
+        box(14,11,9,4,low);line(15,11,22,11,trim);line(15,13,21,13,mid)
+        line(14,9,23,9,edge);point(18,10,trimhi);point(21,10,trimhi)
+    elif head in ("band","tiara","summon"):
+        line(11,7,23,7,trimlow,2);line(13,7,22,7,trim);point(19,7,trimhi)
+        if head=="tiara":poly([(16,7),(17,4),(19,6),(21,3),(22,7)],trimhi);point(20,6,"#f4aad2")
+        if head=="summon":poly([(16,6),(16,3),(18,0),(20,1),(19,5),(18,7)],trimlow);line(18,2,17,5,trimhi)
+        if head=="band":line(11,8,6,12,trimlow,2);line(10,8,7,10,trim)
+    # Weapons use separate dark outlines, midtones, polished-edge pixels.
+    if weapon in ("swordshield","greatsword","gunblade","katana","rapier"):
+        if weapon=="greatsword":
+            poly([(26,27),(25,22),(27,4),(30,1),(31,4),(30,22),(29,27)],edge)
+            poly([(27,22),(28,5),(30,3),(30,21),(28,24)],steeldark)
+            line(29,5,28,21,steel);line(30,5,30,20,steelhi)
+            line(28,9,28,19,trimlow);box(24,23,7,2,edge);box(25,23,5,1,trim)
+            box(26,25,2,5,edge);point(26,29,trimhi)
+        elif weapon=="katana":
+            line(25,25,28,19,edge,2);line(28,19,30,6,edge,2)
+            line(28,18,30,7,steelhi);line(27,22,28,18,steel);box(24,22,6,2,edge);box(25,22,4,1,trim);box(25,24,2,3,hairlow)
+        elif weapon=="rapier":
+            line(25,24,30,6,steeldark,2);line(26,23,30,6,steelhi)
+            poly([(23,23),(27,21),(29,23),(27,26),(24,26)],trimlow);line(24,23,27,22,trimhi);box(25,25,2,3,edge)
+        else:
+            poly([(26,25),(25,22),(27,7),(29,4),(31,7),(29,23),(28,25)],edge)
+            poly([(27,22),(28,7),(29,6),(30,8),(28,22)],steel)
+            line(29,8,28,22,steelhi);box(24,22,7,2,edge);box(25,22,5,1,trim)
+            box(26,24,2,5,edge)
+            if weapon=="gunblade":
+                box(25,15,5,6,edge);box(26,15,3,5,steeldark);box(26,16,3,1,steelhi);point(29,20,trim)
+            if weapon=="swordshield":
+                poly([(3,15),(7,14),(12,16),(11,23),(8,27),(5,25),(3,21)],edge)
+                poly([(4,16),(7,15),(11,17),(10,22),(8,25),(6,24),(4,20)],trimlow)
+                poly([(5,17),(8,16),(10,17),(9,23),(7,24),(5,20)],armor)
+                line(7,17,7,23,trimhi);line(5,20,9,20,trim);point(7,19,steelhi)
+    elif weapon=="pickaxe":
+        line(25,29,28,8,edge,3);line(26,28,29,9,hairhi)
+        poly([(20,7),(23,4),(27,3),(31,5),(31,7),(27,6),(24,7),(22,10)],edge)
+        line(21,7,24,5,steel);line(24,5,27,4,steelhi);line(27,4,30,6,steel)
+    elif weapon=="hatchet":
+        line(25,29,28,11,edge,3);line(26,28,29,12,hairhi)
+        poly([(24,9),(28,7),(31,8),(31,13),(27,16),(24,14)],edge)
+        poly([(25,10),(28,8),(30,9),(30,12),(27,14),(25,13)],steel);line(30,9,30,12,steelhi)
+    elif weapon=="rod":
+        line(25,27,24,17,edge,2);line(24,17,26,4,hairlow);line(26,4,28,1,trimhi)
+        line(28,1,31,9,"#dce8f0");line(31,9,31,19,"#a4d5e5");point(31,20,"#ff9376")
+        box(24,21,3,3,edge);box(25,22,1,1,steelhi)
+    elif weapon=="saw":
+        poly([(23,23),(24,18),(29,10),(31,11),(29,20),(26,25)],edge)
+        line(25,21,30,12,steel,2);line(26,21,31,12,steelhi)
+        for x,y in ((27,19),(28,17),(29,15),(30,13)):point(x,y,edge)
+        box(23,22,4,5,hairlow);box(24,23,2,2,hairhi)
+    elif weapon=="hammer":
+        line(25,29,27,13,edge,3);line(26,28,28,14,hairhi)
+        poly([(23,9),(26,7),(31,8),(31,13),(27,14),(23,12)],edge);box(24,9,6,3,steel);line(24,9,29,9,steelhi)
+    elif weapon in ("tongs","pliers"):
+        line(25,28,27,17,edge,2);line(27,17,24,10,steeldark,2);line(27,17,31,10,steel,2)
+        point(24,10,steelhi);point(31,10,steelhi);point(27,17,trimhi)
+        if weapon=="pliers":line(25,23,24,28,trimlow,2);line(27,23,29,28,trimhi,2)
+    elif weapon=="knife":
+        line(25,26,27,19,edge,2);poly([(26,19),(29,9),(31,8),(31,14),(28,20)],edge)
+        line(28,18,30,10,steelhi);box(25,22,2,3,hairhi)
+    elif weapon=="needle":
+        line(25,25,30,10,edge,2);line(26,24,30,11,steelhi)
+        poly([(24,23),(28,22),(31,24),(30,29),(25,30),(23,27)],edge);box(25,24,5,4,trimlow);line(25,25,29,25,trimhi)
+    elif weapon=="flask":
+        box(26,14,3,4,edge);box(27,15,1,3,steelhi)
+        poly([(26,18),(29,18),(31,22),(31,26),(24,26),(23,23)],edge)
+        poly([(26,19),(29,19),(30,22),(30,25),(25,25),(24,23)],"#84cbbb")
+        box(25,23,5,2,"#7cbb67");point(26,21,"#e3ffee")
+    elif weapon=="pan":
+        line(25,26,29,19,edge,3);line(26,25,30,19,hairhi)
+        poly([(24,15),(27,12),(31,13),(31,18),(28,20),(24,18)],edge)
+        poly([(25,15),(28,13),(30,14),(30,17),(28,19),(25,17)],"#4e5368")
+        line(25,15,30,14,steelhi);point(27,16,"#dfa16a")
+    elif weapon=="axe":
+        line(25,29,28,7,edge,3);line(26,28,29,8,hairhi)
+        poly([(24,6),(27,4),(31,5),(31,11),(28,14),(24,12)],edge)
+        poly([(25,7),(28,5),(30,6),(30,10),(28,12),(25,11)],steel)
+        line(29,6,30,10,steelhi);box(25,9,3,2,steeldark);point(26,9,trimhi)
+    elif weapon in ("staff","spear","scythe","brush"):
+        line(26,32,28,6,edge,2);line(27,30,29,7,hairhi)
+        if weapon=="staff":
+            poly([(25,5),(28,2),(30,4),(31,7),(29,10),(26,9),(24,7)],edge)
+            poly([(26,5),(28,3),(30,5),(30,7),(28,9),(26,8),(25,7)],trimlow)
+            box(27,5,2,2,trim);point(27,4,trimhi);point(28,6,steelhi)
+        elif weapon=="spear":
+            poly([(28,1),(31,5),(29,10),(27,8),(26,5)],edge)
+            poly([(28,2),(30,5),(29,8),(27,5)],steel);line(28,3,28,7,steelhi)
+        elif weapon=="scythe":
+            poly([(28,6),(25,2),(20,1),(16,3),(14,7),(17,5),(22,5),(26,8),(28,10)],edge)
+            poly([(27,5),(24,3),(20,2),(17,3),(16,5),(21,4),(26,7)],steel);line(17,3,20,2,steelhi);line(24,3,26,5,trim)
+        else:
+            poly([(25,3),(27,1),(30,1),(31,4),(30,8),(26,9),(25,7)],edge)
+            poly([(26,3),(28,2),(30,2),(30,5),(29,7),(26,7)],"#e999c6");line(26,3,29,2,"#f6c6e5");box(26,7,4,2,steel)
+    elif weapon=="book":
+        poly([(23,18),(26,17),(29,18),(31,17),(31,23),(28,25),(25,24),(23,25)],edge)
+        poly([(24,19),(26,18),(28,19),(28,23),(25,22),(24,23)],"#ecdfaa")
+        poly([(28,19),(30,18),(30,23),(28,24)],trimlow);line(25,20,27,20,hairlow);point(29,20,trimhi)
+    elif weapon=="globe":
+        poly([(25,7),(28,6),(31,8),(31,12),(28,14),(25,13),(23,10)],edge)
+        poly([(26,8),(28,7),(30,9),(30,12),(28,13),(25,12),(24,10)],trimlow)
+        box(26,9,3,3,armor);point(27,9,trimhi);point(29,11,steelhi);point(23,7,trimhi);point(31,15,trimhi)
+        line(25,14,26,19,trim)
+    elif weapon=="noulith":
+        for x,y in ((3,7),(4,18),(27,5),(28,18)):
+            poly([(x+1,y),(x+3,y+1),(x+3,y+5),(x+1,y+8),(x,y+5),(x,y+2)],edge)
+            line(x+1,y+1,x+1,y+6,steelhi);point(x+2,y+2,trim)
+    elif weapon=="fists":
+        for x,y in ((4,19),(25,22)):
+            poly([(x,y+1),(x+2,y),(x+5,y+1),(x+6,y+4),(x+4,y+6),(x+1,y+5)],edge)
+            box(x+1,y+2,4,3,trimlow);line(x+2,y+1,x+4,y+1,trimhi);point(x+2,y+3,steelhi);point(x+4,y+3,steelhi)
+    elif weapon in ("daggers","twinblade"):
+        for x,y,endx,endy in ((6,24,3,13),(26,25,30,13)):
+            line(x,y,endx,endy,edge,3);line(x,y-2,endx,endy,steel);line(x+1,y-2,endx+1,endy,steelhi)
+            box(x-1,y-1,4,2,trimlow);box(x,y+1,2,2,edge)
+        if weapon=="twinblade":line(4,17,3,9,trimhi);line(29,17,30,9,trimhi)
+    elif weapon=="bow":
+        line(27,5,31,11,edge,2);line(31,11,31,18,edge);line(31,18,26,26,edge,2)
+        line(27,6,30,11,trim);line(30,11,30,18,trim);line(30,18,26,25,trim)
+        line(27,6,26,25,steelhi);line(24,16,30,12,steel)
+        point(29,12,trimhi)
+    elif weapon=="gun":
+        poly([(23,19),(26,17),(31,17),(31,20),(27,21),(27,26),(24,26),(24,22),(22,22)],edge)
+        box(25,18,6,2,steeldark);line(25,18,30,18,steelhi);box(24,21,2,4,hairlow);point(29,20,trim)
+    elif weapon=="chakram":
+        for x,y in ((3,18),(25,20)):
+            poly([(x+1,y),(x+4,y),(x+6,y+2),(x+6,y+5),(x+4,y+7),(x+1,y+7),(x,y+5),(x,y+2)],edge)
+            line(x+1,y+1,x+4,y+1,trimhi);line(x+5,y+2,x+5,y+5,trim);line(x+1,y+6,x+4,y+6,trimlow);line(x+1,y+2,x+1,y+5,trim);box(x+2,y+2,3,3,"#22232f");point(x+3,y+3,skinlight)
+    PIXEL_CACHE[job]=p
+    return p
+
+WAIT_PIXEL_CACHE={}
+def waiting_pixels(phase):
+    # Same 32x36 base art as job avatars; only the near boot bends/lifts.
+    phase=int(phase)%4
+    if phase in WAIT_PIXEL_CACHE:return WAIT_PIXEL_CACHE[phase]
+    pix={}
+    for (x,y),color in pixel_sprite("WAIT").items():
+        if x>=17 and y>=30:
+            if phase==1:y-=2
+            elif phase==2:y-=3;x+=1
+        pix[x,y]=color
+    if phase==3:
+        # A tiny impact accent, not an entire sprite bob.
+        for x,y in ((26,32),(27,31),(28,34),(29,34)):pix[x,y]="#d3c4ff"
+    WAIT_PIXEL_CACHE[phase]=pix
+    return pix
+
+def draw_waiting_sprite(canvas,phase,ox,oy,scale=2):
+    canvas.delete("waiting_sprite")
+    rows=collections.defaultdict(dict)
+    for (x,y),color in waiting_pixels(phase).items():rows[y][x]=color
+    for y,line in rows.items():
+        xs=sorted(line);a=last=xs[0];col=line[a]
+        def run(x0,x1,color):
+            canvas.create_rectangle(ox+x0*scale,oy+y*scale,ox+(x1+1)*scale,oy+(y+1)*scale,fill=color,outline="",tags=("waiting_sprite",))
+        for x in xs[1:]:
+            if x!=last+1 or line[x]!=col:
+                run(a,last,col);a=x;col=line[x]
+            last=x
+        run(a,last,col)
+
+class AvatarState:
+    def __init__(self):
+        self.local="";self.name="";self.job=0;self.hp=0;self.maxhp=0
+        self.dead=False;self.anim="idle";self.anim_until=0.0;self.anim_start=0.0;self.number=0;self.death_time=0
+    def react(self,kind,t,value=0):
+        now=time.time()
+        # Never replay the old fights when ACT is read on startup.
+        if not -1<=now-t<=2.0:return
+        priorities={"idle":0,"attack":1,"heal":2,"hit":3,"heavy":4,"revive":5,"ko":6}
+        if now<self.anim_until and priorities.get(kind,0)<priorities.get(self.anim,0) and not (kind=="heal" and self.anim in ("hit","heavy") and now-self.anim_start>=.20):return
+        if kind=="attack" and now<self.anim_until and self.anim=="attack":return
+        self.anim=kind;self.anim_start=now;self.number=value
+        self.anim_until=now+{"attack":.36,"heal":.85,"hit":.42,"heavy":.70,"revive":1.0,"ko":2.0}.get(kind,.35)
+    def health(self,hp,mx,t):
+        try:hp=int(hp);mx=int(mx)
+        except (ValueError,TypeError):return
+        if mx<=0:return
+        was=self.dead;self.hp=max(0,min(hp,mx));self.maxhp=mx
+        if self.hp==0:
+            self.dead=True
+        elif not was or t>self.death_time+.3:
+            self.dead=False
+            if was:self.anim_until=0;self.react("revive",t)
+def draw_avatar(canvas,avatar,now,compact,offset_y=0):
+    canvas.delete("avatar")
+    if not avatar:return
+    job=JOBS.get(avatar.job,"?")
+    mode="ko" if avatar.dead else avatar.anim if now<avatar.anim_until else "idle"
+    elapsed=max(0,now-avatar.anim_start)
+    pix=pixel_sprite(job);scale=1.5 if compact else 2;ox=4;oy=4+offset_y
+    dx=dy=0
+    if mode=="idle":dy=-1 if int(now*2)%2 else 0
+    elif mode=="attack":dx=3 if elapsed<.15 else 1;dy=-1
+    elif mode in ("hit","heavy"):dx=-2 if mode=="hit" else (-3 if int(elapsed*18)%2 else 2);dy=1
+    elif mode=="heal":dy=-1 if int(elapsed*6)%2 else 0
+    elif mode=="revive":dy=-3 if elapsed<.5 else 0
+    # Draw contiguous horizontal pixels together for a crisp, low-overhead sprite.
+    rows=collections.defaultdict(dict)
+    for (x,y),col in pix.items():
+        if mode=="ko":x,y=34-y,15+x//2
+        if mode in ("hit","heavy") and elapsed<.14 and col not in ("#10131f","#222b3c"):
+            col="#ff9d9a" if mode=="heavy" else "#e48a86"
+        rows[y+dy][x+dx]=col
+    def rect(x,y,w,h,col):
+        canvas.create_rectangle(round(ox+x*scale),round(oy+y*scale),round(ox+(x+w)*scale),round(oy+(y+h)*scale),fill=col,outline="",tags=("avatar",))
+    for yy,line in rows.items():
+        xs=sorted(line);a=last=xs[0];col=line[a]
+        for x in xs[1:]:
+            if x!=last+1 or line[x]!=col:
+                rect(a,yy,last-a+1,1,col);a=x;col=line[x]
+            last=x
+        rect(a,yy,last-a+1,1,col)
+    if mode in ("heal","revive"):
+        for i,(x,y) in enumerate(((3,6),(28,9),(5,24),(26,3))):
+            yy=y-int(elapsed*6)+i%2;rect(x,yy,1,3,"#a5ffd1");rect(x-1,yy+1,3,1,"#61e4a5")
+    elif mode in ("hit","heavy"):
+        for x,y in ((2,8),(27,4),(29,20)):
+            rect(x,y,2,2,"#ff6c7d");rect(x+1,y-1,1,4,"#ffe0b9")
+    elif mode=="attack":
+        for i in range(7):
+            rect(23+i//2,6+i,2,1,"#fff0c1")
+    hp=avatar.hp;mx=avatar.maxhp
+    bar_y=(59 if compact else 77)+offset_y
+    canvas.create_rectangle(6,bar_y,55 if compact else 68,bar_y+4,fill="#283344",outline="",tags=("avatar",))
+    ratio=hp/mx if mx else 0
+    color="#ed6f79" if ratio<=.30 else "#70d49f"
+    if ratio>0:canvas.create_rectangle(7,bar_y,7+(48 if compact else 61)*ratio,bar_y+4,fill=color,outline="",tags=("avatar",))
+    if mx and 0<ratio<=.30 and int(now*4)%2:
+        rect(1,1,2,2,"#ed6f79")
+    canvas.create_text(30 if compact else 37,bar_y+9,text=job,fill="#c9b8ff",font=("Segoe UI",7,"bold"),tags=("avatar",))
+
+@dataclass
+class Session:
+    zone_id: str
+    zone: str
+    start: float
+    end: float=0
+    party: set=field(default_factory=set)
+    active: set=field(default_factory=set)
+    local_id: str=""
+    names: dict=field(default_factory=dict)
+    jobs: dict=field(default_factory=dict)
+    owners: dict=field(default_factory=dict)
+    pet_names: dict=field(default_factory=dict)
+    pet_types: dict=field(default_factory=dict)
+    pet_events: list=field(default_factory=list)
+    skill_events: list=field(default_factory=list)
+    victory: float=0
+    events: list=field(default_factory=list)
+    official: list=field(default_factory=list)
+    hostile: list=field(default_factory=list)
+    activity: dict=field(default_factory=lambda:collections.defaultdict(list))
+    last: float=0
+    history_id: str=field(default_factory=lambda:uuid.uuid4().hex)
+    full_stats: dict=field(default_factory=lambda:collections.defaultdict(collections.Counter))
+    full_meta: dict=field(default_factory=dict)
+    full_skills: dict=field(default_factory=lambda:collections.defaultdict(lambda:collections.defaultdict(collections.Counter)))
+    full_start: float=0
+    full_last: float=0
+    history_dirty: bool=False
+    @property
+    def eligible(self): return bool(self.party and self.hostile)
+
+    def add(self,t,key,stat,value):
+        self.events.append((t,key,stat,value))
+
+    def pet_add(self,t,actor,stat,value):
+        owner=self.owners.get(actor)
+        name=self.pet_names.get(actor)
+        if not owner or owner not in self.active or not name:return
+        key=(owner,name,self.pet_types.get(actor,"PET"))
+        self.pet_events.append((t,key,stat,value))
+
+    def windows(self):
+        # Closed encounters use ACT's precise history boundaries. The still-live
+        # encounter, not yet in history, is inferred only from hostile actions.
+        spans=list(self.official)
+        pending=[t for t in self.hostile if not spans or t>spans[-1][1]+0.5]
+        if pending and (not self.end or not spans):
+            events=sorted(pending); start=last=events[0]
+            for t in events[1:]:
+                if t-last>20:spans.append((start,last));start=t
+                last=t
+            spans.append((start,last))
+        return spans
+
+    def duration(self):
+        return max(1,sum(max(1,e-s) for s,e in self.windows()))
+
+    def ranked(self):
+        duration=max(self.duration(),1)
+        result={r:[] for r in ("DPS","TANK","HEAL")}
+        stats=collections.defaultdict(collections.Counter)
+        windows=self.windows()
+        for t,key,stat,n in self.events:
+            if any(start-0.001<=t<=end+0.001 for start,end in windows):stats[key][stat]+=n
+        for key in self.party:
+            s=stats[key]
+            if key not in self.names:continue
+            j=self.jobs.get(key,0); r=role(j)
+            result[r].append(dict(key=key,name=self.names[key],job=JOBS.get(j,"?"),role=r,
+                dps=s["damage"]/duration,hps=s["heal"]/duration,ehps=None,overheal=None,
+                dtps=s["taken"]/duration,crit_pct=100*s["crit"]/s["hits"] if s["hits"] else None,
+                direct_pct=100*s["direct"]/s["hits"] if s["hits"] else None,
+                deaths=s["deaths"],taken=s["taken"],single=s["single"],damage=s["damage"],heal=s["heal"],received_heal=s["received_heal"]))
+        for r,rows in result.items():
+            if r=="DPS": rows.sort(key=lambda x:(-x["dps"],x["deaths"],x["name"]))
+            elif r=="HEAL":rows.sort(key=lambda x:(-x["hps"],x["deaths"],-x["dps"],x["name"]))
+            else:rows.sort(key=lambda x:(-x["single"],x["deaths"],-x["dps"],x["name"]))
+        result["COMP"]=self.companion_ranked(windows,duration)
+        return result
+
+    def player_details(self,key):
+        spans=self.windows()
+        stats=collections.defaultdict(collections.Counter)
+        crit=collections.Counter();hits=collections.Counter()
+        for t,who,skill,kind,n,critical in self.skill_events:
+            if who!=key or not any(a-.001<=t<=b+.001 for a,b in spans):continue
+            stats[skill][kind]+=n
+            if critical is not None:
+                hits[kind]+=1;crit[kind]+=critical
+        return stats,crit,hits
+
+    def companion_ranked(self,windows=None,duration=None):
+        windows=self.windows() if windows is None else windows
+        duration=max(self.duration(),1) if duration is None else duration
+        # Merge re-summons of the same named companion and owner.
+        stats=collections.defaultdict(collections.Counter)
+        kinds={}
+        for t,(owner,name,kind),stat,n in self.pet_events:
+            if any(start-0.001<=t<=end+0.001 for start,end in windows):
+                key=owner,name
+                stats[key][stat]+=n
+                if kind=="CHOCO" or key not in kinds:kinds[key]=kind
+        rows=[]
+        for (owner,name),v in stats.items():
+            rows.append(dict(name=name,owner=self.names.get(owner,owner),job=kinds[owner,name],role="COMP",
+                dps=v["damage"]/duration,hps=v["heal"]/duration,ehps=None,overheal=None,dtps=v["taken"]/duration,
+                deaths=v["deaths"],taken=v["taken"],single=v["single"],damage=v["damage"],heal=v["heal"]))
+        rows.sort(key=lambda x:(-x["dps"],-x["hps"],x["owner"],x["name"]))
+        return rows
+
+# Direct-only adapter: receives decoded events; never opens ACT logs or API.
+def load_lab():
+    path=Path(__file__).parent/"engine"/"decoder.py"
+    loader=importlib.machinery.SourceFileLoader("dotty_direct_lab",str(path))
+    spec=importlib.util.spec_from_loader(loader.name,loader)
+    module=importlib.util.module_from_spec(spec);sys.modules[loader.name]=module
+    loader.exec_module(module)
+    return module
+LAB=load_lab()
+JOBS.update(LAB.JOBS)
+def load_gathering():
+    path=Path(__file__).parent/"engine"/"gathering.py"
+    loader=importlib.machinery.SourceFileLoader("luciole_gather_engine",str(path))
+    spec=importlib.util.spec_from_loader(loader.name,loader)
+    module=importlib.util.module_from_spec(spec);sys.modules[loader.name]=module
+    loader.exec_module(module)
+    return module
+GATHER=load_gathering()
+DEVELOPER_NAME="Ozzlo"
+DEVELOPER_GITHUB="https://github.com/julienlegac"
+DEVELOPER_LINKS=(("GitHub",DEVELOPER_GITHUB),("X","https://x.com/Ozzlo_"),("Instagram","https://www.instagram.com/ozzlo/"))
+DEUCALION_INSTALLED="1.5.1"
+DEUCALION_RELEASE_API="https://api.github.com/repos/ff14wed/deucalion/releases/latest"
+def version_tuple(tag):
+    m=re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)",tag.strip(),flags=re.I)
+    if not m:raise ValueError("Invalid version tag")
+    return tuple(map(int,m.groups()))
+class ReleaseCheck:
+    def __init__(self):
+        self.state="idle";self.latest=None;self.checked=None;self.worker=None
+    def refresh(self):
+        if self.worker and self.worker.is_alive():return
+        self.state="checking"
+        self.worker=threading.Thread(target=self.check,daemon=True);self.worker.start()
+    def check(self):
+        try:
+            request=urllib.request.Request(DEUCALION_RELEASE_API,headers={"Accept":"application/vnd.github+json","User-Agent":"Dotty-Raid-Meter-release-check"})
+            with urllib.request.urlopen(request,timeout=6) as response:
+                raw=response.read(256001)
+            if len(raw)>256000:raise ValueError("Release response too large")
+            data=json.loads(raw);tag=data["tag_name"]
+            installed=version_tuple(DEUCALION_INSTALLED);latest=version_tuple(tag)
+            self.latest=".".join(map(str,latest));self.checked=dt.datetime.now()
+            self.state="newer" if latest>installed else "current" if latest==installed else "older"
+        except (OSError,ValueError,TypeError,KeyError):
+            self.checked=dt.datetime.now();self.state="error"
+
+
+class HistoryStore:
+    """Local summaries only; no raw traffic, ACT logs, or remote storage."""
+    def __init__(self,offline=False):
+        self.persistent=not offline
+        try:self.db=sqlite3.connect(":memory:" if offline else str(Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"DottyRaidMeterDirect.history.sqlite3"),timeout=1)
+        except sqlite3.Error:self.db=sqlite3.connect(":memory:");self.persistent=False
+        self.db.execute("CREATE TABLE IF NOT EXISTS battles (id TEXT PRIMARY KEY, started REAL, zone TEXT, duration REAL, actors INTEGER, data TEXT)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS battles_started ON battles(started DESC)");self.db.commit()
+    def save(self,session):
+        if not session or not session.full_stats or not session.history_dirty:return
+        duration=max(1,session.full_last-session.full_start)
+        actors=[]
+        for key,v in session.full_stats.items():
+            meta=session.full_meta.get(key,{"name":key,"type":"npc","job":"","owner":""})
+            actors.append(dict(id=key,**meta,dps=v["damage"]/duration,hps=v["heal"]/duration,
+                damage=v["damage"],heal=v["heal"],taken=v["taken"],received_heal=v["received_heal"],
+                deaths=v["deaths"],crit=100*v["crit"]/v["hits"] if v["hits"] else 0,
+                direct_pct=100*v["direct"]/v["hits"] if v["hits"] else None,
+                dtps=v["taken"]/duration,single=v["single"],overheal=None,ehps=None,
+                skills=[dict(id=label if isinstance(label,int) else None,name=translated_game_name("en","actions",label) if isinstance(label,int) else label,damage=c["damage"],heal=c["heal"],hits=c["hits"]) for label,c in session.full_skills.get(key,{}).items()]))
+        data=dict(id=session.history_id,started=session.full_start,zone=session.zone,zone_id=session.zone_id,duration=duration,actors=actors)
+        try:
+            self.db.execute("INSERT OR REPLACE INTO battles VALUES (?,?,?,?,?,?)",(session.history_id,session.full_start,session.zone,duration,len(actors),json.dumps(data,ensure_ascii=False)))
+            self.db.commit();session.history_dirty=False
+        except sqlite3.Error:pass
+    def list(self,offset,limit):
+        return self.db.execute("SELECT id,started,zone,duration,actors,json_extract(data,'$.zone_id') FROM battles ORDER BY started DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()
+    def count(self):return self.db.execute("SELECT count(*) FROM battles").fetchone()[0]
+    def get(self,id):
+        row=self.db.execute("SELECT data FROM battles WHERE id=?",(id,)).fetchone()
+        return json.loads(row[0]) if row else None
+    def close(self):self.db.close()
+
+class Reader:
+    def __init__(self,offline=False,standalone=False):
+        self.offline=offline;self.standalone=standalone and not offline;self.bootstrap_attempted=False;self.bootstrap=None;self.bootstrap_until=0;self.bootstrap_reported=False;self.collector_log=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"Luciole.collector.log";self.live=None;self.model=None
+        self.current=None;self.last_combat=None;self.latest_victory=None;self.avatar=AvatarState();self.history=HistoryStore(offline);self.history_next=0
+        self.zones=LAB.zone_names();self.next_try=0;self.status="connecting"
+        self.initialized=False;self.targeted=set();self.targeted_order=collections.deque()
+        self.frames=0;self.unknown=0;self.invalid=0
+        self.gather_queue=collections.deque(maxlen=4096)
+        # Strict current-session identity: no previous actor/name/job files.
+        self.identity_confirmed=False;self.job_confirmed=False;self.pending_zone=None
+        self.farm_trace_until=0;self.farm_trace_count=0;self.farm_trace_path=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"Luciole.farm.trace.jsonl"
+        request=self.farm_trace_path.with_suffix(".request")
+        if not offline and request.is_file():
+            try:
+                request.unlink()
+                self.farm_trace_path.write_text("",encoding="utf-8")
+                self.farm_trace_until=time.monotonic()+180
+            except OSError:pass
+        self.collect_trace_until=0;self.collect_trace_count=0;self.collect_trace_buffer=collections.deque(maxlen=32)
+        self.collect_trace_path=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"Luciole.collect.trace.jsonl"
+        request=self.collect_trace_path.with_suffix(".request")
+        if not offline and request.is_file():
+            try:
+                request.unlink()
+                self.collect_trace_path.write_text("",encoding="utf-8")
+                self.collect_trace_until=time.monotonic()+240
+            except OSError:pass
+        self.reset_model()
+    def reset_model(self,actions=None):
+        self.remember(time.time())
+        self.model=LAB.Combat(actions=actions)
+        self.current=None;self.latest_victory=None;self.avatar=AvatarState();self.initialized=False;self.targeted.clear();self.targeted_order.clear();self.enemies=set();self.finished=False
+        self.identity_confirmed=False;self.job_confirmed=False;self.pending_zone=None
+    def confirm_self(self,actor,job,t,name=None):
+        key=LAB.actor_id(actor)
+        if not 0x10000000<=actor<0x20000000:return
+        name=name or self.model.names.get(actor)
+        was_same=self.identity_confirmed and self.avatar.local==key
+        if not was_same:self.job_confirmed=False
+        if self.current is None:self.start_live_session(t,self.model.zone)
+        # A receipt is positive proof of the local recipient, but not of the job.
+        # Only a job observed in a verified event is attributed to the receipt.
+        if job not in JOBS and not self.job_confirmed:
+            if self.avatar.local==key:self.avatar.job=0
+        self.identity_confirmed=True
+        if job in JOBS:self.job_confirmed=True
+        self.refresh_local(actor,job,t,name)
+        self.model.local_actor=actor
+        if name:self.model.names[actor]=name
+        elif self.avatar.name and self.avatar.local==key:self.model.names[actor]=self.avatar.name
+        if self.job_confirmed:self.model.actor_jobs[actor]=self.avatar.job
+    def connect(self):
+        try:
+            profile=LAB.profile_path();version,opcodes=LAB.load_profile(profile)
+            path=Path(r"C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game\ffxivgame.ver")
+            if not path.is_file() or path.read_text().strip()!=version:
+                self.status="version";return
+            try:pipe=LAB.find_live_pipe()
+            except OSError:
+                if not self.standalone:raise
+                if not self.bootstrap_attempted:
+                    self.bootstrap_attempted=True
+                    exe=Path(__file__).with_name("collector")/"bin"/"DottyDeucalionCollector.exe"
+                    try:
+                        with self.collector_log.open("w",encoding="utf-8") as log:
+                            log.write(f"Luciole collector startup: {dt.datetime.now().isoformat()}\n")
+                            log.flush()
+                            self.bootstrap=subprocess.Popen([str(exe),"--start-ffxiv"],stdout=log,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
+                        self.bootstrap_until=time.monotonic()+12
+                    except OSError as exc:
+                        try:
+                            with self.collector_log.open("a",encoding="utf-8") as log:log.write(f"Unable to launch collector: {exc}\n")
+                        except OSError:pass
+                code=self.bootstrap.poll() if self.bootstrap else 1
+                self.status="collector_start" if (code is None or code==0 and time.monotonic()<self.bootstrap_until) else "collector_failed"
+                if code is not None and not self.bootstrap_reported:
+                    self.bootstrap_reported=True
+                    try:
+                        with self.collector_log.open("a",encoding="utf-8") as log:log.write(f"Collector exit code: {code}\n")
+                    except OSError:pass
+                return
+            _,actions=LAB.read_profile_metadata(profile)
+            self.reset_model(actions)
+            if time.monotonic()<self.farm_trace_until:
+                opcodes=dict(opcodes);opcodes.update({k:v for k,v in LAB.FARM_TRACE_OPCODES.items() if k not in opcodes})
+            if time.monotonic()<self.collect_trace_until:
+                opcodes=dict(opcodes);opcodes.update(LAB.COLLECT_TRACE_OPCODES)
+            self.live=LAB.LiveReader(opcodes,source=lambda:pipe);self.live.start();self.status="connecting"
+        except (OSError,ValueError,TypeError,KeyError):self.status="unavailable"
+    def close(self):
+        if self.live is not None:
+            self.live.stop()
+            for e in self.live.drain():self.feed(e)
+            self.live=None
+        self.history.save(self.current);self.history.close()
+    def update(self):
+        if self.offline:return
+        if self.live is None:
+            if time.monotonic()>=self.next_try:
+                self.next_try=time.monotonic()+3;self.connect()
+            return
+        reader=self.live
+        for e in reader.drain():self.feed(e)
+        if time.monotonic()>=self.history_next:
+            self.history.save(self.current);self.history_next=time.monotonic()+2
+        if len(self.model.events)>20000:del self.model.events[:-1000]
+        self.frames=reader.framer.received
+        self.unknown=sum(reader.decoder.unknown.values());self.invalid=sum(reader.decoder.invalid.values())
+        if reader.state=="arrêté":
+            self.status="unavailable";self.initialized=False;self.live=None
+        elif reader.state=="connecté":self.status="live"
+    @property
+    def selected(self):
+        if self.initialized and self.current and self.current.hostile:return self.current
+        return self.last_combat or (self.current if self.initialized else None)
+    def remember(self,t):
+        if self.current and self.current.hostile:
+            self.current.end=self.current.last or t
+            self.last_combat=self.current;self.history.save(self.current)
+    def new_combat(self,t):
+        old=self.current
+        self.remember(t)
+        self.current=Session(old.zone_id,old.zone,t,local_id=old.local_id,names=dict(old.names),jobs=dict(old.jobs),owners=dict(old.owners),pet_names=dict(old.pet_names),pet_types=dict(old.pet_types))
+        self.targeted.clear();self.targeted_order.clear();self.enemies.clear();self.finished=False;self.latest_victory=None
+    def sync(self,actor):
+        if self.current is None:return
+        k=LAB.actor_id(actor)
+        self.current.names[k]=self.live_actor_name(actor)
+        job=self.model.job(actor)
+        if job in JOBS:self.current.jobs[k]=job
+        if k in self.current.full_stats:self.history_meta(actor)
+        # Later authoritative identity also repairs an unresolved name in the most
+        # recent encounter, without rewriting its historical job.
+        last=self.last_combat
+        if last and last is not self.current and actor in self.model.names and actor not in self.model.cached and k in last.full_stats:
+            if last.names.get(k,k) in (k,"Vous (nom en attente)"):
+                last.names[k]=self.model.names[actor]
+                if k in last.full_meta:last.full_meta[k]["name"]=self.model.names[actor]
+                last.history_dirty=True;self.history.save(last)
+    def live_actor_name(self,actor):
+        if actor in self.model.names:return self.model.names[actor]
+        if self.identity_confirmed and actor==self.model.local_actor:return "Vous (nom en attente)"
+        return self.model.name(actor)
+    def history_meta(self,actor):
+        ss=self.current
+        if not ss:return
+        k=LAB.actor_id(actor)
+        name=self.live_actor_name(actor)
+        owner=ss.owners.get(k,"")
+        typ="companion" if owner else "player" if player(k) else "monster"
+        ss.full_meta[k]=dict(name=name,type=typ,job=JOBS.get(self.model.job(actor),"") if typ=="player" else "",owner=ss.names.get(owner,owner),npc_id=self.model.npc_ids.get(actor) if typ=="monster" else None)
+        if k in ss.full_stats:ss.history_dirty=True
+    def history_effect(self,e):
+        ss=self.current;t=e.t/1000
+        src=LAB.actor_id(e.source);dst=LAB.actor_id(e.target)
+        if not ss.full_start:ss.full_start=t
+        ss.full_last=max(t,ss.full_last);ss.history_dirty=True
+        self.history_meta(e.source);self.history_meta(e.target)
+        if e.kind=="damage":
+            ss.full_stats[src]["damage"]+=e.amount;ss.full_stats[src]["hits"]+=1;ss.full_stats[src]["crit"]+=int(e.critical);ss.full_stats[src]["direct"]+=int(e.direct)
+            ss.full_stats[dst]["taken"]+=e.amount
+        elif e.kind=="heal":
+            ss.full_stats[src]["heal"]+=e.amount;ss.full_stats[dst]["received_heal"]+=e.amount
+        skill=ss.full_skills[src][e.action]
+        skill[e.kind]+=e.amount;skill["hits"]+=1
+    def start_live_session(self,t,zone=None):
+        self.current=Session(str(zone) if zone is not None else "unknown",self.zones.get(zone,f"Zone #{zone}") if zone is not None else "Zone inconnue",t)
+        self.initialized=True;self.latest_victory=None;self.targeted.clear();self.targeted_order.clear();self.enemies.clear();self.finished=False
+    def refresh_local(self,actor,job,t,name=None):
+        key=LAB.actor_id(actor)
+        if self.avatar.local and self.avatar.local!=key:
+            self.remember(t)
+            self.start_live_session(t,self.model.zone)
+            self.avatar=AvatarState()
+        elif self.avatar.local==key and self.avatar.job in JOBS and job in JOBS and self.avatar.job!=job and self.current and self.current.hostile:
+            # Finalize the prior encounter before applying the new job to its metadata.
+            self.new_combat(t)
+        self.avatar.local=key
+        if name is not None:self.avatar.name=name
+        if job in JOBS:self.avatar.job=job
+        if self.current:self.current.local_id=key
+    def collect_trace(self,t,kind,fields):
+        if time.monotonic()>=self.collect_trace_until or self.collect_trace_count>=60:return
+        try:
+            with self.collect_trace_path.open("a",encoding="utf-8") as f:f.write(json.dumps(dict(t=t,kind=kind,fields=fields))+"\n")
+            self.collect_trace_count+=1
+        except OSError:pass
+    def feed(self,e):
+        if isinstance(e,LAB.LocalClass):
+            self.confirm_self(e.actor,e.job,e.t/1000)
+            self.sync(e.actor);return
+        if isinstance(e,LAB.GatherReceipt):
+            # Own successful resource receipt can establish identity without zoning.
+            if 0x10000000<=e.target<0x20000000:
+                job=self.model.actor_jobs.get(e.target)
+                self.confirm_self(e.target,job,e.t/1000)
+                valid_jobs=range(8,16) if e.craft else (16,17,18)
+                job=self.avatar.job if self.job_confirmed and self.avatar.job in valid_jobs else 0
+                self.gather_queue.append((e.t,e.event,job,e.item,e.quantity))
+                if 500000<=e.item<1000000 and time.monotonic()<self.collect_trace_until:
+                    for sample in self.collect_trace_buffer:
+                        raw=sample.fields[5]
+                        item=raw-500000 if 500000<=raw<1000000 else raw
+                        if sample.target==e.target and item==e.item-500000 and abs(sample.t-e.t)<=2500:
+                            self.collect_trace(sample.t,sample.message,sample.fields)
+                    self.collect_trace_buffer.clear()
+                    self.collect_trace(e.t,"collect_receipt",(e.item,e.quantity,int(e.craft)))
+            return
+        if isinstance(e,LAB.FarmTrace):
+            if e.message=="collect_slot":
+                if time.monotonic()<self.collect_trace_until and 0x10000000<=e.target<0x20000000:
+                    # Buffer only candidate collectible slot fields; persist only if
+                    # local identity has been confirmed or matching receipt follows.
+                    if self.avatar.local and LAB.actor_id(e.target)==self.avatar.local:self.collect_trace(e.t,e.message,e.fields)
+                    elif not self.identity_confirmed:self.collect_trace_buffer.append(e)
+                return
+            if time.monotonic()<self.farm_trace_until and self.farm_trace_count<180 and self.avatar.job in (16,17,18) and self.avatar.local and LAB.actor_id(e.target)==self.avatar.local:
+                try:
+                    record=dict(t=e.t,job=self.avatar.job,kind=e.message,fields=e.fields)
+                    with self.farm_trace_path.open("a",encoding="utf-8") as file:file.write(json.dumps(record)+"\n")
+                    self.farm_trace_count+=1
+                except OSError:pass
+            return
+        model=self.model;t=e.t/1000
+        if isinstance(e,LAB.Zone):
+            # One transition can emit both PrepareZoning and InitZone. Do not
+            # reset identities or fight data twice when the arrival confirms it.
+            pending=self.pending_zone
+            if e.phase=="init" and pending and pending[0]==e.territory and 0<=t-pending[1]<=30:
+                self.pending_zone=None
+                model.zone=e.territory
+                if self.current:
+                    self.current.zone_id=str(e.territory);self.current.zone=self.zones.get(e.territory,f"Zone #{e.territory}")
+                if e.actor and not self.identity_confirmed:self.confirm_self(e.actor,model.actor_jobs.get(e.actor),t)
+                return
+            self.pending_zone=(e.territory,t) if e.phase=="prepare" else None
+            self.remember(t);model.add(e)
+            self.start_live_session(t,e.territory)
+            self.avatar=AvatarState();self.identity_confirmed=False;self.job_confirmed=False
+            if e.actor:
+                self.avatar.local=LAB.actor_id(e.actor);self.current.local_id=self.avatar.local
+                self.identity_confirmed=True
+            return
+        model.add(e)
+        # The territory and identity are metadata, not prerequisites for recording effects.
+        # Unknown values stay unknown; do not infer a local player from unrelated actors.
+        if self.current is None and isinstance(e,(LAB.Identity,LAB.NpcIdentity,LAB.State,LAB.Effect)):
+            self.start_live_session(t,model.zone)
+        if isinstance(e,LAB.Identity):
+            if e.local:self.confirm_self(e.actor,e.job,t,e.name)
+            self.sync(e.actor);return
+        if isinstance(e,LAB.NpcIdentity):
+            if self.current:
+                key=LAB.actor_id(e.actor)
+                if e.base_id==952 and e.owner:
+                    owner=LAB.actor_id(e.owner)
+                    self.current.owners[key]=owner;self.current.pet_names[key]=e.custom_name or "Chocobo";self.current.pet_types[key]="CHOCO"
+                    self.sync(e.owner)
+                else:
+                    self.current.owners.pop(key,None);self.current.pet_names.pop(key,None);self.current.pet_types.pop(key,None)
+                if key in self.current.full_stats:self.history_meta(e.actor)
+            return
+        if isinstance(e,LAB.State):
+            if (self.identity_confirmed and LAB.actor_id(e.actor)==self.avatar.local) or e.actor==model.local_actor:
+                self.confirm_self(e.actor,e.job,t)
+                self.avatar.health(e.hp,e.maxhp or self.avatar.maxhp,t)
+            self.sync(e.actor)
+            if e.hp==0 and e.actor in self.enemies:
+                self.enemies.discard(e.actor)
+                if not self.enemies:self.finished=True
+            return
+        if not self.initialized or self.current is None:return
+        ss=self.current
+        if isinstance(e,LAB.Effect):
+            # Actions give actor handles and skill IDs, not player names.
+            # Resolve names exclusively from fresh identity events.
+            src=LAB.actor_id(e.source);dst=LAB.actor_id(e.target)
+            if src==self.avatar.local and not self.job_confirmed and model.job(e.source) in JOBS:
+                self.avatar.job=model.job(e.source)
+            is_src=player(src);is_dst=player(dst)
+            pet_src=src in ss.owners;pet_dst=dst in ss.owners
+            known_enemy=(e.source in self.enemies or e.target in self.enemies) and bool(ss.hostile)
+            if not(is_src or is_dst or pet_src or pet_dst or known_enemy):return
+            # A zone transition preserved the previous battle. In the same zone,
+            # a confirmed KO or 20s without effects separates ordinary encounters.
+            # Do not replace a finished ranking with an out-of-combat heal.
+            if ss.hostile and (self.finished or t-ss.last>20):
+                if e.kind!="damage":return
+                self.new_combat(t);ss=self.current
+            if e.kind=="damage":
+                if is_src or pet_src:
+                    if not (is_dst or pet_dst):self.enemies.add(e.target)
+                elif is_dst or pet_dst:self.enemies.add(e.source)
+            self.history_effect(e)
+            for k,pet in ((src,pet_src),(dst,pet_dst)):
+                if pet:
+                    owner=ss.owners[k];ss.active.add(owner)
+                    self.sync(int(owner,16))
+            if pet_src:ss.pet_add(t,src,e.kind,e.amount)
+            if pet_dst:
+                ss.pet_add(t,dst,"taken" if e.kind=="damage" else "received_heal",e.amount)
+                if e.kind=="damage" and not is_src and not pet_src and e.target_count==1 and e.amount>0:ss.pet_add(t,dst,"single",1)
+            for actor,k,ok in ((e.source,src,is_src),(e.target,dst,is_dst)):
+                if ok:
+                    ss.party.add(k);ss.active.add(k);self.sync(actor)
+            ss.hostile.append(t);ss.last=t
+            # The network action effect is a raw amount. No guessed effective healing.
+            if e.kind=="damage":
+                if is_src:
+                    ss.add(t,src,"damage",e.amount);ss.add(t,src,"hits",1);ss.add(t,src,"crit",int(e.critical));ss.add(t,src,"direct",int(e.direct))
+                    ss.skill_events.append((t,src,e.action,"damage",e.amount,int(e.critical)))
+                    ss.activity[src].append(t)
+                if is_dst:
+                    ss.add(t,dst,"taken",e.amount)
+                    if not is_src and not pet_src and e.target_count==1 and e.amount>0:
+                        key=(e.source,e.target,e.sequence)
+                        if key not in self.targeted:
+                            self.targeted.add(key);self.targeted_order.append(key);ss.add(t,dst,"single",1);ss.full_stats[dst]["single"]+=1
+                            if len(self.targeted_order)>16000:self.targeted.discard(self.targeted_order.popleft())
+                if dst==self.avatar.local and e.amount>0:
+                    big=self.avatar.maxhp>0 and e.amount>=self.avatar.maxhp*.12
+                    self.avatar.react("heavy" if big else "hit",t,e.amount)
+                elif src==self.avatar.local and e.amount>0:self.avatar.react("attack",t,e.amount)
+            elif e.kind=="heal":
+                if is_src:
+                    ss.add(t,src,"heal",e.amount);ss.skill_events.append((t,src,e.action,"heal",e.amount,int(e.critical)))
+                if is_dst:ss.add(t,dst,"received_heal",e.amount)
+                if dst==self.avatar.local and e.amount>0:self.avatar.react("heal",t,e.amount)
+        elif isinstance(e,LAB.Death):
+            if e.actor in self.enemies:
+                self.enemies.discard(e.actor)
+                if not self.enemies:self.finished=True
+            key=LAB.actor_id(e.actor)
+            if key in ss.full_stats or player(key) and ss.full_stats:
+                self.history_meta(e.actor);ss.full_stats[key]["deaths"]+=1;ss.full_last=max(ss.full_last,t);ss.history_dirty=True
+            if player(key):
+                ss.party.add(key);self.sync(e.actor);ss.hostile.append(t);ss.add(t,key,"deaths",1)
+            if key in ss.owners:
+                ss.active.add(ss.owners[key]);ss.hostile.append(t);ss.pet_add(t,key,"deaths",1)
+            if key==self.avatar.local:
+                self.avatar.hp=0;self.avatar.dead=True;self.avatar.death_time=t;self.avatar.react("ko",t)
+        elif isinstance(e,LAB.Victory):
+            if ss.eligible and ss.local_id:ss.victory=t;self.latest_victory=ss;self.finished=True
+
+def sample(reader):
+    s=reader.selected
+    if not s:print("No eligible instance");return 2
+    print(json.dumps({"zone":s.zone,"party":len(s.party),"seconds":round(s.duration(),1),"ranks":s.ranked()},ensure_ascii=True,indent=2))
+    return 0
+
+def clock(n):
+    n=int(n);return f"{n//60:02d}:{n%60:02d}"
+
+DEFAULT_KEYS={"previous":(0x21,0),"next":(0x22,0),"toggle":(0x2D,0),"quit":(0x23,0)}
+ACTION_NAMES={"previous":"Catégorie précédente","next":"Catégorie suivante","toggle":"Afficher / masquer","quit":"Quitter l’overlay"}
+KEY_NAMES={0x08:"Retour",0x09:"Tab",0x0D:"Entrée",0x20:"Espace",0x21:"Pg haut",0x22:"Pg bas",0x23:"Fin",0x24:"Début",0x25:"Gauche",0x26:"Haut",0x27:"Droite",0x28:"Bas",0x2D:"Inser",0x2E:"Suppr",0x6A:"Pavé *",0x6B:"Pavé +",0x6D:"Pavé -",0x6E:"Pavé .",0x6F:"Pavé /"}
+KEY_NAMES.update({i:chr(i) for i in range(0x30,0x3A)})
+KEY_NAMES.update({i:chr(i) for i in range(0x41,0x5B)})
+KEY_NAMES.update({i:f"Pavé {i-0x60}" for i in range(0x60,0x6A)})
+KEY_NAMES.update({i:f"F{i-0x70+1}" for i in range(0x70,0x88)})
+LANGUAGES={'fr':'Français','en':'English','de':'Deutsch','ja':'日本語'}
+I18N={'general': ('Général', 'General', 'Allgemein', '一般'), 'shortcuts': ('Raccourcis', 'Hotkeys', 'Tasten', 'ショートカット'), 'settings': ('PARAM.', 'SETTINGS', 'OPTIONEN', '設定'), 'previous': ('Catégorie précédente', 'Previous category', 'Vorige Kategorie', '前のカテゴリ'), 'next': ('Catégorie suivante', 'Next category', 'Nächste Kategorie', '次のカテゴリ'), 'toggle': ('Afficher / masquer', 'Show / hide', 'Ein-/ausblenden', '表示／非表示'), 'quit': ('Quitter l’overlay', 'Exit overlay', 'Overlay beenden', 'オーバーレイ終了'), 'opacity': ('Opacité', 'Opacity', 'Deckkraft', '不透明度'), 'avatar': ('Avatar animé', 'Animated avatar', 'Animierter Avatar', 'アニメーションアバター'), 'on': ('Activé', 'On', 'An', 'オン'), 'off': ('Désactivé', 'Off', 'Aus', 'オフ'), 'language': ('Langue', 'Language', 'Sprache', '言語'), 'press': ('Appuie sur une touche…', 'Press a key…', 'Taste drücken…', 'キーを押す…'), 'conflict': ('Déjà utilisé : {action}', 'Already used: {action}', 'Belegt: {action}', '使用中：{action}'), 'saved': ('Raccourci enregistré : {key}', 'Hotkey saved: {key}', 'Taste gespeichert: {key}', 'キーを保存：{key}'), 'cancelled': ('Annulé', 'Cancelled', 'Abgebrochen', 'キャンセル'), 'reset_done': ('Raccourcis réinitialisés', 'Hotkeys reset', 'Tasten zurückgesetzt', '初期設定に戻しました'), 'hint_capture': ('Échap annule. Ctrl, Maj et Alt acceptés.', 'Esc cancels. Ctrl, Shift and Alt supported.', 'Esc bricht ab. Strg, Umschalt, Alt möglich.', 'Escで取消。Ctrl・Shift・Alt使用可。'), 'hint_keys': ('Clique sur un raccourci pour le modifier.', 'Click a hotkey to change it.', 'Zum Ändern eine Taste anklicken.', 'クリックしてキーを変更。'), 'reset': ('Par défaut', 'Reset hotkeys', 'Zurücksetzen', '初期設定'), 'close': ('Fermer via ⚙', 'Close with ⚙', 'Schließen: ⚙', '⚙で閉じる'), 'autosave': ('Modifications enregistrées automatiquement.', 'Changes are saved automatically.', 'Änderungen werden automatisch gespeichert.', '設定は自動保存されます。'), 'DPS': ('DÉGÂTS / S', 'DAMAGE / S', 'SCHADEN / S', '与ダメージ / 秒'), 'TANK': ('TANK • coups ciblés', 'TANK • targeted hits', 'TANK • gezielte Treffer', 'タンク • 単体被弾数'), 'HEAL': ('SOINS / S • utiles ≈', 'HEAL / S • effective ≈', 'HEILUNG / S • effektiv ≈', '回復量 / 秒 • 有効 ≈'), 'COMP': ('COMPAGNONS • DPS / HPS', 'COMPANIONS • DPS / HPS', 'BEGLEITER • DPS / HPS', 'バディ・ペット • DPS / HPS'), 'death': ('{n} mort(s)', '{n} death(s)', '{n} Tod(e)', '戦闘不能 {n} 回'), 'raw_hps': ('{n:.0f} HPS bruts', '{n:.0f} raw HPS', '{n:.0f} HPS brutto', '{n:.0f} 総HPS'), 'taken': ('{n:,} reçus', '{n:,} damage taken', '{n:,} erlitt. Schaden', '被ダメージ {n:,}'), 'wait': ('En attente d’un combat…', 'Waiting for combat…', 'Warte auf Kampf…', '戦闘待機中…'), 'combat': ('{n} joueurs • {time} de combat • {state}', '{n} players • {time} combat • {state}', '{n} Spieler • {time} Kampf • {state}', '{n} 人 • 戦闘 {time} • {state}'), 'live': ('EN COURS', 'LIVE', 'AKTIV', '戦闘中'), 'last': ('DERNIER', 'LAST', 'LETZTER', '直近'), 'no_comp': ('Aucun compagnon en combat dans les logs.', 'No companion combat in the logs.', 'Keine Begleiterkämpfe im Log.', 'ログにバディ・ペットの戦闘なし。'), 'footer': ('{prev}/{next} catégories • {toggle} masquer • {quit} quitter', '{prev}/{next} categories • {toggle} hide • {quit} exit', '{prev}/{next} Kategorien • {toggle} ausbl. • {quit} Ende', '{prev}/{next} 切替 • {toggle} 非表示 • {quit} 終了'), 'mode_TOP': ('TOP', 'TOP', 'TOP', '総合'), 'mode_DPS': ('DPS', 'DPS', 'DPS', 'DPS'), 'mode_TANK': ('TANK', 'TANK', 'TANK', 'タンク'), 'mode_HEAL': ('HEAL', 'HEAL', 'HEILUNG', 'ヒーラー'), 'mode_COMP': ('COMP.', 'COMP.', 'BEGL.', 'バディ')}
+LOCAL_KEYS={'en': {8: 'Backspace', 9: 'Tab', 13: 'Enter', 32: 'Space', 33: 'PgUp', 34: 'PgDn', 35: 'End', 36: 'Home', 37: 'Left', 38: 'Up', 39: 'Right', 40: 'Down', 45: 'Ins', 46: 'Del'}, 'de': {8: 'Rücktaste', 9: 'Tab', 13: 'Enter', 32: 'Leertaste', 33: 'Bild↑', 34: 'Bild↓', 35: 'Ende', 36: 'Pos1', 37: 'Links', 38: 'Oben', 39: 'Rechts', 40: 'Unten', 45: 'Einfg', 46: 'Entf'}, 'ja': {8: 'Backspace', 9: 'Tab', 13: 'Enter', 32: 'Space', 33: 'PgUp', 34: 'PgDn', 35: 'End', 36: 'Home', 37: '←', 38: '↑', 39: '→', 40: '↓', 45: 'Ins', 46: 'Del'}}
+I18N.update({'stats_tab': ('Affichage', 'Display', 'Anzeige', '表示'), 'show_details': ('Fiche joueur', 'Player details', 'Spielerdetails', 'プレイヤー詳細'), 'show_mvp': ('Podium MVP', 'MVP podium', 'MVP-Podium', 'MVP表彰'), 'auto_mvp': ('MVP auto', 'Auto MVP', 'MVP automatisch', '自動MVP'), 'mvp_art': ('Sprites MVP', 'MVP sprites', 'MVP-Sprites', 'MVPドット絵'), 'detail_heal': ('Soins', 'Healing', 'Heilung', '回復'), 'detail_crit': ('Critiques', 'Critical hits', 'Kritische Treffer', 'クリティカル'), 'detail_taken': ('Dégâts reçus', 'Damage taken', 'Erlitt. Schaden', '被ダメージ'), 'detail_deaths': ('Morts', 'Deaths', 'Tode', '戦闘不能'), 'detail_skills': ('Compétences', 'Abilities', 'Fertigkeiten', 'アクション'), 'detail_dps': ('Dégâts', 'Damage', 'Schaden', '与ダメージ'), 'mode_MVP': ('MVP', 'MVP', 'MVP', 'MVP'), 'mode_detail': ('FICHE', 'DETAIL', 'DETAIL', '詳細'), 'back': ('‹ Retour', '‹ Back', '‹ Zurück', '‹ 戻る'), 'hit_crit': ('Critiques dégâts / soins', 'Damage / heal crits', 'Schadens-/Heilkrits', 'ダメージ／回復 クリ率'), 'totals_dps': ('{n:,} dégâts • {rate:.0f} DPS', '{n:,} damage • {rate:.0f} DPS', '{n:,} Schaden • {rate:.0f} DPS', '与ダメージ {n:,} • {rate:.0f} DPS'), 'totals_heal': ('{n:,} soins • {rate:.0f} HPS bruts', '{n:,} healing • {rate:.0f} raw HPS', '{n:,} Heilung • {rate:.0f} HPS brutto', '回復量 {n:,} • {rate:.0f} 総HPS'), 'effective_hps': ('≈ {rate:.0f} HPS utiles', '≈ {rate:.0f} effective HPS', '≈ {rate:.0f} eff. HPS', '≈ {rate:.0f} 有効HPS'), 'skills_head': ('COMPÉTENCES • dégâts / soins', 'ABILITIES • damage / healing', 'FERTIGKEITEN • Schaden / Heilung', 'アクション • ダメージ／回復'), 'dot': ('Dégâts périodiques', 'Damage over time', 'Schaden über Zeit', '継続ダメージ'), 'hot': ('Soins périodiques', 'Healing over time', 'Heilung über Zeit', '継続回復'), 'victory': ('VICTOIRE • MVP PAR RÔLE', 'VICTORY • MVP BY ROLE', 'SIEG • MVP PRO ROLLE', '勝利 • ロール別MVP'), 'provisional': ('MVP PROVISOIRE', 'PROVISIONAL MVP', 'VORLÄUFIGER MVP', '暫定MVP'), 'hits': ('{n} coups ciblés', '{n} targeted hits', '{n} gezielte Treffer', '単体被弾 {n} 回'), 'mvp_empty': ('Aucun résultat pour ce rôle', 'No result for this role', 'Keine Daten für diese Rolle', '該当ロールのデータなし'), 'crit_hint': ('Critiques : impacts directs uniquement.', 'Crits: direct impacts only.', 'Krits: nur direkte Treffer.', 'クリ率：直接効果のみ。'), 'detail_hint': ('Molette : défiler • Retour : classement', 'Wheel: scroll • Back: ranking', 'Rad: scrollen • Zurück: Rangliste', 'ホイール：スクロール • 戻る：順位')})
+I18N.update({
+"HEAL":("SOINS / S • bruts","HEAL / S • raw","HEILUNG / S • brutto","回復 / 秒・総量"),
+"no_comp":("Aucun chocobo en combat.","No chocobo in combat.","Kein Chocobo im Kampf.","戦闘中のバディはいません。"),
+"init_direct":("En attente des données du jeu.","Waiting for game data.","Warte auf Spieldaten.","ゲームデータ待機中"),
+"partial_direct":("Données partielles : identité/zone à confirmer.","Partial data: identity/zone unconfirmed.","Teildaten: Identität/Zone unbestätigt.","部分データ：キャラクター・ゾーン未確定"),
+"direct_unavailable":("Flux Deucalion absent • nouvelle tentative…","Direct stream unavailable • retrying…","Datenstrom nicht verfügbar • neuer Versuch…","直接接続不可・再試行中…"),
+"direct_version":("Version du jeu non validée.","Game version not validated.","Spielversion nicht validiert.","ゲームバージョン未検証。"),
+"direct_connect":("Connexion au flux direct…","Connecting to direct stream…","Verbindung zum Datenstrom…","直接接続中…"),
+"updates":("Mises à jour","Updates","Updates","更新"),
+"version_installed":("Installée : {v}","Installed: {v}","Installiert: {v}","インストール済み: {v}"),
+"version_latest":("Publiée : {v}","Published: {v}","Veröffentlicht: {v}","公開版: {v}"),
+"update_refresh":("Vérifier maintenant","Check now","Jetzt prüfen","今すぐ確認"),
+"update_idle":("Vérification disponible.","Check available.","Prüfung verfügbar.","更新確認可能。"),
+"update_checking":("Vérification en cours…","Checking…","Prüfe…","確認中…"),
+"update_current":("Deucalion est à jour.","Deucalion is up to date.","Deucalion ist aktuell.","最新版です。"),
+"update_newer":("Nouvelle version • compatibilité à vérifier","New version • compatibility must be checked","Neue Version • Kompatibilität prüfen","新版あり・互換性要確認"),
+"update_older":("Version locale plus récente que la publication.","Local version is newer than release.","Lokale Version ist neuer.","ローカル版の方が新しいです。"),
+"update_error":("Vérification impossible • réessaie.","Could not check • retry.","Prüfung fehlgeschlagen • erneut versuchen.","確認失敗・再試行してください。"),
+"update_no_auto":("Aucun téléchargement ni remplacement automatique.","No automatic download or replacement.","Kein automatischer Download oder Austausch.","自動ダウンロード・置換なし。"),
+"update_checked":("Vérifié à {t}","Checked at {t}","Geprüft um {t}","確認時刻: {t}"),
+
+"collector_start":("Initialisation de Deucalion…","Starting Deucalion…","Deucalion wird initialisiert…","Deucalion 初期化中…"),
+"collector_failed":("Deucalion indisponible • vérifie le jeu, puis relance.","Deucalion unavailable • check game, then restart.","Deucalion nicht verfügbar • Spiel prüfen, neu starten.","Deucalion 接続不可・ゲームを確認後再起動。"),
+"received_heal":("{n:,} soins reçus","{n:,} healing received","{n:,} Heilung erhalten","{n:,} 被回復量"),
+})
+I18N.update({
+"history":("HIST.","HISTORY","VERLAUF","履歴"),
+"history_title":("Historique des combats","Combat history","Kampfverlauf","戦闘履歴"),
+"history_empty":("Aucun combat enregistré pour le moment.","No recorded fights yet.","Noch keine Kämpfe aufgezeichnet.","記録された戦闘はありません。"),
+"history_actor":("Nom","Name","Name","名前"),
+"history_dps":("DPS","DPS","DPS","DPS"),
+"history_hps":("HPS","HPS","HPS","HPS"),
+"history_taken":("Dégâts reçus","Damage taken","Schaden erl.","被ダメージ"),
+"history_damage":("Dégâts","Damage","Schaden","与ダメージ"),
+"history_heal":("Soins","Healing","Heilung","回復"),
+"history_received_heal":("Soins reçus","Heal received","Heilung erl.","被回復"),
+"history_deaths":("KO","KO","KO","戦闘不能"),
+"history_crit":("Crit %","Crit %","Krit %","クリ率"),
+"history_type":("Type","Type","Typ","種類"),
+"history_job":("Job","Job","Job","ジョブ"),
+"history_player":("Joueur","Player","Spieler","プレイヤー"),
+"history_monster":("Monstre","Monster","Monster","モンスター"),
+"history_companion":("Compagnon","Companion","Begleiter","バディ"),
+"history_count":("{n} acteurs","{n} actors","{n} Akteure","{n} 体"),
+"history_note":("Soins bruts • acteurs observés","Raw healing • observed actors","Bruttoheilung • beobachtete Akteure","回復量・観測対象"),
+"history_session":("Historique temporaire (stockage indisponible).","Temporary history (storage unavailable).","Temporärer Verlauf (Speicher nicht verfügbar).","一時履歴（保存不可）。"),
+"history_actions":("Compétences • dégâts / soins","Actions • damage / heal","Aktionen • Schaden / Heilung","アクション・ダメージ/回復"),
+})
+I18N.update({
+"mode_FARM":("FARM","FARM","FARM","\u63a1\u96c6"),
+"farm_world":("Monde","World","Welt","\u30ef\u30fc\u30eb\u30c9"),
+"farm_datacenter":("Centre de donn\u00e9es","Data center","Datenzentrum","\u30c7\u30fc\u30bf\u30bb\u30f3\u30bf\u30fc"),
+"farm_pick_world":("Choisir","Choose","W\u00e4hlen","\u9078\u629e"),
+"farm_job":("M\u00e9tier : {job}","Job: {job}","Beruf: {job}","\u30b8\u30e7\u30d6: {job}"),
+"farm_resource":("Ressource","Item","Material","\u7d20\u6750"),
+"farm_trade":("M\u00e9tiers","Jobs","Berufe","\u8077"),
+"farm_qty":("Qt\u00e9","Qty","Menge","\u6570"),
+"farm_total":("Total","Total","Gesamt","\u5408\u8a08"),
+"farm_units":("unit\u00e9s","units","St\u00fcck","\u500b"),
+"farm_value":("Valeur estim\u00e9e","Estimated value","Gesch\u00e4tzter Wert","\u63a8\u5b9a\u4fa1\u5024"),
+"farm_direct":("Dernier gain direct : {when}","Last direct gain: {when}","Letzter direkter Ertrag: {when}","\u6700\u7d42\u63a1\u96c6: {when}"),
+"farm_lastwrite":("Journal : {when} (par lots)","Log: {when} (batched)","Log: {when} (blockweise)","\u30ed\u30b0: {when}"),
+"farm_since":("Session depuis {when}.","Session since {when}.","Sitzung seit {when}.","\u30bb\u30c3\u30b7\u30e7\u30f3: {when}"),
+"farm_delayed":("Journal du jeu : mise \u00e0 jour par lots.","Game log: updates in batches.","Spiellog: Aktualisierung in Bl\u00f6cken.","\u30ed\u30b0\u306f\u4e00\u62ec\u66f4\u65b0"),
+"farm_reset":("R\u00e9initialiser","Reset","Zur\u00fccksetzen","\u30ea\u30bb\u30c3\u30c8"),
+"farm_confirm_reset":("Confirmer ?","Confirm?","Best\u00e4tigen?","\u78ba\u8a8d?"),
+"farm_wait":("En attente de r\u00e9coltes ou crafts.","Waiting for gathering or crafting.","Warte auf Sammeln oder Herstellung.","\u63a1\u96c6\u30ed\u30b0\u5f85\u6a5f\u4e2d"),
+"farm_click":("Clic : comparer les mondes du centre. Prix hors taxes.","Click an item: compare worlds in the DC.","Material anklicken: Welten vergleichen.","\u7d20\u6750\u3092\u30af\u30ea\u30c3\u30af\u3057\u6bd4\u8f03"),
+"farm_compare_note":("G/u : annonces vs ventes, \u00e9cart brut vers ton monde.","G/u: listings vs sales, gross gap to your world.","G/u: Angebote vs Verk\u00e4ufe, Bruttodifferenz.","\u8ca9\u58f2\u4fa1\u683c\u6bd4\u8f03"),
+"farm_buy":("Achat G/u","Buy G/u","Kauf G/u","\u8cfc\u5165"),
+"farm_sell":("Vente moy.","Avg sale","Verkauf","\u5e73\u5747"),
+"farm_margin":("Ecart brut","Gross gap","Brutto","\u5dee\u984d"),
+})
+I18N["credit"]=("Développé par {name}", "Developed by {name}", "Entwickelt von {name}", "開発: {name}")
+DISPLAY_DEFAULTS={key:True for key in ('show_details', 'show_mvp', 'auto_mvp', 'mvp_art', 'detail_dps', 'detail_heal', 'detail_crit', 'detail_taken', 'detail_deaths', 'detail_skills')}
+LANG_INDEX={lang:i for i,lang in enumerate(LANGUAGES)}
+I18N.update({
+"wait_deucalion":("En attente de Deucalion","Waiting for Deucalion","Warte auf Deucalion","Deucalion \u3092\u5f85\u6a5f\u4e2d"),
+"wait_battle":("En attente d'un combat","Waiting for combat","Warte auf Kampf","\u6226\u95d8\u3092\u5f85\u6a5f\u4e2d"),
+"wait_damage":("En attente de d\u00e9g\u00e2ts","Waiting for damage","Warte auf Schaden","\u653b\u6483\u3092\u5f85\u6a5f\u4e2d"),
+"wait_tank":("En attente de d\u00e9g\u00e2ts encaiss\u00e9s","Waiting for damage taken","Warte auf erlittenen Schaden","\u88ab\u30c0\u30e1\u30fc\u30b8\u3092\u5f85\u6a5f\u4e2d"),
+"wait_heal":("En attente de soins","Waiting for healing","Warte auf Heilung","\u56de\u5fa9\u3092\u5f85\u6a5f\u4e2d"),
+"wait_companion":("En attente du compagnon","Waiting for companion","Warte auf Begleiter","\u76f8\u68d2\u3092\u5f85\u6a5f\u4e2d"),
+"wait_harvest":("En attente d'une r\u00e9colte","Waiting for a harvest","Warte auf Ernte","\u63a1\u96c6\u3092\u5f85\u6a5f\u4e2d"),
+"wait_craft":("En attente d'un craft","Waiting for crafting","Warte auf Herstellung","\u88fd\u4f5c\u3092\u5f85\u6a5f\u4e2d"),
+"wait_farm":("En attente de r\u00e9colte ou craft","Waiting for gathering or crafting","Warte auf Sammeln oder Herstellung","\u63a1\u96c6\u30fb\u88fd\u4f5c\u3092\u5f85\u6a5f\u4e2d"),
+"tab_combat":("Combat","Combat","Kampf","\u6226\u95d8"),
+"tab_farm":("Farm","Farm","Sammeln / Herstellen","\u63a1\u96c6\u30fb\u88fd\u4f5c"),
+})
+I18N.update({
+"cache_tab":("Cache","Cache","Cache","\u30ad\u30e3\u30c3\u30b7\u30e5"),
+"cache_disk":("Cache disque","Disk cache","Festplatten-Cache","\u30c7\u30a3\u30b9\u30af"),
+"cache_memory":("Cache march\u00e9 (RAM, estim.)","Market cache (RAM, est.)","Marktcache (RAM, gesch.)","\u5e02\u5834\u30ad\u30e3\u30c3\u30b7\u30e5 (RAM)"),
+"cache_clear":("Vider les caches","Clear caches","Caches leeren","\u30ad\u30e3\u30c3\u30b7\u30e5\u3092\u6d88\u53bb"),
+"cache_confirm":("Confirmer le vidage ?","Confirm clearing?","Leeren best\u00e4tigen?","\u6d88\u53bb\u3092\u78ba\u8a8d?"),
+"cache_safe":("Historique, Farm et r\u00e9glages conserv\u00e9s.","History, Farm and settings preserved.","Verlauf, Farm und Einstellungen bleiben.","\u5c65\u6b74\u30fb\u53ce\u96c6\u30fb\u8a2d\u5b9a\u3092\u4fdd\u6301"),
+"cache_done":("Caches vid\u00e9s.","Caches cleared.","Caches geleert.","\u30ad\u30e3\u30c3\u30b7\u30e5\u6d88\u53bb\u6e08\u307f"),
+"cache_error":("Vidage partiel : {n} fichier(s) bloqu\u00e9(s).","Partial clear: {n} locked file(s).","Teilweise: {n} Datei(en) gesperrt.","\u4e00\u90e8\u30d5\u30a1\u30a4\u30eb: {n}"),
+})
+I18N.update({
+"zone_init_hint":("Donn\u00e9es partielles : change de zone.","Partial data: change zones.","Teildaten: Gebiet wechseln.","\u30c7\u30fc\u30bf\u4e0d\u5b8c\u5168\u30fb\u30a8\u30ea\u30a2\u79fb\u52d5"),
+"zone_init_wait":("Change de zone pour tout initialiser.","Change zones to complete initialization.","Gebiet wechseln, um Daten zu laden.","\u30a8\u30ea\u30a2\u79fb\u52d5\u3067\u521d\u671f\u5316"),
+})
+I18N.update({"zone_current":("Actuelle : {zone}","Current: {zone}","Aktuell: {zone}","\u73fe\u5728: {zone}")})
+I18N.update({
+"toggle":("R\u00e9duire / restaurer","Minimize / restore","Minimieren / wiederherstellen","\u6700\u5c0f\u5316 / \u5143\u306b\u623b\u3059"),
+"footer":("{prev}/{next} cat\u00e9gories \u2022 {toggle} r\u00e9duire \u2022 {quit} quitter","{prev}/{next} categories \u2022 {toggle} minimize \u2022 {quit} exit","{prev}/{next} Kategorien \u2022 {toggle} minimieren \u2022 {quit} Ende","{prev}/{next} \u5207\u66ff \u2022 {toggle} \u6700\u5c0f\u5316 \u2022 {quit} \u7d42\u4e86"),
+})
+I18N.update({
+    "stat_damage":("Dégâts","Damage","Schaden","ダメージ"),
+    "stat_heal":("Soins","Healing","Heilung","回復"),
+    "stat_taken":("Reçus","Taken","Erlitten","被ダメ"),
+    "stat_targets":("Ciblés","Targeted","Gezielt","被弾"),
+    "stat_oh_unknown":("Overheal : N/D","Overheal: N/A","Overheal: k.A.","Overheal: 不明"),
+    "stat_oh_explain":("Overheal : PV avant/après non confirmés.","Overheal: before/after HP not confirmed.","Overheal: vorherige/nachfolgende LP unbestätigt.","Overheal: HP前後は未確認"),
+    "stat_crit":("Crit","Crit","Krit","Crit"),
+    "stat_direct":("Direct","Direct","Direkt","DH"),
+    "history_direct_pct":("Direct %","Direct %","Direkt %","DH %"),
+    "history_dtps":("DTPS","DTPS","DTPS","DTPS"),
+    "history_single":("Coups ciblés","Targeted hits","Gezielte Treffer","被弾"),
+    "history_overheal":("Overheal %","Overheal %","Overheal %","Overheal %"),
+    "history_ehps":("HPS utiles","Effective HPS","Effektive HPS","有効HPS"),
+})
+I18N.update({
+"zone_unknown":("Zone inconnue","Unknown zone","Unbekanntes Gebiet","不明なエリア"),
+"zone_number":("Zone #{id}","Zone #{id}","Gebiet #{id}","エリア #{id}"),
+"self_pending":("Vous (nom en attente)","You (name pending)","Du (Name ausstehend)","自分（名前待機中）"),
+"monster_number":("Monstre #{id}","Monster #{id}","Monster #{id}","モンスター #{id}"),
+"item_number":("Objet #{id}","Item #{id}","Gegenstand #{id}","アイテム #{id}"),
+"action_number":("Action #{id}","Action #{id}","Aktion #{id}","アクション #{id}"),
+"market_untradeable":("Non négociable","Untradeable","Nicht handelbar","取引不可"),
+"market_world_missing":("Monde ?","World?","Welt?","ワールド？"),
+"flag_hint":("Survole un drapeau pour voir la langue.","Hover a flag to see the language.","Zeige auf eine Flagge, um die Sprache zu sehen.","旗にカーソルを合わせると言語名を表示します。"),
+"language_choose":("Choisir la langue","Choose language","Sprache auswählen","言語を選択"),
+"confirm":("OK","OK","OK","OK"),
+"unavailable":("N/D","N/A","k.A.","不明"),
+"game_data_note":("Noms du jeu en anglais si aucune traduction officielle n'existe.","Game names use English when no official translation exists.","Spielnamen auf Englisch, wenn keine offizielle Übersetzung vorliegt.","ゲーム内名称は公式訳がない場合、英語で表示します。"),
+"button_language":("Langue","Language","Sprache","言語"),
+"chocobo_name":("Chocobo","Chocobo","Chocobo","チョコボ"),
+})
+LOCALE_DIR=Path(__file__).parent/"engine"/"locales"
+def load_locales():
+    try:manifest=json.loads((LOCALE_DIR/"languages.json").read_text(encoding="utf-8"))
+    except (OSError,ValueError):manifest={"en":["gb","English"],"fr":["fr","Français"],"de":["de","Deutsch"],"ja":["jp","日本語"]}
+    catalogs={};available={}
+    fmt=string.Formatter()
+    def fields(text):return sorted((k,s,c) for _,k,s,c in fmt.parse(text) if k is not None)
+    for lang,meta in manifest.items():
+        if lang in LANG_INDEX:
+            available[lang]=meta;continue
+        try:
+            table=json.loads((LOCALE_DIR/(lang+".json")).read_text(encoding="utf-8"))
+            if set(table)!=set(I18N) or any(not isinstance(v,str) or not v.strip() or "\n" in v or fields(v)!=fields(I18N[k][1]) for k,v in table.items()):continue
+            catalogs[lang]=table;available[lang]=meta
+        except (OSError,TypeError,ValueError,KeyError):continue
+    return available,catalogs
+LOCALE_META,LOCALE_CATALOGS=load_locales()
+LANGUAGES={lang:meta[1] for lang,meta in LOCALE_META.items()}
+def tr(lang,token,**values):
+    if lang in LOCALE_CATALOGS:return LOCALE_CATALOGS[lang][token].format(**values)
+    return I18N[token][LANG_INDEX.get(lang,LANG_INDEX["en"])].format(**values)
+def game_lang(lang):return lang if lang in ("en","fr","de","ja") else "en"
+@functools.lru_cache(maxsize=4)
+def game_catalog(lang):
+    try:return json.loads(gzip.decompress((Path(__file__).parent/"engine"/("game_names_"+lang+".json.gz")).read_bytes()).decode("utf-8"))
+    except (OSError,ValueError):return {}
+def game_lookup(lang,kind,ident):
+    return game_catalog(game_lang(lang)).get(kind,{}).get(str(ident)) or game_catalog("en").get(kind,{}).get(str(ident))
+@functools.lru_cache(maxsize=6)
+def game_reverse(kind,lang):
+    rev=collections.defaultdict(list)
+    for ident,label in game_catalog(lang).get(kind,{}).items():rev[label].append(ident)
+    return dict(rev)
+def translated_game_name(lang,kind,ident=None,old=None):
+    if ident not in (None,"","unknown"):
+        value=game_lookup(lang,kind,ident)
+        if value:return value
+    if old:
+        # Legacy summaries used French names; match only unambiguous exact names.
+        for source in ("fr","en"):
+            keys=game_reverse(kind,source).get(old,[])
+            names={game_lookup(lang,kind,key) for key in keys}
+            if len(names)==1 and None not in names:return next(iter(names))
+    key={"zones":"zone_number","actions":"action_number","npc":"monster_number"}[kind]
+    if ident not in (None,"","unknown"):return tr(lang,key,id=ident)
+    if kind=="zones" and old in (None,"","Zone inconnue","Unknown zone"):return tr(lang,"zone_unknown")
+    if old:
+        match=re.fullmatch(r"(?:Zone|Monstre|Monster|Action) #(\d+)",old)
+        if match:return tr(lang,key,id=match[1])
+    return old or tr(lang,"unavailable")
+
+def key_name(binding,lang="fr"):
+    k,m=binding
+    ctrl="Strg" if lang=="de" else "Ctrl"
+    shift="Maj" if lang=="fr" else "Umschalt" if lang=="de" else "Shift"
+    name=LOCAL_KEYS.get(lang,LOCAL_KEYS["en"] if lang!="fr" else {}).get(k,KEY_NAMES.get(k,str(k)))
+    if lang!="fr":
+        name=LOCAL_KEYS.get(lang,LOCAL_KEYS["en"]).get(k,{0x10:"Shift",0x11:"Ctrl",0x12:"Alt",0x1B:"Esc",0x14:"Caps Lock"}.get(k,name))
+    if 0x60<=k<=0x69 or k in (0x6A,0x6B,0x6D,0x6E,0x6F):
+        if lang!="fr":name="Num "+KEY_NAMES[k].split(" ")[-1]
+    return "+".join(([ctrl] if m&1 else [])+([shift] if m&2 else [])+(["Alt"] if m&4 else [])+[name])
+
+class Overlay:
+    W=400
+    BG="#10151f"; CARD="#1b2432"; MUTED="#8b9bb1"; TEXT="#eef4ff"
+    SETTINGS=Path(os.environ.get("LOCALAPPDATA",os.environ["APPDATA"]))/"DottyRaidMeterDirect.settings.json"
+    def __init__(self,reader,preview=False,smoke=False):
+        self.reader=reader;self.preview=preview;self.smoke=smoke;self.mode=0;self.enabled=True
+        self.minimized=False;self.maximized=False;self.normal_layout=None;self.window_boxes=[];self.wait_sprite_origin=(8,28)
+        self.edit=True;self.drag=None;self.scroll_drag=None;self.scrollbars=[];self.rank_regions=[];self.rank_scroll={};self.rank_session=None;self.mvp_scroll=0;self.offset=None;self.game_bounds=None;self.game_hwnd=None
+        self.W=400;self.H=600
+        self.bindings=dict(DEFAULT_KEYS);self.settings_open=False;self.capture=None;self.capture_prev=None;self.settings_notice=""
+        self.opacity=0.94;self.opacity_drag=False;self.opacity_track=(12,0,100)
+        self.language="en";self.show_avatar=True;self.settings_tab="general";self.cache_clear_until=0;self.cache_notice=""
+        self.display=dict(DISPLAY_DEFAULTS);self.detail_key=None;self.detail_session=None;self.detail_scroll=0;self.row_boxes=[];self.detail_back=None
+        self.seen_victory=getattr(reader,"latest_victory",None)
+        self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_col=0
+        self.history_sort="dps";self.history_desc=True;self.history_boxes=[]
+        self.release=ReleaseCheck()
+        self.farm=GATHER.GatheringLedger(enabled=not preview and not smoke)
+        self.market=GATHER.Market(enabled=not preview and not smoke)
+        self.farm_world="";self.farm_boxes=[];self.farm_name_boxes=[];self.farm_hover_pos=None;self.farm_scroll=0;self.farm_compare=None;self.farm_reset_until=0
+        self.farm_previous_mode=0;self.farm_job=0;self.farm_last_avatar=0;self.farm_live_seen=0;self.main_tab_boxes=[];self.tab_manual=False
+        if not preview and not smoke:self.release.refresh()
+        if not preview and not smoke:
+            try:
+                cfg=json.loads((self.SETTINGS if self.SETTINGS.is_file() else self.SETTINGS.with_name("DottyRaidMeter.settings.json")).read_text(encoding="utf-8"))
+                self.W=max(300,min(1400,int(cfg["width"])))
+                self.H=max(250,min(1200,int(cfg["height"])))
+                off=cfg.get("offset")
+                if isinstance(off,list) and len(off)==2:self.offset=tuple(map(int,off))
+                self.opacity=max(0.25,min(1.0,float(cfg.get("opacity",0.94))))
+                lang=cfg.get("language","en")
+                if lang in LANGUAGES:self.language=lang
+                self.show_avatar=cfg.get("show_avatar",True) is not False
+                self.farm_world=str(cfg.get("farm_world",""))[:45]
+                custom=cfg.get("display",{})
+                if isinstance(custom,dict):self.display.update({k:v for k,v in custom.items() if k in DISPLAY_DEFAULTS and isinstance(v,bool)})
+                candidate=cfg.get("keybinds",{})
+                if isinstance(candidate,dict):
+                    loaded={}
+                    for action,default in DEFAULT_KEYS.items():
+                        value=candidate.get(action,default)
+                        if isinstance(value,(list,tuple)) and len(value)==2 and type(value[0]) is int and value[0] in KEY_NAMES and type(value[1]) is int and 0<=value[1]<=7:
+                            loaded[action]=tuple(value)
+                        else:loaded[action]=default
+                    if len(set(loaded.values()))==len(DEFAULT_KEYS):self.bindings=loaded
+            except (OSError,ValueError,TypeError,KeyError):pass
+        self.root=tk.Tk();self.root.title("Luciole (FFXIV Meter)");self.root.configure(bg=self.BG)
+        try:self.root.iconbitmap(str(Path(__file__).with_name("collector")/"Luciole-blue.ico"))
+        except (OSError,tk.TclError):pass
+        try:self.brand_icon=tk.PhotoImage(file=str(Path(__file__).with_name("collector")/"Luciole-blue-24.png"))
+        except (OSError,tk.TclError):self.brand_icon=None
+        try:self.mini_icon=tk.PhotoImage(file=str(Path(__file__).with_name("collector")/"Luciole-blue-16.png"))
+        except (OSError,tk.TclError):self.mini_icon=None
+        self.root.resizable(False,False)
+        self.root.attributes("-topmost", True)
+        if not preview:
+            self.root.overrideredirect(True);self.root.geometry(f"{self.W}x{self.H}+20000+20000")
+            self.root.attributes("-alpha",self.opacity)
+        self.canvas=tk.Canvas(self.root,width=self.W,height=self.H,highlightthickness=0,bg=self.BG)
+        self.canvas.pack(fill="both",expand=True)
+        self.hotkeys={action:False for action in DEFAULT_KEYS}
+        self.visible=not preview;self.nextread=0;self.nextdraw=0;self.avatar_frame=None;self.hwnd=0;self.last_geom=None;self.waiting_token=None
+        self.canvas.bind("<ButtonPress-1>",self.mouse_down)
+        self.canvas.bind("<B1-Motion>",self.mouse_move)
+        self.canvas.bind("<ButtonRelease-1>",self.mouse_up)
+        self.canvas.bind("<Motion>",self.hover)
+        self.canvas.bind("<Leave>",self.farm_hover_leave)
+        self.canvas.bind("<Button-3>",self.wait_menu)
+        self.canvas.bind("<MouseWheel>",self.wheel)
+        if preview:self.root.bind("<KeyPress>",self.preview_key)
+        self.root.update_idletasks()
+        if not preview:
+            self.u=ctypes.windll.user32
+            self.u.GetForegroundWindow.restype=ctypes.c_void_p
+            self.u.GetParent.argtypes=[ctypes.c_void_p];self.u.GetParent.restype=ctypes.c_void_p
+            self.u.GetWindowTextW.argtypes=[ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_int]
+            self.u.GetWindowRect.argtypes=[ctypes.c_void_p,ctypes.c_void_p]
+            self.u.GetWindowLongW.argtypes=[ctypes.c_void_p,ctypes.c_int];self.u.GetWindowLongW.restype=ctypes.c_long
+            self.u.SetWindowLongW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_long]
+            self.u.SetWindowPos.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_uint]
+            self.u.ShowWindow.argtypes=[ctypes.c_void_p,ctypes.c_int]
+            self.hwnd=self.u.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            self.nofocus();self.u.ShowWindow(self.hwnd,0);self.visible=False
+        self.draw()
+        self.root.after(200,self.tick)
+        if smoke:self.root.after(800,self.root.destroy)
+    def save(self):
+        if self.preview or self.smoke:return
+        nw,nh,no=self.normal_layout if self.maximized and self.normal_layout else (self.W,self.H,self.offset)
+        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"display":self.display,"farm_world":self.farm_world}),encoding="utf-8")
+        except OSError:pass
+    def nofocus(self):
+        # Only the overlay's Windows styles are changed, not the game.
+        self.hwnd=self.u.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+        ex=self.u.GetWindowLongW(self.hwnd,-20)
+        ex|=0x08000000|0x00000080|0x00080000 # noactivate / toolwindow / layered
+        if self.edit:ex&=~0x00000020
+        else:ex|=0x00000020
+        self.u.SetWindowLongW(self.hwnd,-20,ex)
+    def t(self,token,**values):return tr(self.language,token,**values)
+    def key_label(self,binding):return key_name(binding,self.language)
+    def toggle_minimize(self):
+        self.minimized=not self.minimized
+        self.drag=None;self.scroll_drag=None;self.opacity_drag=False;self.capture=None;self.capture_prev=None
+        if self.minimized and self.preview and not self.maximized:self.offset=(self.root.winfo_x(),self.root.winfo_y())
+        self.draw()
+        if self.preview:
+            w,h=self.display_size()
+            if self.minimized:self.root.geometry(f"{w}x{h}+12+{max(0,self.root.winfo_screenheight()-h-45)}")
+            elif self.maximized:self.root.geometry(f"{w}x{h}+0+0")
+            elif self.offset:self.root.geometry(f"{w}x{h}{self.offset[0]:+d}{self.offset[1]:+d}")
+        else:self.position()
+        self.save()
+    def toggle_maximize(self):
+        if self.minimized:self.minimized=False
+        self.drag=None;self.scroll_drag=None;self.opacity_drag=False
+        if self.maximized:
+            if self.normal_layout:self.W,self.H,self.offset=self.normal_layout
+            self.maximized=False;self.normal_layout=None
+        else:
+            if self.preview:self.offset=(self.root.winfo_x(),self.root.winfo_y())
+            self.normal_layout=(self.W,self.H,self.offset)
+            self.maximized=True
+            if self.game_bounds:
+                l,t,r,b=self.game_bounds;self.W=max(300,r-l);self.H=max(250,b-t)
+            else:self.W=max(300,self.root.winfo_screenwidth());self.H=max(250,self.root.winfo_screenheight())
+            self.offset=(0,0)
+        self.draw()
+        if self.preview:
+            w,h=self.display_size();ox,oy=self.offset or (0,0);self.root.geometry(f"{w}x{h}{ox:+d}{oy:+d}")
+        else:self.position()
+        self.save()
+    def quit_app(self):
+        try:self.farm_poll();self.farm.save()
+        except (OSError,ValueError):pass
+        self.save();self.root.destroy()
+    def window_action(self,action):
+        if action=="minimize":self.toggle_minimize()
+        elif action=="maximize":self.toggle_maximize()
+        elif action=="close":self.quit_app()
+        elif action=="history":
+            self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.draw()
+        elif action=="settings":
+            self.history_open=False;self.toggle_settings()
+    def draw_window_buttons(self,w,waiting=False):
+        c=self.canvas;self.window_boxes=[]
+        actions=("close","maximize","minimize") if waiting else ("close","maximize","minimize","settings","history")
+        for i,action in enumerate(actions):
+            x2=w-6-i*28;x1=x2-24;y1=7;y2=35;cx=(x1+x2)/2;cy=(y1+y2)/2
+            active=(action=="settings" and self.settings_open) or (action=="history" and self.history_open)
+            c.create_rectangle(x1,y1,x2,y2,fill="#36304e" if active else "#482a35" if action=="close" else self.CARD,outline="")
+            color="#ff9b9b" if action=="close" else "#d3c4ff"
+            if action=="close":
+                c.create_line(cx-4,cy-4,cx+4,cy+4,fill=color,width=2);c.create_line(cx-4,cy+4,cx+4,cy-4,fill=color,width=2)
+            elif action=="minimize":c.create_line(cx-5,cy+4,cx+5,cy+4,fill=color,width=2)
+            elif action=="maximize":
+                if self.maximized:
+                    c.create_rectangle(cx-3,cy-6,cx+6,cy+3,outline=color,width=1)
+                    c.create_rectangle(cx-6,cy-3,cx+3,cy+6,fill=self.CARD,outline=color,width=1)
+                else:c.create_rectangle(cx-5,cy-5,cx+5,cy+5,outline=color,width=1)
+            elif action=="settings":
+                self.text(cx,cy,"!" if self.release.state=="newer" else "\u2699","#edc66c" if self.release.state=="newer" else color,12,True,"center")
+            else:
+                for dy in (-4,0,4):c.create_line(cx-5,cy+dy,cx+5,cy+dy,fill=color,width=1)
+            self.window_boxes.append((action,x1,y1,x2,y2))
+        return min(b[1] for b in self.window_boxes)
+    def toggle_settings(self):
+        self.settings_open=not self.settings_open;self.capture=None;self.capture_prev=None;self.settings_notice=""
+        self.cache_clear_until=0;self.cache_notice=""
+        self.draw()
+    def assign(self,action,k,mods):
+        binding=(k,mods)
+        if k not in KEY_NAMES or not 0<=mods<=7:return False
+        for other,value in self.bindings.items():
+            if other!=action and value==binding:
+                self.settings_notice=self.t("conflict",action=self.t(other))
+                self.draw();return False
+        self.bindings[action]=binding
+        self.capture=None;self.capture_prev=None
+        self.settings_notice=self.t("saved",key=self.key_label(binding))
+        self.hotkeys={a:True for a in self.bindings} # wait for the captured key to be released
+        self.save();self.draw()
+        return True
+    def cache_files(self):
+        # Only disposable files explicitly belonging to Luciole. Do not include
+        # logs, combat history, FARM session, settings, or static game catalogues.
+        if self.preview or self.smoke:return []
+        root=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))
+        paths=[root/n for n in ("Luciole.local.identity.json","Luciole.own-names.json","Luciole.combat-names.json")]
+        project=Path(__file__).parent
+        for folder,patterns in ((project/"__pycache__",("Luciole.*.pyc",)),(project/"engine"/"__pycache__",("decoder.*.pyc","gathering.*.pyc"))):
+            if folder.is_dir() and not folder.is_symlink():
+                for pattern in patterns:paths.extend(folder.glob(pattern))
+        return [p for p in paths if p.is_file() and not p.is_symlink()]
+    def cache_size(self):
+        disk=0
+        for p in self.cache_files():
+            try:disk+=p.stat().st_size
+            except OSError:pass
+        seen=set()
+        def size(value):
+            if id(value) in seen:return 0
+            seen.add(id(value));n=sys.getsizeof(value)
+            if isinstance(value,dict):n+=sum(size(k)+size(v) for k,v in value.items())
+            elif isinstance(value,(tuple,list,set)):n+=sum(size(v) for v in value)
+            elif hasattr(value,"__dict__"):n+=size(vars(value))
+            return n
+        ram=sum(size(v) for v in (self.market.cache,self.market.names,self.market.name_attempts,self.market.worlds,self.market.centers) if v)
+        return disk,ram
+    def byte_label(self,n):
+        units=("o","Kio","Mio","Gio") if self.language=="fr" else ("B","KiB","MiB","GiB")
+        v=float(n);i=0
+        while v>=1024 and i<3:v/=1024;i+=1
+        return f"{v:.1f} {units[i]}" if i else f"{n} {units[0]}"
+    def clear_cache(self):
+        # The second explicit click authorizes clearing only these caches.
+        if time.monotonic()>=self.cache_clear_until:
+            self.cache_clear_until=time.monotonic()+7;self.cache_notice="";self.draw();return
+        failed=0
+        for p in self.cache_files():
+            try:p.unlink()
+            except FileNotFoundError:pass
+            except OSError:failed+=1
+        old=self.market;old.enabled=False
+        while True:
+            try:old.tasks.get_nowait()
+            except queue.Empty:break
+        self.market=GATHER.Market(enabled=not self.preview and not self.smoke)
+        self.cache_clear_until=0;self.cache_notice=self.t("cache_error",n=failed) if failed else self.t("cache_done")
+        self.draw()
+    def draw_cache_settings(self):
+        c=self.canvas;w=self.W
+        disk,ram=self.cache_size()
+        for y,key,n in ((83,"cache_disk",disk),(111,"cache_memory",ram)):
+            self.text(12,y,self.fit(self.t(key),w-115,9,True),self.MUTED,9,True)
+            self.text(w-12,y,self.byte_label(n),"#d3c4ff",10,True,"e")
+        pending=time.monotonic()<self.cache_clear_until
+        c.create_rectangle(12,134,w-12,166,fill="#572d3b" if pending else self.CARD,outline="#a88fff")
+        self.text(w/2,150,self.fit(self.t("cache_confirm" if pending else "cache_clear"),w-34,10,True),self.TEXT,10,True,"center")
+        self.text(12,185,self.fit(self.t("cache_safe"),w-24,8),self.MUTED,8)
+        if self.cache_notice:self.text(12,204,self.fit(self.cache_notice,w-24,9), "#73ddae",9,True)
+    def flag_icon(self,lang):
+        if not hasattr(self,"flag_icons"):self.flag_icons={}
+        if lang not in self.flag_icons:
+            try:self.flag_icons[lang]=tk.PhotoImage(master=self.root,file=str(LOCALE_DIR/"flags"/(LOCALE_META[lang][0]+".png")))
+            except (OSError,KeyError,tk.TclError):self.flag_icons[lang]=None
+        return self.flag_icons[lang]
+    def choose_language(self):
+        if getattr(self,"language_window",None) and self.language_window.winfo_exists():
+            self.language_window.lift();return
+        win=tk.Toplevel(self.root);self.language_window=win;win.title("Luciole - "+self.t("language_choose"))
+        win.configure(bg=self.BG);win.attributes("-topmost",True);win.geometry("560x440");win.minsize(340,280)
+        tk.Label(win,text=self.t("flag_hint"),bg=self.BG,fg=self.TEXT,wraplength=510).pack(pady=(8,4))
+        frame=tk.Frame(win,bg=self.BG);frame.pack(fill="both",expand=True,padx=10,pady=4)
+        cn=tk.Canvas(frame,bg=self.BG,highlightthickness=0)
+        bar=tk.Scrollbar(frame,orient="vertical",command=cn.yview);bar.pack(side="right",fill="y");cn.configure(yscrollcommand=bar.set);cn.pack(side="left",fill="both",expand=True)
+        grid=tk.Frame(cn,bg=self.BG);item=cn.create_window((0,0),window=grid,anchor="nw")
+        hover=tk.StringVar(value=LANGUAGES.get(self.language,"English"))
+        tk.Label(win,textvariable=hover,bg=self.BG,fg="#d3c4ff",font=("Segoe UI",11,"bold")).pack(pady=5)
+        tk.Label(win,text=self.t("game_data_note"),bg=self.BG,fg=self.MUTED,wraplength=510).pack(padx=10,pady=(0,8))
+        def pick(lang):
+            self.language=lang;self.settings_notice="";self.cache_notice="";self.save();win.destroy();self.draw()
+        buttons=[]
+        for lang,label in LANGUAGES.items():
+            img=self.flag_icon(lang)
+            btn=tk.Button(grid,image=img or "",text=lang.upper(),compound="top",width=58 if img else 7,height=43 if img else 2,bg="#36304e" if lang==self.language else self.CARD,fg=self.TEXT,activebackground="#a88fff",activeforeground=self.TEXT,relief="solid" if lang==self.language else "flat",borderwidth=2,cursor="hand2",command=lambda lang=lang:pick(lang))
+            btn.bind("<Enter>",lambda e,label=label:hover.set(label));btn.bind("<FocusIn>",lambda e,label=label:hover.set(label))
+            btn.bind("<MouseWheel>",lambda e:cn.yview_scroll(-int(e.delta/120),"units"))
+            buttons.append(btn)
+        def layout(e=None):
+            cols=max(4,cn.winfo_width()//68)
+            for i,btn in enumerate(buttons):btn.grid(row=i//cols,column=i%cols,padx=3,pady=3,sticky="nsew")
+            grid.update_idletasks();cn.configure(scrollregion=cn.bbox("all"))
+        cn.bind("<Configure>",layout);cn.bind("<MouseWheel>",lambda e:cn.yview_scroll(-int(e.delta/120),"units"))
+        win.bind("<Escape>",lambda e:win.destroy());win.after_idle(layout)
+    def draw_settings(self):
+        c=self.canvas;w=self.W;h=self.H
+        tabs=("general","shortcuts","stats_tab","updates","cache_tab");self.setting_tabs=[]
+        for i,tab in enumerate(tabs):
+            x1=12+i*(w-24)/len(tabs)+2;x2=12+(i+1)*(w-24)/len(tabs)-2
+            self.setting_tabs.append((tab,x1,x2))
+            active=self.settings_tab==tab
+            c.create_rectangle(x1,43,x2,65,fill="#36304e" if active else self.CARD,outline="#a88fff" if active else "")
+            self.text((x1+x2)/2,54,self.fit(self.t(tab),x2-x1-5,9,True),"#d3c4ff",9,True,"center")
+        if self.settings_tab=="general":
+            self.text(12,82,self.t("opacity"),self.TEXT,10,True)
+            self.text(w-12,82,f"{self.opacity*100:.0f} %","#d3c4ff",10,True,"e")
+            left,right,track_y=20,w-20,99
+            self.opacity_track=(left,track_y,right)
+            c.create_line(left,track_y,right,track_y,fill="#354357",width=5,capstyle="round")
+            knob=left+(right-left)*(self.opacity-0.25)/0.75
+            c.create_line(left,track_y,knob,track_y,fill="#a88fff",width=5,capstyle="round")
+            c.create_oval(knob-6,track_y-6,knob+6,track_y+6,fill="#e1d6ff",outline="#a88fff")
+            c.create_rectangle(12,119,w-12,149,fill=self.CARD,outline="")
+            self.text(20,134,self.t("avatar"),size=10,bold=True)
+            c.create_rectangle(w-100,123,w-20,145,fill="#235344" if self.show_avatar else "#354357",outline="")
+            self.text(w-60,134,self.t("on" if self.show_avatar else "off"),"#a5ffd1" if self.show_avatar else self.MUTED,9,True,"center")
+            self.text(12,164,self.t("language"),size=10,bold=True)
+            c.create_rectangle(12,177,w-12,207,fill=self.CARD,outline="#a88fff")
+            icon=self.flag_icon(self.language)
+            if icon:c.create_image(37,192,image=icon)
+            else:self.text(37,192,self.language.upper(),"#d3c4ff",9,True,"center")
+            self.text(63,192,self.fit(LANGUAGES.get(self.language,"English"),w-100,10,True),self.TEXT,10,True)
+            self.text(w-25,192,"▼","#d3c4ff",10,True,"center")
+            self.text(12,h-27,self.fit(self.t("autosave"),w-24,8),self.MUTED,8)
+        elif self.settings_tab=="cache_tab":
+            self.draw_cache_settings()
+        elif self.settings_tab=="updates":
+            self.text(12,82,"DEUCALION", "#d3c4ff",10,True)
+            self.text(12,103,self.t("version_installed",v=DEUCALION_INSTALLED),size=10)
+            self.text(12,123,self.t("version_latest",v=self.release.latest or "—"),size=10)
+            state=self.release.state
+            self.text(12,145,self.fit(self.t("update_"+state),w-24,9,True),"#73ddae" if state=="current" else "#edc66c",9,True)
+            c.create_rectangle(12,158,w-12,185,fill=self.CARD,outline="#a88fff")
+            self.text(w/2,171,self.t("update_refresh"),"#d3c4ff",10,True,"center")
+            self.text(12,197,self.fit(self.t("update_no_auto"),w-24,8),self.MUTED,8)
+            if self.release.checked:self.text(12,214,self.t("update_checked",t=self.release.checked.strftime("%H:%M")),self.MUTED,8)
+        elif self.settings_tab=="stats_tab":
+            self.display_boxes=[]
+            step=min(42,max(23,(h-107)//5))
+            for i,key in enumerate(DISPLAY_DEFAULTS):
+                col=i%2;row=i//2;x=12+col*(w-20)/2
+                ww=(w-32)/2;y=72+row*step
+                c.create_rectangle(x,y,x+ww,y+step-4,fill=self.CARD,outline="")
+                on=self.display[key]
+                c.create_rectangle(x+5,y+5,x+15,y+15,fill="#70d49f" if on else "#354357",outline="")
+                self.text(x+20,y+(step-4)/2,self.fit(self.t(key),ww-25,9),size=9)
+                self.display_boxes.append((key,x,y,x+ww,y+step-4))
+            self.text(12,h-27,self.fit(self.t("autosave"),w-24,8),self.MUTED,8)
+        else:
+            y=72;step=min(38,max(23,(h-121)//4))
+            for i,action in enumerate(ACTION_NAMES):
+                top=y+i*step
+                active=self.capture==action
+                c.create_rectangle(12,top,w-12,top+step-4,fill="#36304e" if active else self.CARD,outline="#a88fff" if active else "")
+                val=self.t("press") if active else self.key_label(self.bindings[action])
+                val=self.fit(val,(w-41)*.43,9,True)
+                self.text(21,top+(step-4)/2,self.fit(self.t(action),(w-41)*.54,9),size=9)
+                self.text(w-20,top+(step-4)/2,val,"#edc66c" if active else "#d3c4ff",9,True,"e")
+            self.settings_rows=(y,step)
+            note=self.settings_notice or self.t("hint_capture" if self.capture else "hint_keys")
+            self.text(12,h-34,self.fit(note,w-24,8),self.MUTED,8)
+            self.text(12,h-17,self.fit(self.t("reset"),w//2-24,8,True),"#a88fff",8,True)
+            self.text(w-12,h-17,self.t("close"),self.MUTED,8,False,"e")
+    def preview_key(self,e):
+        if not self.settings_open:return
+        if e.keysym=="Escape":self.capture=None;self.settings_notice=self.t("cancelled");self.draw();return
+        if not self.capture:return
+        mapping={"Prior":0x21,"Next":0x22,"End":0x23,"Home":0x24,"Insert":0x2D,"Delete":0x2E,"Return":0x0D,"space":0x20,"Left":0x25,"Up":0x26,"Right":0x27,"Down":0x28,"Tab":0x09,"BackSpace":0x08}
+        k=mapping.get(e.keysym)
+        if not k and len(e.keysym)==1 and e.keysym.upper().isalnum():k=ord(e.keysym.upper())
+        if not k and e.keysym.startswith("F") and e.keysym[1:].isdigit():k=0x70+int(e.keysym[1:])-1
+        if k in KEY_NAMES:self.assign(self.capture,k,(1 if e.state&4 else 0)|(2 if e.state&1 else 0)|(4 if e.state&0x20000 else 0))
+    def set_opacity(self,x):
+        left,_,right=self.opacity_track
+        fraction=max(0.0,min(1.0,(x-left)/max(1,right-left)))
+        self.opacity=round(0.25+0.75*fraction,2)
+        self.root.attributes("-alpha",self.opacity)
+        self.draw()
+    def farm_hover_leave(self,_e=None):
+        self.farm_hover_pos=None;self.canvas.delete("farm_tooltip")
+    def hover(self,e):
+        self.farm_hover_pos=(e.x,e.y)
+        self.draw_farm_tooltip()
+        if not self.edit:return
+        if self.minimized:cur="hand2"
+        elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in self.window_boxes):cur="hand2"
+        elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in getattr(self,"credit_boxes",[])):cur="hand2"
+        elif self.bar_at(e.x,e.y):cur="hand2"
+        elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in self.main_tab_boxes):cur="hand2"
+        elif self.settings_open and e.y>=50:cur="hand2"
+        elif not self.maximized and e.x>=self.W-28 and e.y>=self.H-28:cur="size_nw_se"
+        elif not self.maximized and e.y<42:cur="fleur"
+        else:cur=""
+        try:self.canvas.configure(cursor=cur)
+        except tk.TclError:pass
+    def mouse_down(self,e):
+        if not self.edit:return
+        if self.minimized:self.toggle_minimize();return
+        for action,x1,y1,x2,y2 in self.window_boxes:
+            if x1<=e.x<=x2 and y1<=e.y<=y2:self.window_action(action);return
+        if not self.settings_open:
+            for url,x1,y1,x2,y2 in getattr(self,"credit_boxes",[]):
+                if x1<=e.x<=x2 and y1<=e.y<=y2:
+                    webbrowser.open(url);return
+        bar=self.bar_at(e.x,e.y)
+        if bar:
+            key,x1,y1,x2,y2,thumb_y,thumb_h,maximum=bar
+            grab=e.y-thumb_y if thumb_y<=e.y<=thumb_y+thumb_h else thumb_h/2
+            self.scroll_drag=(key,grab)
+            self.move_scroll(e.y);return
+        for target,x1,y1,x2,y2 in self.main_tab_boxes:
+            if x1<=e.x<=x2 and y1<=e.y<=y2:self.select_tab(target);return
+        if self.settings_open:
+            if 43<=e.y<=65 and 12<=e.x<=self.W-12:
+                for tab,x1,x2 in self.setting_tabs:
+                    if x1<=e.x<=x2:self.settings_tab=tab;break
+                self.capture=None;self.capture_prev=None;self.settings_notice="";self.cache_clear_until=0;self.cache_notice="";self.draw();return
+            if self.settings_tab=="general":
+                left,track_y,right=self.opacity_track
+                if left-10<=e.x<=right+10 and abs(e.y-track_y)<=12:
+                    self.opacity_drag=True;self.set_opacity(e.x);return
+                if 119<=e.y<=149 and 12<=e.x<=self.W-12:
+                    self.show_avatar=not self.show_avatar;self.save();self.draw();return
+                if 177<=e.y<=207 and 12<=e.x<=self.W-12:
+                    self.choose_language();return
+            elif self.settings_tab=="cache_tab":
+                if 134<=e.y<=166 and 12<=e.x<=self.W-12:self.clear_cache();return
+            elif self.settings_tab=="updates":
+                if 158<=e.y<=185 and 12<=e.x<=self.W-12:
+                    self.release.refresh();self.draw();return
+            elif self.settings_tab=="stats_tab":
+                for key,x1,y1,x2,y2 in self.display_boxes:
+                    if x1<=e.x<=x2 and y1<=e.y<=y2:
+                        self.display[key]=not self.display[key]
+                        if not self.display["show_details"]:self.detail_key=None;self.detail_session=None
+                        if not self.display["show_mvp"] and self.mode==5:self.mode=0
+                        self.save();self.draw();return
+            else:
+                if e.y>=self.H-24 and e.x<self.W//2:
+                    self.bindings=dict(DEFAULT_KEYS);self.capture=None;self.settings_notice=self.t("reset_done")
+                    self.save();self.draw();return
+                top,step=getattr(self,"settings_rows",(72,32))
+                if top<=e.y<top+4*step:
+                    i=(e.y-top)//step
+                    self.capture=list(ACTION_NAMES)[i]
+                    self.capture_prev=None;self.settings_notice="";self.draw();return
+            if e.y>=42:return
+        if self.history_open:
+            for action,value,x1,y1,x2,y2 in self.history_boxes:
+                if x1<=e.x<=x2 and y1<=e.y<=y2:
+                    if action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0
+                    elif action=="actor":self.history_actor=value;self.history_offset=0
+                    elif action=="back":
+                        if self.history_actor is not None:self.history_actor=None
+                        else:self.history_id=None
+                        self.history_offset=0
+                    elif action=="sort":
+                        self.history_desc=not self.history_desc if self.history_sort==value else value!="name"
+                        self.history_sort=value;self.history_offset=0
+                    elif action=="col":self.history_col=max(0,min(9,self.history_col+value))
+                    self.draw();return
+            if e.y>=42 and not(e.x>=self.W-30 and e.y>=self.H-30):return
+        if not self.settings_open and not self.history_open and self.mode==6:
+            for action,value,x1,y1,x2,y2 in self.farm_boxes:
+                if x1<=e.x<=x2 and y1<=e.y<=y2:
+                    self.farm_action(action,value);return
+        if not self.settings_open and self.detail_key is not None and self.detail_back:
+            x1,y1,x2,y2=self.detail_back
+            if x1<=e.x<=x2 and y1<=e.y<=y2:
+                self.detail_key=None;self.detail_session=None;self.draw();return
+        if not self.settings_open and self.detail_key is None and self.display["show_details"]:
+            for key,x1,y1,x2,y2 in self.row_boxes:
+                if x1<=e.x<=x2 and y1<=e.y<=y2:
+                    self.detail_key=key;self.detail_session=self.reader.selected;self.detail_scroll=0;self.draw();return
+        if self.maximized:return
+        if e.x>=self.W-30 and e.y>=self.H-30:
+            kind="resize"
+        elif e.y<42:
+            kind="move"
+        else:return
+        off=self.offset or (0,0)
+        if self.preview:off=(self.root.winfo_x(),self.root.winfo_y())
+        self.drag=(kind,e.x_root,e.y_root,self.W,self.H,off)
+    def mouse_move(self,e):
+        if self.scroll_drag:self.move_scroll(e.y);return
+        if self.opacity_drag:self.set_opacity(e.x);return
+        if not self.edit or not self.drag or self.maximized or self.minimized:return
+        kind,sx,sy,w,h,off=self.drag
+        dx=e.x_root-sx;dy=e.y_root-sy
+        if kind=="move":
+            self.offset=(off[0]+dx,off[1]+dy)
+            if self.preview:
+                x,y=self.offset
+                dw,dh=self.display_size();self.root.geometry(f"{dw}x{dh}{x:+d}{y:+d}")
+        else:
+            maxw=1400;maxh=1200
+            if self.game_bounds:
+                l,t,r,b=self.game_bounds;maxw=min(maxw,r-l);maxh=min(maxh,b-t)
+            self.W=max(300,min(maxw,w+dx));self.H=max(250,min(maxh,h+dy))
+            self.canvas.configure(width=self.W,height=self.H)
+            self.draw()
+            if self.preview:self.root.geometry(f"{self.W}x{self.H}")
+        if not self.preview:self.position()
+    def mouse_up(self,e):
+        if self.scroll_drag:self.scroll_drag=None;return
+        if self.opacity_drag:
+            self.opacity_drag=False;self.save();return
+        if self.drag:
+            self.drag=None
+            self.save()
+    def select_tab(self,target):
+        self.tab_manual=True;self.history_open=False;self.settings_open=False
+        self.detail_key=None;self.detail_session=None
+        if target=="farm":
+            if self.mode!=6:self.farm_previous_mode=self.mode
+            self.mode=6;self.market.catalog()
+        elif self.mode==6:
+            modes=range(6 if self.display["show_mvp"] else 5)
+            self.mode=self.farm_previous_mode if self.farm_previous_mode in modes else 0
+        self.draw()
+    def cycle(self,step=1):
+        self.history_open=False;self.detail_key=None;self.detail_session=None
+        if self.mode==6:
+            self.select_tab("combat");return
+        modes=[0,1,2,3,4,5] if self.display["show_mvp"] else [0,1,2,3,4]
+        self.mode=modes[(modes.index(self.mode if self.mode in modes else 0)+step)%len(modes)]
+        self.farm_previous_mode=self.mode;self.draw()
+    def scroll_value(self,key):
+        return self.rank_scroll.get(key[5:],0) if key.startswith("rank:") else getattr(self,key,0)
+    def set_scroll_value(self,key,value):
+        if key.startswith("rank:"):self.rank_scroll[key[5:]]=max(0,int(value))
+        else:setattr(self,key,max(0,int(value)))
+    def draw_scrollbar(self,key,x,top,bottom,count,visible,maximum=None):
+        maximum=max(0,count-visible) if maximum is None else max(0,maximum)
+        if maximum<=0 or count<=0 or bottom-top<12:return
+        height=bottom-top;thumb_h=min(height-2,max(12,height*max(1,visible)/count))
+        offset=min(maximum,self.scroll_value(key));self.set_scroll_value(key,offset)
+        thumb_y=top+(height-thumb_h)*offset/maximum;c=self.canvas
+        c.create_rectangle(x,top,x+6,bottom,fill="#283344",outline="")
+        c.create_rectangle(x,thumb_y,x+6,thumb_y+thumb_h,fill="#a88fff",outline="")
+        self.scrollbars.append((key,x,top,x+6,bottom,thumb_y,thumb_h,maximum))
+    def bar_at(self,x,y):
+        return next((b for b in self.scrollbars if b[1]-2<=x<=b[3]+2 and b[2]<=y<=b[4]),None)
+    def move_scroll(self,y):
+        if not self.scroll_drag:return
+        key,grab=self.scroll_drag
+        bar=next((b for b in self.scrollbars if b[0]==key),None)
+        if not bar:return
+        _,x1,top,x2,bottom,thumb_y,thumb_h,maximum=bar
+        ratio=max(0,min(1,(y-grab-top)/max(1,bottom-top-thumb_h)))
+        self.set_scroll_value(key,round(ratio*maximum));self.draw()
+    def wheel(self,e):
+        if self.minimized:return
+        if self.history_open:
+            if e.state&1:self.history_col=max(0,min(9,self.history_col-(1 if e.delta>0 else -1)))
+            else:self.history_offset=max(0,self.history_offset-(1 if e.delta>0 else -1)*3)
+            self.draw();return
+        if not self.settings_open and self.mode==6:
+            self.farm_scroll=max(0,self.farm_scroll-(1 if e.delta>0 else -1)*(3 if self.farm_compare else 1))
+            self.draw();return
+        if not self.settings_open and self.detail_key is not None:
+            self.detail_scroll=max(0,self.detail_scroll-(1 if e.delta>0 else -1)*3)
+            self.draw();return
+        if not self.settings_open and not self.waiting_token:
+            if self.mode==5:
+                self.mvp_scroll=max(0,self.mvp_scroll-(1 if e.delta>0 else -1));self.draw();return
+            region=next((v for v in self.rank_regions if v[1]<=e.x<=v[3] and v[2]<=e.y<=v[4]),None)
+            if region is None and len(self.rank_regions)==1:region=self.rank_regions[0]
+            if region:
+                key=region[0];self.set_scroll_value(key,self.scroll_value(key)-(1 if e.delta>0 else -1)*3);self.draw()
+
+    def text(self,x,y,label,color=None,size=11,bold=False,anchor="w"):
+        self.canvas.create_text(x,y,text=label,fill=color or self.TEXT,anchor=anchor,font=("Segoe UI",size,"bold" if bold else "normal"))
+    def fit(self,label,width,size=9,bold=False):
+        from tkinter import font
+        f=font.Font(root=self.root,family="Segoe UI",size=size,weight="bold" if bold else "normal")
+        if f.measure(label)<=width:return label
+        while label and f.measure(label+"…")>width:label=label[:-1]
+        return label+"…"
+    @staticmethod
+    def short(text,n):
+        return text if len(text)<=n else text[:max(1,n-1)]+"…"
+    @staticmethod
+    def limits(roles,ranks,height,row_h,header_h):
+        cap=max(0,(height-len(roles)*(header_h+4))//row_h)
+        caps={r:0 for r in roles}
+        # Distribute one place per group before adding more. Larger DPS groups
+        # naturally get more rows by a weighted rotation.
+        order=[r for r in ("DPS","TANK","HEAL","DPS","HEAL","DPS","COMP") if r in roles]
+        for r in roles:
+            if cap and ranks[r]:caps[r]+=1;cap-=1
+        while cap>0 and any(caps[r]<len(ranks[r]) for r in roles):
+            for r in order:
+                if not cap:break
+                if caps[r]<len(ranks[r]):
+                    caps[r]+=1;cap-=1
+        return caps
+    def chocobo_icon(self,x,y,size):
+        # Original 16x16 pixel glyph, drawn as native canvas rectangles.
+        art=(
+            "....DD..........",
+            "...DYYD.........",
+            "..DYYYYDDD......",
+            "..DYYKYYDOD.....",
+            "..DYYYYYYOOD....",
+            "...DYYYYDOD.....",
+            "....DYYD........",
+            "DD..DYD.........",
+            "DYDDYYYDDD......",
+            ".DYYYYYYYYD.....",
+            "..DYYGGYYYYD....",
+            "...DYYYYYYD.....",
+            "....DDDDDD......",
+            ".....O..O.......",
+            ".....O..O.......",
+            "....OO.OO.......",
+        )
+        palette={"D":"#6c4827","Y":"#f3d16b","G":"#d6a542","K":"#1d202a","O":"#ef9b4d"}
+        scale=size/16
+        for yy,row in enumerate(art):
+            for xx,pixel in enumerate(row):
+                if pixel in palette:
+                    self.canvas.create_rectangle(round(x+xx*scale),round(y+yy*scale),round(x+(xx+1)*scale),round(y+(yy+1)*scale),fill=palette[pixel],outline="",tags=("chocobo_icon",))
+
+    @staticmethod
+    def brief_stat(n):
+        if n is None:return "N/D"
+        if abs(n)>=1000000:return f"{n/1000000:.2f}M"
+        if abs(n)>=10000:return f"{n/1000:.1f}k"
+        return f"{n:.0f}"
+    def actor_label(self,name,npc_id=None):
+        if name=="Vous (nom en attente)":return self.t("self_pending")
+        if npc_id:return translated_game_name(self.language,"npc",npc_id,name)
+        match=re.fullmatch(r"Monstre #(\d+)",name or "")
+        if match:return self.t("monster_number",id=match[1])
+        return name
+    def zone_label(self,zone_id,old):
+        return translated_game_name(self.language,"zones",zone_id,old)
+    def skill_label(self,skill,old=None):
+        if isinstance(skill,int):return translated_game_name(self.language,"actions",skill,old)
+        if skill in ("@dot","@hot"):return self.t(skill[1:])
+        return translated_game_name(self.language,"actions",None,skill)
+    def role_metric_lines(self,r,v):
+        b=self.brief_stat
+        pct=lambda n:"-" if n is None else f"{n:.0f}%"
+        ko=f"KO {v['deaths']}"
+        if r=="DPS":
+            return (f"{self.t('stat_damage')} {b(v['damage'])} | {ko}",
+                    f"{self.t('stat_crit')} {pct(v.get('crit_pct'))} | {self.t('stat_direct')} {pct(v.get('direct_pct'))}")
+        if r=="HEAL":
+            return (f"{self.t('stat_heal')} {b(v['heal'])} | {ko}",
+                    f"{b(v['dps'])} DPS | {self.t('stat_oh_unknown')}")
+        if r=="TANK":
+            return (f"{self.t('stat_taken')} {b(v['taken'])} | {b(v.get('dtps'))} DTPS",
+                    f"{b(v['dps'])} DPS | {ko}")
+        return (f"{self.t('stat_taken')} {b(v['taken'])} | {ko}",self.actor_label(v.get("owner","")))
+    def role_primary(self,r,v):
+        if r=="DPS":return f"{self.brief_stat(v['dps'])} DPS"
+        if r=="HEAL":return f"{self.brief_stat(v['hps'])} HPS"
+        if r=="TANK":return f"{v['single']} {self.t('stat_targets')}"
+        return f"{self.brief_stat(v['dps'])} / {self.brief_stat(v['hps'])}"
+    def section(self,r,rows,limit,x,y,w,row_h,header_h,compact,offset=None,draw_bar=True):
+        c=self.canvas;color=COLORS[r];start_y=y;key="rank:"+r
+        if offset is None:
+            offset=min(self.scroll_value(key),max(0,len(rows)-limit));self.set_scroll_value(key,offset)
+        c.create_rectangle(x,y,x+w,y+header_h,fill=self.CARD,outline="")
+        icon_offset=20 if r=="COMP" else 0
+        if r=="COMP":self.chocobo_icon(x+5,y+(header_h-16)/2,16)
+        caption=self.fit(self.t(r),w-50-icon_offset,9 if compact else 10,True)
+        self.text(x+7+icon_offset,y+header_h/2,caption,color,9 if compact else 10,True)
+        self.text(x+w-7,y+header_h/2,f"{offset+1}-{min(len(rows),offset+limit)}/{len(rows)}" if limit else f"0/{len(rows)}",self.MUTED,8,False,"e")
+        y+=header_h+2;row_top=y
+        metric=lambda v:v["dps"] if r in ("DPS","COMP") else v["single"] if r=="TANK" else v["hps"]
+        mx=max([1]+[metric(v) for v in rows])
+        for i,v in enumerate(rows[offset:offset+limit],offset+1):
+            value=metric(v);c.create_rectangle(x,y+1,x+w,y+row_h-2,fill="#151e2a",outline="")
+            c.create_rectangle(x,y+1,x+w*value/mx,y+row_h-2,fill={"DPS":"#572d3b","TANK":"#294565","HEAL":"#235344","COMP":"#5a4930"}[r],outline="")
+            cy=y+10
+            self.text(x+6,cy,f"{i:02}",color,8 if compact else 9,True)
+            self.text(x+27,cy,v["job"],color,8 if compact else 9,True)
+            label_x=x+77 if r=="COMP" else x+61
+            from tkinter import font
+            primary=self.role_primary(r,v)
+            size=9 if compact else 10
+            pw=font.Font(root=self.root,family="Segoe UI",size=size,weight="bold").measure(primary)
+            self.text(label_x,cy,self.fit(self.actor_label(v["name"]),max(18,w-(label_x-x)-pw-16),size,True),size=size,bold=True)
+            self.text(x+w-7,cy,primary,color,size,True,"e")
+            for j,line in enumerate(self.role_metric_lines(r,v)):
+                self.text(x+8,y+24+j*12,self.fit(line,w-16,8),self.MUTED,8)
+            if r!="COMP" and "key" in v and self.display["show_details"]:
+                self.row_boxes.append((v["key"],x,y,x+w,y+row_h))
+            y+=row_h
+        if draw_bar and len(rows)>limit and limit:
+            self.draw_scrollbar(key,x+w+3,row_top,y,len(rows),limit)
+            self.rank_regions.append((key,x,start_y,x+w+10,y))
+        return y+3
+    def rank_group(self,group,ranks,x,top,width,avail,row_h,header_h,compact):
+        limits=self.limits(group,ranks,avail,row_h,header_h)
+        if all(limits.values()):
+            y=top
+            for role in group:y=self.section(role,ranks[role],limits[role],x,y,width,row_h,header_h,compact)
+            return
+        flat=[(role,i) for role in group for i in range(len(ranks[role]))]
+        if not flat:return
+        key="rank:ALL:"+"/".join(group)
+        offset=min(self.scroll_value(key),len(flat)-1);self.set_scroll_value(key,offset)
+        y=top;pos=offset
+        while pos<len(flat):
+            role,start=flat[pos];remaining=top+avail-y
+            n=min(len(ranks[role])-start,max(0,(remaining-header_h-5)//row_h))
+            if n<=0:break
+            y=self.section(role,ranks[role],n,x,y,width,row_h,header_h,compact,offset=start,draw_bar=False)
+            pos+=n
+        shown=pos-offset
+        if shown:
+            self.draw_scrollbar(key,x+width+3,top,top+avail,len(flat),shown,maximum=len(flat)-1)
+            self.rank_regions.append((key,x,top,x+width+10,top+avail))
+    def farm_poll(self):
+        new_harvest=False
+        while self.reader.gather_queue:
+            t,event,job,item,qty=self.reader.gather_queue.popleft()
+            new_harvest=self.farm.direct(t,event,job,item,qty) or new_harvest
+        try:self.farm.poll()
+        except (OSError,ValueError):pass
+        self.market.poll()
+        for row in self.farm.rows.values():
+            if row.name.startswith("Item #"):
+                name=self.market.item_name(row.item,"fr")
+                if name:row.name=name;self.farm.dirty=True
+        self.farm.save()
+        avatar_job=self.reader.avatar.job
+        if avatar_job in JOBS and avatar_job!=self.farm_last_avatar:
+            self.farm_last_avatar=avatar_job;self.farm_live_seen=time.time()
+        logged_ts,logged_job=self.farm.last_job
+        # A fresh logged class-change can supplement a stale combat feed.
+        job=logged_job if logged_ts>=self.farm.cutoff and logged_ts>=self.farm_live_seen else avatar_job
+        if job!=self.farm_job:
+            before=self.farm_job;self.farm_job=job
+            if before in JOBS and job in JOBS and (before in GATHER.JOB_CODES)!=(job in GATHER.JOB_CODES):
+                self.tab_manual=False
+            if not self.tab_manual and job in GATHER.JOB_CODES and before not in GATHER.JOB_CODES and not self.settings_open and not self.history_open:
+                if self.mode!=6:self.farm_previous_mode=self.mode
+                self.detail_key=None;self.detail_session=None;self.mode=6
+            elif not self.tab_manual and before in GATHER.JOB_CODES and job in JOBS and job not in GATHER.JOB_CODES and self.mode==6 and self.farm_compare is None:
+                self.mode=self.farm_previous_mode if self.farm_previous_mode in range(6) else 0
+            self.nextdraw=0
+        if new_harvest and self.mode!=6 and not self.tab_manual and not self.settings_open and not self.history_open:
+            self.farm_previous_mode=self.mode;self.detail_key=None;self.detail_session=None;self.mode=6;self.nextdraw=0
+        if self.mode==6:self.market.catalog()
+    def choose_farm_world(self):
+        from tkinter import ttk
+        if getattr(self,"farm_world_window",None) and self.farm_world_window.winfo_exists():
+            self.farm_world_window.lift();return
+        self.market.catalog()
+        win=tk.Toplevel(self.root);self.farm_world_window=win;win.title("Luciole - "+self.t("farm_world"))
+        win.geometry("360x210");win.attributes("-topmost",True);win.configure(bg=self.BG)
+        tk.Label(win,text=self.t("farm_datacenter"),bg=self.BG,fg=self.TEXT).pack(pady=(12,4))
+        dc=ttk.Combobox(win,state="readonly",width=31);dc.pack(pady=4)
+        tk.Label(win,text=self.t("farm_world"),bg=self.BG,fg=self.TEXT).pack(pady=(8,4))
+        choice=ttk.Combobox(win,width=31);choice.set(self.farm_world);choice.pack(pady=4)
+        initialized=[False]
+        def names_of(center):
+            ids=self.market.centers.get(center,[])
+            return sorted(n for n,v in self.market.worlds.items() if v in ids)
+        def dc_change(_e=None):
+            names=names_of(dc.get());choice.configure(values=names,state="readonly")
+            if choice.get() not in names:choice.set(names[0] if names else "")
+        def refresh():
+            if not win.winfo_exists():return
+            if self.market.centers and not initialized[0]:
+                centers=sorted(self.market.centers);dc.configure(values=centers)
+                wid=self.market.worlds.get(self.farm_world)
+                center=next((x for x in centers if wid in self.market.centers[x]),centers[0])
+                dc.set(center);dc_change();initialized[0]=True
+            elif not self.market.centers and self.market.catalog_error:
+                choice.configure(state="normal");dc.configure(values=[])
+            win.after(1000,refresh)
+        def confirm():
+            value=choice.get().strip()
+            if self.market.worlds:
+                names={n.casefold():n for n in names_of(dc.get())}
+                if value.casefold() not in names:return
+                value=names[value.casefold()]
+            elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 '\\-]{0,40}",value):return
+            self.farm_world=value;self.farm_compare=None;self.farm_scroll=0;self.save();win.destroy();self.draw()
+        dc.bind("<<ComboboxSelected>>",dc_change)
+        ttk.Button(win,text=self.t("confirm"),command=confirm).pack(pady=9)
+        choice.bind("<Return>",lambda _e:confirm());refresh();choice.focus_set()
+    def farm_action(self,action,value):
+        if action=="world":self.choose_farm_world()
+        elif action=="reset":
+            if time.monotonic()<self.farm_reset_until:
+                self.farm.reset();self.farm_scroll=0;self.farm_compare=None;self.farm_reset_until=0
+            else:self.farm_reset_until=time.monotonic()+5
+        elif action=="compare":
+            self.farm_compare=value;self.farm_scroll=0;self.market.catalog()
+        elif action=="back":self.farm_compare=None;self.farm_scroll=0
+        self.draw()
+    @staticmethod
+    def farm_num(n):
+        return f"{n:,.0f}".replace(","," ")
+    def draw_farm_avatar(self,now):
+        c=self.canvas;c.delete("farm_avatar")
+        if not self.show_avatar or self.farm_compare or self.farm_job not in GATHER.JOB_CODES:return
+        pixels=pixel_sprite(JOBS[self.farm_job]);dy=int(now*2)%2
+        for (x,y),color in pixels.items():
+            c.create_rectangle(12+x,98+y-dy,13+x,99+y-dy,fill=color,outline="",tags=("farm_avatar",))
+    def draw_farm_tooltip(self):
+        c=self.canvas;c.delete("farm_tooltip")
+        if self.waiting_token or self.settings_open or self.history_open or self.mode!=6 or not self.farm_hover_pos:return
+        x,y=self.farm_hover_pos
+        for label,x1,y1,x2,y2 in self.farm_name_boxes:
+            if x1<=x<=x2 and y1<=y<=y2:
+                from tkinter import font
+                f=font.Font(root=self.root,family="Segoe UI",size=9)
+                width=min(self.W-24,max(80,f.measure(label)+18))
+                tx=max(6,min(x1,self.W-width-6))
+                lines=max(1,(f.measure(label)+max(1,width-16)-1)//max(1,width-16)+1)
+                height=lines*15+10
+                ty=y2+5 if y2+5+height<self.H-5 else max(5,y1-height-5)
+                c.create_rectangle(tx,ty,tx+width,ty+height,fill="#36304e",outline="#a88fff",tags=("farm_tooltip",))
+                c.create_text(tx+8,ty+height/2,text=label,width=width-16,anchor="w",fill=self.TEXT,font=("Segoe UI",9),tags=("farm_tooltip",))
+                c.tag_raise("farm_tooltip");return
+    def farm_item_label(self,item,old=""):
+        name=self.market.item_name(item,game_lang(self.language))
+        if name:return name
+        if self.language=="fr" and old and not old.startswith("Item #"):return old
+        return self.t("item_number",id=item)
+    def market_label(self,world,item,quality):
+        status=self.market.status(world,item,quality)
+        return self.t("market_untradeable") if status=="non-marchand" else self.t("market_world_missing") if status=="monde?" else status
+    def draw_farm(self,compact):
+        c=self.canvas;w=self.W;h=self.H;self.farm_boxes=[];self.farm_name_boxes=[]
+        def button(x1,y,x2,label,action,value=None):
+            c.create_rectangle(x1,y,x2,y+22,fill="#36304e",outline="")
+            self.text((x1+x2)/2,y+11,self.fit(label,x2-x1-8,8,True),self.TEXT,8,True,"center")
+            self.farm_boxes.append((action,value,x1,y,x2,y+22))
+        wid=self.market.worlds.get(self.farm_world)
+        dc=next((n for n,ids in self.market.centers.items() if wid is not None and wid in ids),"")
+        world=(dc+" / " if dc else "")+self.farm_world if self.farm_world else self.t("farm_pick_world")
+        button(12,70,max(90,w*.55),self.t("farm_world")+" : "+world,"world")
+        if self.farm_compare:
+            button(w*.58,70,w-12,self.t("back"),"back")
+            item,quality,old_name=self.farm_compare
+            name=("COL ? " if quality=="COL" else quality+" " if quality!="NQ" else "")+self.farm_item_label(item,re.sub(r"^(?:HQ|NQ|COL\s*\?)\s+","",old_name))
+            visible=self.fit(name,w-24,10,True)
+            self.text(12,105,visible,"#d3c4ff",10,True)
+            if visible!=name:self.farm_name_boxes.append((name,12,94,w-12,115))
+            self.text(12,121,self.fit(self.t("farm_compare_note"),w-24,8),self.MUTED,8)
+            self.market.catalog()
+            worlds=self.market.other_worlds(self.farm_world)
+            quotes=[(n,self.market.request(n,item,quality)) for n in worlds]
+            base=self.market.request(self.farm_world,item,quality)
+            quotes.sort(key=lambda t:(t[1].ask if t[1] and t[1].ask is not None else float("inf"),t[0]))
+            widths=(.32,.23,.23,.22);labels=(self.t("farm_world"),self.t("farm_buy"),self.t("farm_sell"),self.t("farm_margin"))
+            x=12;columns=[]
+            for frac,label in zip(widths,labels):
+                cw=(w-24)*frac;columns.append((x,cw));self.text(x+3,137,self.fit(label,cw-6,8,True),self.MUTED,8,True);x+=cw
+            cap=max(1,(h-171)//22);self.farm_scroll=min(self.farm_scroll,max(0,len(quotes)-cap))
+            for i,(n,q) in enumerate(quotes[self.farm_scroll:self.farm_scroll+cap]):
+                y=147+i*22;c.create_rectangle(12,y,w-12,y+20,fill=self.CARD,outline="")
+                fmt=lambda val:self.farm_num(val) if val is not None else "-"
+                diff=base.mean-q.ask if base and base.mean is not None and q and q.ask is not None else None
+                vals=(n,fmt(q.ask) if q else self.market_label(n,item,quality),(fmt(q.mean)+" ("+str(q.sample)+")") if q and q.mean is not None else "-",fmt(diff))
+                for j,((x,cw),v) in enumerate(zip(columns,vals)):
+                    self.text(x+3,y+10,self.fit(v,cw-6,8,j==0),"#d3c4ff" if n==self.farm_world else "#edc66c" if j==3 and diff is not None and diff>0 else self.TEXT,8,j==0)
+            if not worlds:self.text(12,157,self.t("farm_pick_world"),self.MUTED,9)
+            self.draw_scrollbar("farm_scroll",w-9,147,h-31,len(quotes),cap)
+            return
+        button(w*.58,70,w-12,self.t("farm_confirm_reset") if time.monotonic()<self.farm_reset_until else self.t("farm_reset"),"reset")
+        if self.waiting_token:
+            self.draw_wait(top=96);return
+        job=JOBS.get(self.farm_job,"?") if self.farm_job in GATHER.JOB_CODES else "-"
+        if job!="-" and not self.reader.job_confirmed:job+="?"
+        rows=self.farm.resource_rows()
+        priced=[]
+        for row in rows:
+            quote=self.market.request(self.farm_world,row.item,row.quality)
+            priced.append((row,quote))
+        total=sum(row.quantity*q.mean for row,q in priced if q and q.mean is not None)
+        unpriced=sum(1 for row,q in priced if not q or q.mean is None)
+        label_x=52 if self.show_avatar and self.farm_job in GATHER.JOB_CODES else 12
+        self.text(label_x,105,self.fit(self.t("farm_job",job=job)+" | "+self.farm_num(sum(row.quantity for row in rows))+" "+self.t("farm_units"),w-label_x-12,9,True),"#d3c4ff",9,True)
+        suffix=f" (+{unpriced} ?)" if unpriced else ""
+        self.text(label_x,121,self.fit(self.t("farm_value")+" : "+self.farm_num(total)+" G"+suffix,w-label_x-12,10,True),"#edc66c",10,True)
+        when=dt.datetime.fromtimestamp(self.farm.last_write).strftime("%H:%M:%S") if self.farm.last_write else "-"
+        if self.farm.last_direct:
+            direct=dt.datetime.fromtimestamp(self.farm.last_direct/1000).strftime("%H:%M:%S")
+            label=self.t("farm_direct",when=direct)
+        else:label=self.t("farm_lastwrite",when=when)
+        dense=h<320
+        if not dense:self.text(12,137,self.fit(label,w-24,8),self.MUTED,8)
+        self.draw_farm_avatar(time.time())
+        row_top=150 if dense else 165
+        cols=(.31,.24,.13,.14,.18);names=(self.t("farm_resource"),self.t("farm_trade"),self.t("farm_qty"),"G/u",self.t("farm_total"))
+        columns=[];x=12
+        for frac,label in zip(cols,names):
+            cw=(w-24)*frac;columns.append((x,cw));self.text(x+3,row_top-11,self.fit(label,cw-6,8,True),self.MUTED,8,True);x+=cw
+        priced.sort(key=lambda a:(-((a[1].mean or 0)*a[0].quantity if a[1] else 0),a[0].name,a[0].job))
+        from tkinter import font
+        job_font=font.Font(root=self.root,family="Segoe UI",size=8,weight="normal")
+        def wrap_jobs(item):
+            codes=GATHER.possible_jobs(item)
+            if not codes:return ["?"]
+            lines=[];line=""
+            for code in codes:
+                trial=line+"/"+code if line else code
+                if line and job_font.measure(trial)>columns[1][1]-6:
+                    lines.append(line);line=code
+                else:line=trial
+            if line:lines.append(line)
+            return lines
+        def row_height(row):return max(24,7+13*len(wrap_jobs(row.item)))
+        # Determine last scroll position by actual rendered row heights.
+        limit=max(24,h-row_top-41);used=0;last=0
+        for i in range(len(priced)-1,-1,-1):
+            rh=row_height(priced[i][0])
+            if used and used+rh>limit:break
+            used+=rh;last=i
+        self.farm_scroll=min(self.farm_scroll,last)
+        y=row_top;shown=0
+        for row,q in priced[self.farm_scroll:]:
+            job_lines=wrap_jobs(row.item);rh=row_height(row)
+            if y>row_top and y+rh>h-41:break
+            c.create_rectangle(12,y,w-12,y+rh-2,fill=self.CARD,outline="")
+            name=("COL ? " if row.quality=="COL" else row.quality+" " if row.quality!="NQ" or any(j<16 for j in GATHER.ITEM_JOBS.get(row.item,())) else "")+self.farm_item_label(row.item,row.name)
+            unit=f"{q.mean:.1f}" if q and q.mean is not None else self.market_label(self.farm_world,row.item,row.quality)
+            val=self.farm_num(row.quantity*q.mean) if q and q.mean is not None else "-"
+            vals=(name,"",self.farm_num(row.quantity),unit,val)
+            for j,((x,cw),v) in enumerate(zip(columns,vals)):
+                if j==1:
+                    for k,line in enumerate(job_lines):self.text(x+3,y+rh/2+(k-(len(job_lines)-1)/2)*13,line,self.TEXT,8)
+                elif j==0:
+                    visible=self.fit(v,cw-6,8,True)
+                    color="#edc66c" if row.quality=="HQ" else "#a5a9b5" if name.startswith("NQ ") else "#9ee8d9" if row.quality=="COL" else self.TEXT
+                    self.text(x+3,y+rh/2,visible,color,8,True)
+                    if visible!=v:self.farm_name_boxes.append((v,x,y,x+cw,y+rh-2))
+                else:self.text(x+3,y+rh/2,self.fit(v,cw-6,8,False),"#edc66c" if j==4 else self.TEXT,8,j==4)
+            self.farm_boxes.append(("compare",(row.item,row.quality,name),12,y,w-12,y+rh-2))
+            y+=rh;shown+=1
+        self.draw_scrollbar("farm_scroll",w-9,row_top,h-41,len(priced),shown,maximum=last)
+        if not priced:
+            self.text(12,177,self.fit(self.t("farm_wait"),w-24,9),self.MUTED,9)
+            started=dt.datetime.fromtimestamp(self.farm.cutoff).strftime("%H:%M")
+            self.text(12,194,self.fit(self.t("farm_since",when=started),w-24,8),self.MUTED,8)
+        self.text(12,h-35,self.fit(self.t("farm_click"),w-24,8),self.MUTED,8)
+    def combat_initialization_needed(self):
+        if self.mode==6 or self.reader.status!="live":return False
+        # The warning is informational, never a gate on combat effects.
+        r=self.reader
+        if not (r.identity_confirmed and r.job_confirmed and r.avatar.name and r.model.zone is not None):return True
+        ss=r.current
+        if ss and ss.hostile:
+            for actor in ss.party:
+                name=ss.names.get(actor,"")
+                if not name or name==actor or name=="Vous (nom en attente)" or not ss.jobs.get(actor):return True
+        return False
+
+    def waiting_reason(self):
+        if self.settings_open or self.history_open:return None
+        # The existing Farm ledger and public price lookup remain usable even
+        # if the game feed has not connected yet.
+        if self.mode==6 and (self.farm_compare or self.farm.rows):return None
+        status=self.reader.status
+        if status!="live":
+            if status=="version":return "direct_version"
+            if status=="collector_failed":return "collector_failed"
+            return "wait_deucalion"
+        if self.mode==6:
+            if self.farm_compare or self.farm.rows:return None
+            if self.farm_job in range(8,16):return "wait_craft"
+            if self.farm_job in (16,17,18):return "wait_harvest"
+            return "wait_farm"
+        session=(getattr(self.reader,"latest_victory",None) or self.reader.selected) if self.mode==5 else self.reader.selected
+        reason={1:"wait_damage",2:"wait_tank",3:"wait_heal",4:"wait_companion"}.get(self.mode,"wait_battle")
+        if not session or not session.hostile:return reason
+        if self.mode==4 and not session.pet_events:return reason
+        if self.mode in (1,2,3) and not session.ranked()[("DPS","TANK","HEAL")[self.mode-1]]:return reason
+        return None
+
+    def display_size(self):
+        if self.minimized:return 64,18
+        return self.W,self.H
+    def draw_miniature(self):
+        c=self.canvas;w,h=self.display_size()
+        c.configure(width=w,height=h)
+        if self.mini_icon:c.create_image(9,h/2,image=self.mini_icon)
+        self.text(20,h/2,"LUCIOLE","#d3c4ff",7,True)
+        if self.preview:self.root.geometry(f"{w}x{h}")
+
+    def draw_wait(self,top=66):
+        # Empty state is only the content area, never a separate window.
+        w,h=self.W,self.H;bottom=h-30
+        center=(top+bottom)/2
+        left=max(8,(w-324)//2);base=max(top,round(center-36))
+        self.wait_sprite_origin=(left,base)
+        if self.show_avatar:
+            draw_waiting_sprite(self.canvas,int(time.monotonic()*5)%4,*self.wait_sprite_origin)
+            x=left+74;anchor="w";width=min(240,w-x-12)
+        else:x=w/2;anchor="center";width=min(310,w-24)
+        warning=self.combat_initialization_needed()
+        self.canvas.create_text(x,center-13 if warning else center,text=self.t(self.waiting_token),width=width,fill="#d3c4ff",anchor=anchor,justify="left" if self.show_avatar else "center",font=("Segoe UI",10,"bold"),tags=("waiting_label",))
+        if warning:
+            self.canvas.create_text(x,center+15,text=self.t("zone_init_wait"),width=width,fill="#edc66c",anchor=anchor,justify="left" if self.show_avatar else "center",font=("Segoe UI",9),tags=("waiting_label",))
+        self.avatar_frame=None
+
+    def wait_menu(self,e):
+        if self.minimized or not self.waiting_token:return
+        menu=tk.Menu(self.root,tearoff=False,bg=self.CARD,fg=self.TEXT,activebackground="#36304e",activeforeground="#d3c4ff")
+        def history():
+            self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.draw()
+        menu.add_command(label=self.t("tab_combat"),command=lambda:self.select_tab("combat"))
+        menu.add_command(label=self.t("tab_farm"),command=lambda:self.select_tab("farm"))
+        menu.add_separator()
+        menu.add_command(label=self.t("settings"),command=self.toggle_settings)
+        menu.add_command(label=self.t("history_title"),command=history)
+        if self.mode==6:
+            menu.add_command(label=self.t("farm_pick_world"),command=self.choose_farm_world)
+        menu.add_separator()
+        menu.add_command(label=self.t("previous"),command=lambda:self.cycle(-1))
+        menu.add_command(label=self.t("next"),command=lambda:self.cycle(1))
+        try:menu.tk_popup(e.x_root,e.y_root)
+        finally:menu.grab_release()
+
+    def draw_main_tabs(self):
+        c=self.canvas;w=self.W;self.main_tab_boxes=[]
+        for target,x1,x2 in (("combat",12,w/2-3),("farm",w/2+3,w-12)):
+            active=(self.mode==6)==(target=="farm")
+            c.create_rectangle(x1,40,x2,62,fill="#36304e" if active else self.CARD,outline="#a88fff" if active else "#354357")
+            label=self.t("tab_"+target)
+            if target=="combat" and active:
+                label+=" / "+self.t("mode_"+("TOP","DPS","TANK","HEAL","COMP","MVP")[self.mode])
+            self.text((x1+x2)/2,51,self.fit(label,x2-x1-8,9,True),self.TEXT if active else self.MUTED,9,True,"center")
+            self.main_tab_boxes.append((target,x1,40,x2,62))
+    def draw(self):
+        c=self.canvas;c.delete("all");w=self.W;h=self.H
+        self.main_tab_boxes=[];self.scrollbars=[];self.rank_regions=[];self.window_boxes=[]
+        self.row_boxes=[];self.detail_back=None;self.credit_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[]
+        if self.minimized:
+            self.waiting_token=None;self.draw_miniature();return
+        self.waiting_token=self.waiting_reason()
+        c.configure(width=w,height=h)
+        if self.preview:self.root.geometry(f"{w}x{h}")
+        compact=w<390 or h<470
+        head_y=21
+        c.create_rectangle(0,0,w,5,fill="#a88fff",outline="")
+        mode=("TOP","DPS","TANK","HEAL","COMP","MVP","FARM")[self.mode]
+        header_x=12
+        if self.brand_icon:
+            c.create_image(24,head_y,image=self.brand_icon);header_x=42
+        button_left=self.draw_window_buttons(w)
+        mode_label=self.t("settings" if self.settings_open else "history" if self.history_open else "mode_detail" if self.detail_key is not None else "mode_"+mode)
+        from tkinter import font
+        title="LUCIOLE (FFXIV METER)" if w>=580 else "LUCIOLE"
+        mode_width=font.Font(root=self.root,family="Segoe UI",size=9,weight="bold").measure(mode_label)
+        title_width=font.Font(root=self.root,family="Segoe UI",size=9 if compact else 12,weight="bold").measure(title)
+        show_mode=button_left-header_x>=title_width+mode_width+20
+        self.text(header_x,head_y,self.fit(title,max(25,button_left-header_x-(mode_width+16 if show_mode else 8)),9 if compact else 12,True),"#d3c4ff",9 if compact else 12,True)
+        if show_mode:self.text(button_left-8,head_y,mode_label,"#d3c4ff",9,True,"e")
+        if self.settings_open:
+            self.draw_settings()
+            if self.preview:self.root.geometry(f"{w}x{h}")
+            return
+        if self.history_open:
+            self.draw_history(compact);self.draw_footer(compact);return
+        self.draw_main_tabs()
+        if self.mode==6:
+            self.draw_farm(compact);self.draw_footer(compact);self.draw_farm_tooltip();return
+        if self.waiting_token:
+            self.draw_wait(top=66);self.draw_footer(compact);return
+        if self.reader.selected is None or self.reader.status!="live":
+            token={"live":"init_direct","connecting":"direct_connect","version":"direct_version","collector_start":"collector_start","collector_failed":"collector_failed"}.get(self.reader.status,"direct_unavailable")
+            self.text(12,82,self.fit(self.t(token),w-24,10,True),"#edc66c",10,True)
+            self.draw_footer(compact);return
+        if self.detail_session is not None and self.detail_session is not self.reader.selected:
+            self.detail_key=None;self.detail_session=None
+        s=self.detail_session if self.detail_key is not None else (getattr(self.reader,"latest_victory",None) or self.reader.selected) if mode=="MVP" else self.reader.selected
+        if s is not self.rank_session:
+            self.rank_session=s;self.rank_scroll.clear();self.mvp_scroll=0
+        content_top=(141 if compact else 160) if self.show_avatar else (110 if compact else 120)
+        label_x=66 if compact and self.show_avatar else 82 if self.show_avatar else 12
+        if not s:
+            self.text(label_x,83,self.fit(self.t("wait"),w-label_x-12,11,True),size=11,bold=True)
+        else:
+            zone_label=self.zone_label(s.zone_id,s.zone)
+            current=self.reader.current
+            if current is not None and current is not s and current.zone_id!="unknown" and current.zone_id!=s.zone_id:
+                zone_label=self.zone_label(current.zone_id,current.zone)
+            self.text(label_x,76 if compact else 81,self.fit(zone_label,w-label_x-12,11 if compact else 13,True),size=11 if compact else 13,bold=True)
+            self.text(label_x,94 if compact else 103,self.fit(self.t("combat",n=len(s.party),time=clock(s.duration()),state=self.t("live" if s is self.reader.current and s.hostile and not self.reader.finished and time.time()-s.last<=20 else "last")),w-label_x-12,8 if compact else 9),self.MUTED,8 if compact else 9)
+            ranks=s.ranked()
+            if self.combat_initialization_needed():
+                self.text(label_x,content_top-8,self.fit(self.t("zone_init_hint"),w-label_x-10,8), "#edc66c",8,True)
+            if not s.party and not s.pet_events and mode!="COMP":self.text(12,content_top+12,self.fit(self.t("wait"),w-24,9),self.MUTED,9)
+            if self.detail_key is not None:
+                self.draw_detail(s,ranks,content_top,compact)
+                self.draw_footer(compact,True)
+                return
+            if mode=="MVP":
+                self.draw_mvp(s,ranks,content_top,compact)
+                self.draw_footer(compact)
+                return
+            roles=[r for r in ("DPS","TANK","HEAL") if (mode=="TOP" or mode==r) and ranks[r]]
+            if mode=="COMP":roles=["COMP"] if ranks["COMP"] else []
+            if mode=="COMP" and not ranks["COMP"]:
+                self.text(12,content_top+12,self.fit(self.t("no_comp"),w-24,9),self.MUTED,9)
+            row_h=46 if compact else 48;header_h=20 if compact else 24
+            avail=max(0,h-content_top-30)
+            # At large width independently fit DPS and support columns. At
+            # narrow width stack them, and adapt number of visible rows to height.
+            if w>=740 and mode=="TOP" and "DPS" in roles and len(roles)>1:
+                split=(w-32)//2
+                groups=[(["DPS"],12,split),([r for r in roles if r!="DPS"],20+split,w-32-split)]
+            else:groups=[(roles,12,w-24)]
+            for group,x,ww in groups:
+                if not group:continue
+                self.rank_group(group,ranks,x,content_top,ww,avail,row_h,header_h,compact)
+        self.draw_footer(compact)
+    def history_metric(self,v,k):
+        val=v.get(k)
+        if val is None:return self.t("unavailable")
+        if k=="type":return self.t("history_"+val)
+        if k=="job":return str(val)
+        return f"{val:,.1f}" if k in ("dps","hps","ehps","dtps","crit","direct_pct","overheal") else f"{val:,}"
+    def draw_history(self,compact):
+        c=self.canvas;w=self.W;h=self.H;self.history_boxes=[]
+        store=self.reader.history
+        store.save(self.reader.current)
+        def button(action,value,x1,y1,x2,y2,label):
+            c.create_rectangle(x1,y1,x2,y2,fill=self.CARD,outline="#36304e")
+            self.text((x1+x2)/2,(y1+y2)/2,self.fit(label,x2-x1-5,9,True),"#d3c4ff",9,True,"center")
+            self.history_boxes.append((action,value,x1,y1,x2,y2))
+        if self.history_id is None:
+            self.text(12,48,self.t("history_title"),"#d3c4ff",12,True)
+            n=store.count();step=38;cap=max(1,(h-100)//step)
+            self.history_offset=min(self.history_offset,max(0,n-cap))
+            rows=store.list(self.history_offset,cap)
+            if not rows:self.text(12,85,self.fit(self.t("history_empty"),w-24,9),self.MUTED,9)
+            for i,(ident,started,zone,duration,actors,zone_id) in enumerate(rows):
+                y=68+i*step;c.create_rectangle(12,y,w-12,y+step-3,fill=self.CARD,outline="")
+                label=dt.datetime.fromtimestamp(started).strftime("%d/%m %H:%M:%S")
+                self.text(20,y+10,self.fit(self.zone_label(zone_id,zone),w-105,10,True),self.TEXT,10,True)
+                self.text(w-20,y+10,clock(duration),"#73ddae",10,True,"e")
+                self.text(20,y+25,self.fit(label+"  •  "+self.t("history_count",n=actors),w-40,9),self.MUTED,9)
+                self.history_boxes.append(("battle",ident,12,y,w-12,y+step-3))
+            self.draw_scrollbar("history_offset",w-9,68,h-39,n,cap)
+            note=self.t("history_note") if store.persistent else self.t("history_session")
+            self.text(12,h-34,self.fit(note+f"  {n}",w-24,8),self.MUTED,8)
+            return
+        data=store.get(self.history_id)
+        if not data:self.history_id=None;self.history_offset=0;return
+        button("back",None,12,40,82,63,self.t("back"))
+        self.text(90,51,self.fit(self.zone_label(data.get("zone_id"),data["zone"])+" • "+clock(data["duration"]),w-102,10,True),self.TEXT,10,True)
+        rows=data["actors"]
+        if self.history_actor is not None:
+            v=next((x for x in rows if x["id"]==self.history_actor),None)
+            if not v:self.history_actor=None;return
+            self.text(12,76,self.fit(self.actor_label(v["name"],v.get("npc_id"))+"  "+v["job"]+"  "+self.t("history_"+v["type"]),w-24,11,True),"#d3c4ff",11,True)
+            lines=[(self.t("history_"+k),self.history_metric(v,k)) for k in ("dps","hps","ehps","overheal","damage","heal","taken","dtps","single","received_heal","deaths","crit","direct_pct")]
+            if v.get("owner"):lines.insert(0,(self.t("history_companion"),self.actor_label(v["owner"])))
+            lines.append((self.t("history_actions"),""))
+            lines.extend((self.skill_label(x.get("id"),x["name"]) if x.get("id") is not None else self.skill_label(x["name"]),f"{x['damage']:,} / {x['heal']:,}") for x in sorted(v.get("skills",[]),key=lambda x:-x["damage"]-x["heal"]))
+            step=22;cap=max(1,(h-124)//step)
+            self.history_offset=min(self.history_offset,max(0,len(lines)-cap))
+            for i,(label,right) in enumerate(lines[self.history_offset:self.history_offset+cap]):
+                y=94+i*step;c.create_rectangle(12,y,w-12,y+step-2,fill=self.CARD,outline="")
+                self.text(19,y+10,self.fit(label,w-150,9),self.TEXT,9)
+                self.text(w-19,y+10,self.fit(right,116,9),"#d3c4ff",9,True,"e")
+            self.draw_scrollbar("history_offset",w-9,94,h-30,len(lines),cap)
+            return
+        # Fixed name column; metric pages adapt to available width.
+        metrics=["dps","hps","taken","dtps","damage","heal","single","received_heal","deaths","crit","direct_pct","overheal","ehps","type","job"]
+        name_w=max(112,min(220,int(w*.39)));cw=90
+        visible=max(1,min(len(metrics),(w-24-name_w)//cw));cw=(w-24-name_w)/visible
+        self.history_col=min(self.history_col,len(metrics)-visible)
+        button("col",-1,w-68,67,w-42,89,"‹")
+        button("col",1,w-39,67,w-12,89,"›")
+        self.text(12,78,self.fit(self.t("history_note"),w-88,8),self.MUTED,8)
+        cols=[("name",12,name_w)]+[(k,12+name_w+i*cw,cw) for i,k in enumerate(metrics[self.history_col:self.history_col+visible])]
+        for k,x,width in cols:
+            label=self.t("history_actor" if k=="name" else "history_"+k)
+            if self.history_sort==k:label+=" ↓" if self.history_desc else " ↑"
+            button("sort",k,x,95,x+width-2,119,label)
+        key=self.history_sort
+        known=[a for a in rows if a.get(key) is not None]
+        unknown=[a for a in rows if a.get(key) is None]
+        rows=sorted(known,key=lambda a:(str(a[key]).casefold() if key in ("name","type","job") else a[key]),reverse=self.history_desc)+unknown
+        step=31 if compact else 36;cap=max(1,(h-150)//step)
+        self.history_offset=min(self.history_offset,max(0,len(rows)-cap))
+        colors={"player":"#d3c4ff","monster":"#ee727d","companion":"#edc66c"}
+        for i,v in enumerate(rows[self.history_offset:self.history_offset+cap]):
+            y=123+i*step;c.create_rectangle(12,y,w-12,y+step-2,fill=self.CARD,outline="")
+            self.text(19,y+9,self.fit(self.actor_label(v["name"],v.get("npc_id")),name_w-15,9,True),colors[v["type"]],9,True)
+            sub=self.t("history_"+v["type"])+(f" • {v['job']}" if v["job"] else "")
+            self.text(19,y+step-10,self.fit(sub,name_w-15,8),self.MUTED,8)
+            for k,x,width in cols[1:]:
+                label=self.history_metric(v,k)
+                self.text(x+width-6,y+step/2,self.fit(label,width-8,9),self.TEXT,9,True,"e")
+            self.history_boxes.append(("actor",v["id"],12,y,w-12,y+step-2))
+        self.draw_scrollbar("history_offset",w-9,123,h-39,len(rows),cap)
+        self.text(12,h-34,f"{self.history_offset+1 if rows else 0}–{min(len(rows),self.history_offset+cap)}/{len(rows)}",self.MUTED,8)
+
+    def draw_footer(self,compact,detail=False):
+        c=self.canvas;w=self.W;h=self.H
+        c.create_rectangle(0,h-27,w,h,fill=self.BG,outline="")
+        footer=self.t("footer",prev=self.key_label(self.bindings["previous"]),next=self.key_label(self.bindings["next"]),toggle=self.key_label(self.bindings["toggle"]),quit=self.key_label(self.bindings["quit"]))
+        self.text(12,h-20,self.fit(self.t("detail_hint") if detail else footer,w-35,8),self.MUTED,8)
+        credit=self.t("credit",name=DEVELOPER_NAME)
+        from tkinter import font
+        f=font.Font(root=self.root,family="Segoe UI",size=7,weight="bold")
+        gap=9;right=w-28 if self.edit and not self.maximized else w-12
+        if 12+f.measure(credit)+sum(f.measure(label)+gap for label,_ in DEVELOPER_LINKS)>right:
+            credit=DEVELOPER_NAME
+        self.text(12,h-8,credit,"#9cb9cc",7,True)
+        x=12+f.measure(credit)+gap;self.credit_boxes=[]
+        for label,url in DEVELOPER_LINKS:
+            width=f.measure(label)
+            self.text(x,h-8,label,"#83cdf7",7,True)
+            self.credit_boxes.append((url,x-2,h-15,x+width+2,h-1))
+            x+=width+gap
+        if self.edit and not self.maximized:
+            for i in (0,5,10):
+                c.create_line(w-18+i,h-4,w-4,h-18+i,fill="#a88fff",width=1)
+        if self.show_avatar and not self.waiting_token and not self.history_open and self.mode!=6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=62)
+        self.avatar_frame=None
+        if self.preview:self.root.geometry(f"{w}x{h}")
+    def draw_detail(self,s,ranks,top,compact):
+        c=self.canvas;w=self.W;h=self.H
+        v=next((v for r in ("DPS","TANK","HEAL") for v in ranks[r] if v.get("key")==self.detail_key),None)
+        if not v:return
+        color=COLORS[v["role"]]
+        c.create_rectangle(12,top,w-12,top+24,fill=self.CARD,outline="")
+        self.text(20,top+12,self.t("back"),"#d3c4ff",9,True)
+        self.text(w-20,top+12,self.fit(v["job"]+"  "+self.actor_label(v["name"]),w-114,10,True),color,10,True,"e")
+        self.detail_back=(12,top,95,top+24)
+        stats,crit,hits=s.player_details(self.detail_key)
+        fmt=lambda kind:f"{100*crit[kind]/hits[kind]:.1f}%" if hits[kind] else "—"
+        lines=[]
+        if self.display["detail_dps"]:lines.append((self.t("totals_dps",n=v["damage"],rate=v["dps"]),COLORS["DPS"],True))
+        if self.display["detail_heal"]:
+            lines.append((self.t("totals_heal",n=v["heal"],rate=v["hps"]),COLORS["HEAL"],True))
+            lines.append((self.t("stat_oh_unknown"),self.MUTED,False))
+            lines.append((self.t("stat_oh_explain"),self.MUTED,False))
+            lines.append((self.t("received_heal",n=v["received_heal"]),self.MUTED,False))
+        if self.display["detail_crit"]:
+            lines.append((self.t("hit_crit")+" : "+fmt("damage")+" / "+fmt("heal"),"#edc66c",False))
+            lines.append((self.t("stat_direct")+" : "+(f"{v['direct_pct']:.1f}%" if v.get("direct_pct") is not None else "-"),"#edc66c",False))
+            lines.append((self.t("crit_hint"),self.MUTED,False))
+        if self.display["detail_taken"]:
+            lines.append((self.t("taken",n=v["taken"])+f" | {v['dtps']:.0f} DTPS",COLORS["TANK"],False))
+            if v["role"]=="TANK":lines.append((self.t("hits",n=v["single"]),COLORS["TANK"],False))
+        if self.display["detail_deaths"]:lines.append((self.t("death",n=v["deaths"]),self.TEXT,False))
+        if self.display["detail_skills"]:
+            lines.append((self.t("skills_head"),"#d3c4ff",True))
+            order=sorted(stats.items(),key=lambda item:-item[1]["heal" if v["role"]=="HEAL" else "damage"])
+            for name,values in order:
+                name=self.skill_label(name)
+                lines.append((name,self.TEXT,False,f"{values['damage']:,} / {values['heal']:,}"))
+        y=top+28;step=19 if compact else 23
+        capacity=max(1,(h-28-y)//step)
+        self.detail_scroll=min(self.detail_scroll,max(0,len(lines)-capacity))
+        for line in lines[self.detail_scroll:self.detail_scroll+capacity]:
+            label,color,bold=line[:3]
+            c.create_rectangle(12,y,w-12,y+step-2,fill="#151e2a",outline="")
+            if len(line)==4:
+                from tkinter import font
+                right=line[3];rw=font.Font(root=self.root,family="Segoe UI",size=9,weight="bold").measure(right)
+                self.text(19,y+(step-2)/2,self.fit(label,max(18,w-46-rw),9),color,9)
+                self.text(w-19,y+(step-2)/2,right,"#d3c4ff",9,True,"e")
+            else:self.text(19,y+(step-2)/2,self.fit(label,w-38,9,bold),color,9,bold)
+            y+=step
+        self.draw_scrollbar("detail_scroll",w-9,top+28,h-29,len(lines),capacity)
+    def draw_mvp(self,s,ranks,top,compact):
+        c=self.canvas;w=self.W;h=self.H
+        self.text(12,top+8,self.fit(self.t("victory" if getattr(s,"victory",0) else "provisional")+" | TOP 4",w-24,10,True),"#edc66c",10,True)
+        top+=20;step=48 if compact else 52
+        entries=[]
+        for r in ("DPS","TANK","HEAL"):
+            rows=[v for v in ranks[r] if v.get("damage",0)>0 or v.get("heal",0)>0 or v["single"]>0 or v["taken"]>0][:4]
+            entries.extend((r,i,v) for i,v in enumerate(rows,1))
+            if not rows:entries.append((r,0,None))
+        cap=max(1,(h-top-29)//step);self.mvp_scroll=min(self.mvp_scroll,max(0,len(entries)-cap))
+        self.draw_scrollbar("mvp_scroll",w-9,top,h-29,len(entries),cap)
+        for i,(r,rank,v) in enumerate(entries[self.mvp_scroll:self.mvp_scroll+cap]):
+            y=top+i*step;color=COLORS[r]
+            c.create_rectangle(12,y,w-12,y+step-3,fill=self.CARD,outline="")
+            c.create_rectangle(12,y,15,y+step-3,fill=color,outline="")
+            if not v:
+                self.text(19,y+step/2,self.fit(self.t("mode_"+r)+" | "+self.t("mvp_empty"),w-42,9),self.MUTED,9);continue
+            x=22
+            if self.display["mvp_art"]:
+                pix=pixel_sprite(v["job"]);ox=19;oy=y+(step-36)/2
+                for (px,py),col in pix.items():
+                    c.create_rectangle(round(ox+px),round(oy+py),round(ox+px+1),round(oy+py+1),fill=col,outline="")
+                x=57
+            self.text(x,y+9,self.fit(f"{self.t('mode_'+r)} #{rank} | {v['job']} {self.actor_label(v['name'])}",w-x-20,9,True),color,9,True)
+            self.text(x,y+23,self.fit(self.role_primary(r,v)+" | "+self.role_metric_lines(r,v)[0],w-x-20,8,True),"#edc66c",8,True)
+            self.text(x,y+36,self.fit(self.role_metric_lines(r,v)[1],w-x-20,8),self.MUTED,8)
+    def maybe_mvp(self):
+        new=getattr(self.reader,"latest_victory",None)
+        if new is not None and new is not self.seen_victory:
+            self.seen_victory=new
+            if self.display["show_mvp"] and self.display["auto_mvp"] and not self.settings_open and not self.history_open and self.enabled and abs(time.time()-new.victory)<30:
+                self.detail_key=None;self.detail_session=None;self.mode=5;self.draw()
+    def keys(self):
+        fg=self.u.GetForegroundWindow()
+        name=ctypes.create_unicode_buffer(256)
+        self.u.GetWindowTextW(fg,name,len(name))
+        ingame=("FINAL FANTASY XIV" in name.value.upper()) or (self.edit and fg==self.hwnd)
+        if not ingame:
+            self.capture_prev=None
+            self.hotkeys={a:True for a in self.bindings}
+            return True
+        down=lambda v: bool(self.u.GetAsyncKeyState(v)&0x8000)
+        mods=(1 if down(0x11) else 0)|(2 if down(0x10) else 0)|(4 if down(0x12) else 0)
+        if self.settings_open:
+            # Broader key detection is only active while a user explicitly
+            # selects a binding and FFXIV is in the foreground.
+            if self.capture:
+                pressed={k for k in KEY_NAMES if down(k)}
+                if down(0x1B):
+                    self.capture=None;self.capture_prev=None;self.settings_notice=self.t("cancelled");self.draw()
+                elif self.capture_prev is not None:
+                    fresh=pressed-self.capture_prev
+                    if fresh:self.assign(self.capture,min(fresh),mods)
+                self.capture_prev=pressed
+            else:
+                for action in ("toggle","quit"):
+                    k,m=self.bindings[action]
+                    if down(k) and not self.hotkeys.get(action,False) and mods==m:
+                        if action=="toggle":self.toggle_minimize()
+                        else:self.quit_app();return False
+            self.hotkeys={a:down(k) for a,(k,m) in self.bindings.items()}
+            return True
+        for action,(k,m) in self.bindings.items():
+            v=down(k)
+            if v and not self.hotkeys.get(action,False) and mods==m:
+                if action=="previous":self.cycle(-1)
+                elif action=="next":self.cycle(1)
+                elif action=="toggle":self.toggle_minimize()
+                elif action=="quit":self.quit_app();return False
+            self.hotkeys[action]=v
+        return True
+    def position(self):
+        from ctypes import wintypes
+        fg=self.u.GetForegroundWindow(); name=ctypes.create_unicode_buffer(256)
+        self.u.GetWindowTextW(fg,name,len(name))
+        ingame="FINAL FANTASY XIV" in name.value.upper()
+        if ingame:self.game_hwnd=fg
+        elif self.edit and fg==self.hwnd and self.game_hwnd:ingame=True
+        if not self.enabled or not ingame:
+            if self.visible:self.u.ShowWindow(self.hwnd,0);self.visible=False
+            return
+        rect=wintypes.RECT()
+        if not self.u.GetWindowRect(self.game_hwnd,ctypes.byref(rect)):return
+        l,t,r,b=rect.left,rect.top,rect.right,rect.bottom
+        self.game_bounds=(l,t,r,b)
+        if self.minimized:
+            dw,dh=self.display_size();x=l+12;y=max(t,b-dh-12)
+        elif self.maximized:
+            nw,nh=max(300,r-l),max(250,b-t)
+            if (self.W,self.H)!=(nw,nh):
+                self.W,self.H=nw,nh;self.draw()
+            dw,dh=self.display_size();x,y=l,t
+        else:
+            if self.offset is None:self.offset=(max(0,r-l-self.W-24),55)
+            ox,oy=self.offset
+            ox=max(0,min(max(0,r-l-self.W),ox));oy=max(0,min(max(0,b-t-self.H),oy))
+            self.offset=(ox,oy);x,y=l+ox,t+oy
+            dw,dh=self.display_size()
+        geom=(x,y,dw,dh)
+        if geom!=self.last_geom or not self.visible:
+            self.nofocus()
+            self.u.SetWindowPos(self.hwnd,ctypes.c_void_p(-1),x,y,dw,dh,0x0010|0x0040)
+            self.u.ShowWindow(self.hwnd,4)
+            self.last_geom=geom;self.visible=True
+    def tick(self):
+        if not self.preview and not self.keys():return
+        now=time.monotonic()
+        if now>=self.nextread:
+            try:self.reader.update()
+            except (OSError,ValueError):pass
+            self.farm_poll()
+            if self.mode!=6:self.maybe_mvp()
+            if self.waiting_token and self.waiting_reason()!=self.waiting_token:self.nextdraw=0
+            self.nextread=now+.25
+        if now>=self.nextdraw and not self.drag and not self.opacity_drag and not self.scroll_drag:
+            try:self.draw()
+            except (OSError,ValueError):pass
+            self.nextdraw=now+1.0
+        if not self.minimized and self.waiting_token and self.show_avatar:
+            frame=("wait",int(now*5)%4)
+            if frame!=self.avatar_frame:
+                draw_waiting_sprite(self.canvas,frame[1],*self.wait_sprite_origin);self.avatar_frame=frame
+        elif not self.minimized and not self.settings_open and not self.history_open and self.mode==6 and self.show_avatar:
+            frame=("farm",self.farm_job,self.farm_compare,int(time.time()*2))
+            if frame!=self.avatar_frame:
+                self.draw_farm_avatar(time.time());self.avatar_frame=frame
+        if not self.minimized and not self.waiting_token and not self.settings_open and not self.history_open and self.mode!=6 and self.show_avatar:
+            a=self.reader.avatar;wall=time.time()
+            mode="ko" if a.dead else a.anim if wall<a.anim_until else "idle"
+            frame=(a.job,a.hp,a.maxhp,mode,int(wall*2) if mode in ("idle","ko") else int((wall-a.anim_start)*15))
+            if frame!=self.avatar_frame:
+                draw_avatar(self.canvas,a,wall,self.W<390 or self.H<470,offset_y=62);self.avatar_frame=frame
+        if not self.preview:self.position()
+        self.root.after(65,self.tick)
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--stats",action="store_true");parser.add_argument("--preview",action="store_true")
+    parser.add_argument("--smoke",action="store_true")
+    parser.add_argument("--standalone",action="store_true")
+    a=parser.parse_args()
+    reader=Reader(standalone=a.standalone and not (a.preview or a.smoke));reader.update()
+    if a.stats:return sample(reader)
+    app=Overlay(reader,a.preview,a.smoke)
+    try:app.root.mainloop()
+    finally:reader.close()
+    return 0
+if __name__=="__main__":sys.exit(main())

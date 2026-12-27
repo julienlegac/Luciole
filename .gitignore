@@ -1,0 +1,42 @@
+# Python and build products
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+collector/bin/
+collector/src/bin/
+collector/src/obj/
+dist/
+build/
+*.zip
+*.exe
+*.dll
+*.pdb
+# Generated game data: local assets, not licensed by Luciole
+engine/*.json.gz
+# User data, diagnostics, caches, captures and old copies
+*.bak
+*.log
+*.jsonl
+*.sqlite
+*.sqlite3
+*.db
+*.pcap
+*.pcapng
+*.lnk
+*.partial.json
+*.repair.json
+*.checked
+*.request
+*.settings.json
+*.session.json
+*.identity.json
+*.own-names.json
+*.combat-names.json
+.env
+.env.*
+# Tools
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

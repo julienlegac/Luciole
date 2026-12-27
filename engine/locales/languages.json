@@ -1,0 +1,402 @@
+{
+  "en": [
+    "gb",
+    "English"
+  ],
+  "fr": [
+    "fr",
+    "Français"
+  ],
+  "de": [
+    "de",
+    "Deutsch"
+  ],
+  "ja": [
+    "jp",
+    "日本語"
+  ],
+  "es": [
+    "es",
+    "Español"
+  ],
+  "pt": [
+    "pt",
+    "Português"
+  ],
+  "pt-BR": [
+    "br",
+    "Português (Brasil)"
+  ],
+  "it": [
+    "it",
+    "Italiano"
+  ],
+  "nl": [
+    "nl",
+    "Nederlands"
+  ],
+  "pl": [
+    "pl",
+    "Polski"
+  ],
+  "ru": [
+    "ru",
+    "Русский"
+  ],
+  "uk": [
+    "ua",
+    "Українська"
+  ],
+  "tr": [
+    "tr",
+    "Türkçe"
+  ],
+  "ar": [
+    "sa",
+    "العربية"
+  ],
+  "he": [
+    "il",
+    "עברית"
+  ],
+  "el": [
+    "gr",
+    "Ελληνικά"
+  ],
+  "cs": [
+    "cz",
+    "Čeština"
+  ],
+  "sk": [
+    "sk",
+    "Slovenčina"
+  ],
+  "hu": [
+    "hu",
+    "Magyar"
+  ],
+  "ro": [
+    "ro",
+    "Română"
+  ],
+  "bg": [
+    "bg",
+    "Български"
+  ],
+  "hr": [
+    "hr",
+    "Hrvatski"
+  ],
+  "sr": [
+    "rs",
+    "Српски"
+  ],
+  "bs": [
+    "ba",
+    "Bosanski"
+  ],
+  "sl": [
+    "si",
+    "Slovenščina"
+  ],
+  "mk": [
+    "mk",
+    "Македонски"
+  ],
+  "sq": [
+    "al",
+    "Shqip"
+  ],
+  "et": [
+    "ee",
+    "Eesti"
+  ],
+  "lv": [
+    "lv",
+    "Latviešu"
+  ],
+  "lt": [
+    "lt",
+    "Lietuvių"
+  ],
+  "fi": [
+    "fi",
+    "Suomi"
+  ],
+  "sv": [
+    "se",
+    "Svenska"
+  ],
+  "da": [
+    "dk",
+    "Dansk"
+  ],
+  "no": [
+    "no",
+    "Norsk"
+  ],
+  "is": [
+    "is",
+    "Íslenska"
+  ],
+  "mt": [
+    "mt",
+    "Malti"
+  ],
+  "ga": [
+    "ie",
+    "Gaeilge"
+  ],
+  "ca": [
+    "ad",
+    "Català"
+  ],
+  "be": [
+    "by",
+    "Беларуская"
+  ],
+  "ka": [
+    "ge",
+    "ქართული"
+  ],
+  "kk": [
+    "kz",
+    "Қазақша"
+  ],
+  "ky": [
+    "kg",
+    "Кыргызча"
+  ],
+  "tg": [
+    "tj",
+    "Тоҷикӣ"
+  ],
+  "tk": [
+    "tm",
+    "Türkmençe"
+  ],
+  "mn": [
+    "mn",
+    "Монгол"
+  ],
+  "hi": [
+    "in",
+    "हिन्दी"
+  ],
+  "bn": [
+    "bd",
+    "বাংলা"
+  ],
+  "ur": [
+    "pk",
+    "اردو"
+  ],
+  "ne": [
+    "np",
+    "नेपाली"
+  ],
+  "dz": [
+    "bt",
+    "རྫོང་ཁ"
+  ],
+  "zh-CN": [
+    "cn",
+    "简体中文"
+  ],
+  "zh-TW": [
+    "tw",
+    "繁體中文"
+  ],
+  "ko": [
+    "kr",
+    "한국어"
+  ],
+  "am": [
+    "et",
+    "አማርኛ"
+  ],
+  "ti": [
+    "er",
+    "ትግርኛ"
+  ],
+  "so": [
+    "dj",
+    "Soomaali"
+  ],
+  "om": [
+    "et",
+    "Afaan Oromoo"
+  ],
+  "af": [
+    "za",
+    "Afrikaans"
+  ],
+  "tn": [
+    "bw",
+    "Setswana"
+  ],
+  "ss": [
+    "sz",
+    "SiSwati"
+  ],
+  "rw": [
+    "rw",
+    "Kinyarwanda"
+  ],
+  "rn": [
+    "bi",
+    "Kirundi"
+  ],
+  "sn": [
+    "zw",
+    "Shona"
+  ],
+  "ht": [
+    "ht",
+    "Kreyòl ayisyen"
+  ],
+  "pap": [
+    "aw",
+    "Papiamento"
+  ],
+  "sm": [
+    "ws",
+    "Gagana Sāmoa"
+  ],
+  "to": [
+    "to",
+    "Lea faka-Tonga"
+  ],
+  "fj": [
+    "fj",
+    "Na Vosa Vakaviti"
+  ],
+  "mi": [
+    "nz",
+    "Te reo Māori"
+  ],
+  "dv": [
+    "mv",
+    "ދިވެހި"
+  ],
+  "lb": [
+    "lu",
+    "Lëtzebuergesch"
+  ],
+  "fo": [
+    "fo",
+    "Føroyskt"
+  ],
+  "kl": [
+    "gl",
+    "Kalaallisut"
+  ],
+  "id": [
+    "id",
+    "Bahasa Indonesia"
+  ],
+  "tl": [
+    "ph",
+    "Filipino"
+  ],
+  "ta": [
+    "in",
+    "தமிழ்"
+  ],
+  "te": [
+    "in",
+    "తెలుగు"
+  ],
+  "mr": [
+    "in",
+    "मराठी"
+  ],
+  "gu": [
+    "in",
+    "ગુજરાતી"
+  ],
+  "pa": [
+    "in",
+    "ਪੰਜਾਬੀ"
+  ],
+  "kn": [
+    "in",
+    "ಕನ್ನಡ"
+  ],
+  "ml": [
+    "in",
+    "മലയാളം"
+  ],
+  "si": [
+    "lk",
+    "සිංහල"
+  ],
+  "eu": [
+    "es",
+    "Euskara"
+  ],
+  "gl": [
+    "es",
+    "Galego"
+  ],
+  "jv": [
+    "id",
+    "Basa Jawa"
+  ],
+  "my": [
+    "mm",
+    "မြန်မာ"
+  ],
+  "qu": [
+    "pe",
+    "Runasimi"
+  ],
+  "ay": [
+    "bo",
+    "Aymara"
+  ],
+  "gn": [
+    "py",
+    "Avañe'ẽ"
+  ],
+  "crs": [
+    "sc",
+    "Kreol Seselwa"
+  ],
+  "tet": [
+    "tl",
+    "Tetun"
+  ],
+  "tpi": [
+    "pg",
+    "Tok Pisin"
+  ],
+  "ln": [
+    "cd",
+    "Lingála"
+  ],
+  "kg": [
+    "cg",
+    "Kikongo"
+  ],
+  "sg": [
+    "cf",
+    "Sängö"
+  ],
+  "ber": [
+    "ma",
+    "Tamaziɣt"
+  ],
+  "ps": [
+    "pk",
+    "پښتو"
+  ],
+  "sd": [
+    "pk",
+    "سنڌي"
+  ],
+  "uz": [
+    "uz",
+    "O‘zbekcha"
+  ]
+}
