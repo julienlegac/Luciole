@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0 - visual redesign
+
+- Refreshed anthracite and gold interface, improved spacing and adaptive compact layout.
+- Direct role tabs, sortable global combat table and clearer DPS/HPS/KO statistics.
+- Actual item and job icons loaded on demand through public API sources, with local caching.
+- 84 original animated avatars covering all 42 classes and jobs; remembered male/female appearance choice.
+- New four-frame waiting mascot, combat and gathering/crafting receipt animations.
+- Individually loaded, cached sprite frames avoid blocking the overlay; no additional runtime image dependency.
+- Existing combat formulas, windows, settings, languages and farm totals retained.
+
 ## 1.0.1 — collector startup
 
 - Request explicit standard Windows UAC authorization for the local collector only when needed.

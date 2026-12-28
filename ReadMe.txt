@@ -173,3 +173,11 @@ Sources et ressources utilisées lors du développement :
   Les traductions et drapeaux sont inclus localement. Aucune API de traduction ni de drapeaux n'est nécessaire à l'exécution.
 
 Luciole est un projet indépendant et non officiel, sans affiliation avec Square Enix. FINAL FANTASY XIV et son contenu appartiennent à leurs ayants droit respectifs. Les composants tiers conservent leurs licences d'origine.
+
+Item icons / Icônes des objets : https://v2.xivapi.com/docs/guides/assets/
+Job pictograms / Pictogrammes des métiers : https://github.com/xivapi/classjob-icons
+Downloaded only as needed and cached locally / chargés à la demande, cache local.
+
+AVATARS / AVATARS ANIMES
+EN: Choose the male/female symbol in Settings > General. Original artwork covers all 42 classes/jobs, with combat and gathering/crafting receipt animations. The choice is saved locally.
+FR : Choisissez le symbole masculin/feminin dans Parametres > General. Les 42 classes et metiers disposent de deux variantes, animees en combat et lors des gains de recolte ou de craft. Le choix est enregistre localement.

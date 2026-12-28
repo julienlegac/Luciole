@@ -19,3 +19,7 @@ Python, Tcl/Tk, SQLite, Windows and .NET retain their own licenses. For their pr
 FINAL FANTASY XIV is a trademark of Square Enix. Its game content belongs to the respective rights holders. Luciole is independent and unaffiliated.
 
 The repository does not include player data, game captures, personal settings, third-party compiled binaries, or the generated game catalogs. The Windows ZIP includes only the compiled Luciole collector and its corresponding source; Deucalion is obtained from upstream during optional setup.
+
+Item images and job pictograms are optional runtime assets from [XIVAPI v2](https://v2.xivapi.com/docs/guides/assets/) and [XIVAPI ClassJob Icons](https://github.com/xivapi/classjob-icons). These game images are not distributed under the Luciole source license. The code only references the source assets; attribution to their respective rights holders is retained.
+
+The bundled chibi illustrations and waiting mascot are original AI-assisted artwork prepared for Luciole, not extracted game sprites or official Square Enix artwork.

@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Ozzlo
 from __future__ import annotations
-import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string
+import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string, base64, math
+from engine.icons import IconCache
+from engine.avatars import sprite as avatar_sprite, combat_pose, farm_pose, waiting_sprite
 from pathlib import Path
 from dataclasses import dataclass, field
 import tkinter as tk
@@ -385,6 +387,10 @@ def waiting_pixels(phase):
 
 def draw_waiting_sprite(canvas,phase,ox,oy,scale=2):
     canvas.delete("waiting_sprite")
+    art=waiting_sprite(canvas,phase)
+    if art:
+        canvas.create_image(ox+32,oy+36,image=art,tags=("waiting_sprite",))
+        return
     rows=collections.defaultdict(dict)
     for (x,y),color in waiting_pixels(phase).items():rows[y][x]=color
     for y,line in rows.items():
@@ -420,7 +426,7 @@ class AvatarState:
         elif not was or t>self.death_time+.3:
             self.dead=False
             if was:self.anim_until=0;self.react("revive",t)
-def draw_avatar(canvas,avatar,now,compact,offset_y=0):
+def draw_avatar(canvas,avatar,now,compact,offset_y=0,gender="m"):
     canvas.delete("avatar")
     if not avatar:return
     job=JOBS.get(avatar.job,"?")
@@ -433,22 +439,27 @@ def draw_avatar(canvas,avatar,now,compact,offset_y=0):
     elif mode in ("hit","heavy"):dx=-2 if mode=="hit" else (-3 if int(elapsed*18)%2 else 2);dy=1
     elif mode=="heal":dy=-1 if int(elapsed*6)%2 else 0
     elif mode=="revive":dy=-3 if elapsed<.5 else 0
-    # Draw contiguous horizontal pixels together for a crisp, low-overhead sprite.
-    rows=collections.defaultdict(dict)
-    for (x,y),col in pix.items():
-        if mode=="ko":x,y=34-y,15+x//2
-        if mode in ("hit","heavy") and elapsed<.14 and col not in ("#10131f","#222b3c"):
-            col="#ff9d9a" if mode=="heavy" else "#e48a86"
-        rows[y+dy][x+dx]=col
     def rect(x,y,w,h,col):
         canvas.create_rectangle(round(ox+x*scale),round(oy+y*scale),round(ox+(x+w)*scale),round(oy+(y+h)*scale),fill=col,outline="",tags=("avatar",))
-    for yy,line in rows.items():
-        xs=sorted(line);a=last=xs[0];col=line[a]
-        for x in xs[1:]:
-            if x!=last+1 or line[x]!=col:
-                rect(a,yy,last-a+1,1,col);a=x;col=line[x]
-            last=x
-        rect(a,yy,last-a+1,1,col)
+    size=48 if compact else 60
+    art=avatar_sprite(canvas,job,gender,size,combat_pose(mode,elapsed,now))
+    if art:
+        canvas.create_image(30 if compact else 37,oy+size/2+dy,image=art,tags=("avatar",))
+    else:
+        # Draw contiguous horizontal pixels together for a crisp, low-overhead sprite.
+        rows=collections.defaultdict(dict)
+        for (x,y),col in pix.items():
+            if mode=="ko":x,y=34-y,15+x//2
+            if mode in ("hit","heavy") and elapsed<.14 and col not in ("#10131f","#222b3c"):
+                col="#ff9d9a" if mode=="heavy" else "#e48a86"
+            rows[y+dy][x+dx]=col
+        for yy,line in rows.items():
+            xs=sorted(line);a=last=xs[0];col=line[a]
+            for x in xs[1:]:
+                if x!=last+1 or line[x]!=col:
+                    rect(a,yy,last-a+1,1,col);a=x;col=line[x]
+                last=x
+            rect(a,yy,last-a+1,1,col)
     if mode in ("heal","revive"):
         for i,(x,y) in enumerate(((3,6),(28,9),(5,24),(26,3))):
             yy=y-int(elapsed*6)+i%2;rect(x,yy,1,3,"#a5ffd1");rect(x-1,yy+1,3,1,"#61e4a5")
@@ -459,7 +470,7 @@ def draw_avatar(canvas,avatar,now,compact,offset_y=0):
         for i in range(7):
             rect(23+i//2,6+i,2,1,"#fff0c1")
     hp=avatar.hp;mx=avatar.maxhp
-    bar_y=(59 if compact else 77)+offset_y
+    bar_y=(57 if compact else 73)+offset_y
     canvas.create_rectangle(6,bar_y,55 if compact else 68,bar_y+4,fill="#283344",outline="",tags=("avatar",))
     ratio=hp/mx if mx else 0
     color="#ed6f79" if ratio<=.30 else "#70d49f"
@@ -1042,7 +1053,7 @@ KEY_NAMES.update({i:chr(i) for i in range(0x41,0x5B)})
 KEY_NAMES.update({i:f"Pavé {i-0x60}" for i in range(0x60,0x6A)})
 KEY_NAMES.update({i:f"F{i-0x70+1}" for i in range(0x70,0x88)})
 LANGUAGES={'fr':'Français','en':'English','de':'Deutsch','ja':'日本語'}
-I18N={'general': ('Général', 'General', 'Allgemein', '一般'), 'shortcuts': ('Raccourcis', 'Hotkeys', 'Tasten', 'ショートカット'), 'settings': ('PARAM.', 'SETTINGS', 'OPTIONEN', '設定'), 'previous': ('Catégorie précédente', 'Previous category', 'Vorige Kategorie', '前のカテゴリ'), 'next': ('Catégorie suivante', 'Next category', 'Nächste Kategorie', '次のカテゴリ'), 'toggle': ('Afficher / masquer', 'Show / hide', 'Ein-/ausblenden', '表示／非表示'), 'quit': ('Quitter l’overlay', 'Exit overlay', 'Overlay beenden', 'オーバーレイ終了'), 'opacity': ('Opacité', 'Opacity', 'Deckkraft', '不透明度'), 'avatar': ('Avatar animé', 'Animated avatar', 'Animierter Avatar', 'アニメーションアバター'), 'on': ('Activé', 'On', 'An', 'オン'), 'off': ('Désactivé', 'Off', 'Aus', 'オフ'), 'language': ('Langue', 'Language', 'Sprache', '言語'), 'press': ('Appuie sur une touche…', 'Press a key…', 'Taste drücken…', 'キーを押す…'), 'conflict': ('Déjà utilisé : {action}', 'Already used: {action}', 'Belegt: {action}', '使用中：{action}'), 'saved': ('Raccourci enregistré : {key}', 'Hotkey saved: {key}', 'Taste gespeichert: {key}', 'キーを保存：{key}'), 'cancelled': ('Annulé', 'Cancelled', 'Abgebrochen', 'キャンセル'), 'reset_done': ('Raccourcis réinitialisés', 'Hotkeys reset', 'Tasten zurückgesetzt', '初期設定に戻しました'), 'hint_capture': ('Échap annule. Ctrl, Maj et Alt acceptés.', 'Esc cancels. Ctrl, Shift and Alt supported.', 'Esc bricht ab. Strg, Umschalt, Alt möglich.', 'Escで取消。Ctrl・Shift・Alt使用可。'), 'hint_keys': ('Clique sur un raccourci pour le modifier.', 'Click a hotkey to change it.', 'Zum Ändern eine Taste anklicken.', 'クリックしてキーを変更。'), 'reset': ('Par défaut', 'Reset hotkeys', 'Zurücksetzen', '初期設定'), 'close': ('Fermer via ⚙', 'Close with ⚙', 'Schließen: ⚙', '⚙で閉じる'), 'autosave': ('Modifications enregistrées automatiquement.', 'Changes are saved automatically.', 'Änderungen werden automatisch gespeichert.', '設定は自動保存されます。'), 'DPS': ('DÉGÂTS / S', 'DAMAGE / S', 'SCHADEN / S', '与ダメージ / 秒'), 'TANK': ('TANK • coups ciblés', 'TANK • targeted hits', 'TANK • gezielte Treffer', 'タンク • 単体被弾数'), 'HEAL': ('SOINS / S • utiles ≈', 'HEAL / S • effective ≈', 'HEILUNG / S • effektiv ≈', '回復量 / 秒 • 有効 ≈'), 'COMP': ('COMPAGNONS • DPS / HPS', 'COMPANIONS • DPS / HPS', 'BEGLEITER • DPS / HPS', 'バディ・ペット • DPS / HPS'), 'death': ('{n} mort(s)', '{n} death(s)', '{n} Tod(e)', '戦闘不能 {n} 回'), 'raw_hps': ('{n:.0f} HPS bruts', '{n:.0f} raw HPS', '{n:.0f} HPS brutto', '{n:.0f} 総HPS'), 'taken': ('{n:,} reçus', '{n:,} damage taken', '{n:,} erlitt. Schaden', '被ダメージ {n:,}'), 'wait': ('En attente d’un combat…', 'Waiting for combat…', 'Warte auf Kampf…', '戦闘待機中…'), 'combat': ('{n} joueurs • {time} de combat • {state}', '{n} players • {time} combat • {state}', '{n} Spieler • {time} Kampf • {state}', '{n} 人 • 戦闘 {time} • {state}'), 'live': ('EN COURS', 'LIVE', 'AKTIV', '戦闘中'), 'last': ('DERNIER', 'LAST', 'LETZTER', '直近'), 'no_comp': ('Aucun compagnon en combat dans les logs.', 'No companion combat in the logs.', 'Keine Begleiterkämpfe im Log.', 'ログにバディ・ペットの戦闘なし。'), 'footer': ('{prev}/{next} catégories • {toggle} masquer • {quit} quitter', '{prev}/{next} categories • {toggle} hide • {quit} exit', '{prev}/{next} Kategorien • {toggle} ausbl. • {quit} Ende', '{prev}/{next} 切替 • {toggle} 非表示 • {quit} 終了'), 'mode_TOP': ('TOP', 'TOP', 'TOP', '総合'), 'mode_DPS': ('DPS', 'DPS', 'DPS', 'DPS'), 'mode_TANK': ('TANK', 'TANK', 'TANK', 'タンク'), 'mode_HEAL': ('HEAL', 'HEAL', 'HEILUNG', 'ヒーラー'), 'mode_COMP': ('COMP.', 'COMP.', 'BEGL.', 'バディ')}
+I18N={'general': ('Général', 'General', 'Allgemein', '一般'), 'shortcuts': ('Raccourcis', 'Hotkeys', 'Tasten', 'ショートカット'), 'settings': ('PARAM.', 'SETTINGS', 'OPTIONEN', '設定'), 'previous': ('Catégorie précédente', 'Previous category', 'Vorige Kategorie', '前のカテゴリ'), 'next': ('Catégorie suivante', 'Next category', 'Nächste Kategorie', '次のカテゴリ'), 'toggle': ('Afficher / masquer', 'Show / hide', 'Ein-/ausblenden', '表示／非表示'), 'quit': ('Quitter l’overlay', 'Exit overlay', 'Overlay beenden', 'オーバーレイ終了'), 'opacity': ('Opacité', 'Opacity', 'Deckkraft', '不透明度'), 'avatar': ('Avatar animé', 'Animated avatar', 'Animierter Avatar', 'アニメーションアバター'), 'on': ('Activé', 'On', 'An', 'オン'), 'off': ('Désactivé', 'Off', 'Aus', 'オフ'), 'language': ('Langue', 'Language', 'Sprache', '言語'), 'press': ('Appuie sur une touche…', 'Press a key…', 'Taste drücken…', 'キーを押す…'), 'conflict': ('Déjà utilisé : {action}', 'Already used: {action}', 'Belegt: {action}', '使用中：{action}'), 'saved': ('Raccourci enregistré : {key}', 'Hotkey saved: {key}', 'Taste gespeichert: {key}', 'キーを保存：{key}'), 'cancelled': ('Annulé', 'Cancelled', 'Abgebrochen', 'キャンセル'), 'reset_done': ('Raccourcis réinitialisés', 'Hotkeys reset', 'Tasten zurückgesetzt', '初期設定に戻しました'), 'hint_capture': ('Échap annule. Ctrl, Maj et Alt acceptés.', 'Esc cancels. Ctrl, Shift and Alt supported.', 'Esc bricht ab. Strg, Umschalt, Alt möglich.', 'Escで取消。Ctrl・Shift・Alt使用可。'), 'hint_keys': ('Clique sur un raccourci pour le modifier.', 'Click a hotkey to change it.', 'Zum Ändern eine Taste anklicken.', 'クリックしてキーを変更。'), 'reset': ('Par défaut', 'Reset hotkeys', 'Zurücksetzen', '初期設定'), 'close': ('Fermer via ⚙', 'Close with ⚙', 'Schließen: ⚙', '⚙で閉じる'), 'autosave': ('Modifications enregistrées automatiquement.', 'Changes are saved automatically.', 'Änderungen werden automatisch gespeichert.', '設定は自動保存されます。'), 'DPS': ('DÉGÂTS / S', 'DAMAGE / S', 'SCHADEN / S', '与ダメージ / 秒'), 'TANK': ('TANK • coups ciblés', 'TANK • targeted hits', 'TANK • gezielte Treffer', 'タンク • 単体被弾数'), 'HEAL': ('SOINS / S • utiles ≈', 'HEAL / S • effective ≈', 'HEILUNG / S • effektiv ≈', '回復量 / 秒 • 有効 ≈'), 'COMP': ('COMPAGNONS • DPS / HPS', 'COMPANIONS • DPS / HPS', 'BEGLEITER • DPS / HPS', 'バディ・ペット • DPS / HPS'), 'death': ('{n} mort(s)', '{n} death(s)', '{n} Tod(e)', '戦闘不能 {n} 回'), 'raw_hps': ('{n:.0f} HPS bruts', '{n:.0f} raw HPS', '{n:.0f} HPS brutto', '{n:.0f} 総HPS'), 'taken': ('{n:,} reçus', '{n:,} damage taken', '{n:,} erlitt. Schaden', '被ダメージ {n:,}'), 'wait': ('En attente d’un combat…', 'Waiting for combat…', 'Warte auf Kampf…', '戦闘待機中…'), 'combat': ('{n} joueurs • {time} de combat • {state}', '{n} players • {time} combat • {state}', '{n} Spieler • {time} Kampf • {state}', '{n} 人 • 戦闘 {time} • {state}'), 'live': ('EN COURS', 'LIVE', 'AKTIV', '戦闘中'), 'last': ('DERNIER', 'LAST', 'LETZTER', '直近'), 'no_comp': ('Aucun compagnon en combat dans les logs.', 'No companion combat in the logs.', 'Keine Begleiterkämpfe im Log.', 'ログにバディ・ペットの戦闘なし。'), 'footer': ('{prev}/{next} catégories • {toggle} masquer • {quit} quitter', '{prev}/{next} categories • {toggle} hide • {quit} exit', '{prev}/{next} Kategorien • {toggle} ausbl. • {quit} Ende', '{prev}/{next} 切替 • {toggle} 非表示 • {quit} 終了'), 'mode_TOP': ('Global', 'Global', 'Gesamt', '総合'), 'mode_DPS': ('DPS', 'DPS', 'DPS', 'DPS'), 'mode_TANK': ('TANK', 'TANK', 'TANK', 'タンク'), 'mode_HEAL': ('HEAL', 'HEAL', 'HEILUNG', 'ヒーラー'), 'mode_COMP': ('COMP.', 'COMP.', 'BEGL.', 'バディ')}
 LOCAL_KEYS={'en': {8: 'Backspace', 9: 'Tab', 13: 'Enter', 32: 'Space', 33: 'PgUp', 34: 'PgDn', 35: 'End', 36: 'Home', 37: 'Left', 38: 'Up', 39: 'Right', 40: 'Down', 45: 'Ins', 46: 'Del'}, 'de': {8: 'Rücktaste', 9: 'Tab', 13: 'Enter', 32: 'Leertaste', 33: 'Bild↑', 34: 'Bild↓', 35: 'Ende', 36: 'Pos1', 37: 'Links', 38: 'Oben', 39: 'Rechts', 40: 'Unten', 45: 'Einfg', 46: 'Entf'}, 'ja': {8: 'Backspace', 9: 'Tab', 13: 'Enter', 32: 'Space', 33: 'PgUp', 34: 'PgDn', 35: 'End', 36: 'Home', 37: '←', 38: '↑', 39: '→', 40: '↓', 45: 'Ins', 46: 'Del'}}
 I18N.update({'stats_tab': ('Affichage', 'Display', 'Anzeige', '表示'), 'show_details': ('Fiche joueur', 'Player details', 'Spielerdetails', 'プレイヤー詳細'), 'show_mvp': ('Podium MVP', 'MVP podium', 'MVP-Podium', 'MVP表彰'), 'auto_mvp': ('MVP auto', 'Auto MVP', 'MVP automatisch', '自動MVP'), 'mvp_art': ('Sprites MVP', 'MVP sprites', 'MVP-Sprites', 'MVPドット絵'), 'detail_heal': ('Soins', 'Healing', 'Heilung', '回復'), 'detail_crit': ('Critiques', 'Critical hits', 'Kritische Treffer', 'クリティカル'), 'detail_taken': ('Dégâts reçus', 'Damage taken', 'Erlitt. Schaden', '被ダメージ'), 'detail_deaths': ('Morts', 'Deaths', 'Tode', '戦闘不能'), 'detail_skills': ('Compétences', 'Abilities', 'Fertigkeiten', 'アクション'), 'detail_dps': ('Dégâts', 'Damage', 'Schaden', '与ダメージ'), 'mode_MVP': ('MVP', 'MVP', 'MVP', 'MVP'), 'mode_detail': ('FICHE', 'DETAIL', 'DETAIL', '詳細'), 'back': ('‹ Retour', '‹ Back', '‹ Zurück', '‹ 戻る'), 'hit_crit': ('Critiques dégâts / soins', 'Damage / heal crits', 'Schadens-/Heilkrits', 'ダメージ／回復 クリ率'), 'totals_dps': ('{n:,} dégâts • {rate:.0f} DPS', '{n:,} damage • {rate:.0f} DPS', '{n:,} Schaden • {rate:.0f} DPS', '与ダメージ {n:,} • {rate:.0f} DPS'), 'totals_heal': ('{n:,} soins • {rate:.0f} HPS bruts', '{n:,} healing • {rate:.0f} raw HPS', '{n:,} Heilung • {rate:.0f} HPS brutto', '回復量 {n:,} • {rate:.0f} 総HPS'), 'effective_hps': ('≈ {rate:.0f} HPS utiles', '≈ {rate:.0f} effective HPS', '≈ {rate:.0f} eff. HPS', '≈ {rate:.0f} 有効HPS'), 'skills_head': ('COMPÉTENCES • dégâts / soins', 'ABILITIES • damage / healing', 'FERTIGKEITEN • Schaden / Heilung', 'アクション • ダメージ／回復'), 'dot': ('Dégâts périodiques', 'Damage over time', 'Schaden über Zeit', '継続ダメージ'), 'hot': ('Soins périodiques', 'Healing over time', 'Heilung über Zeit', '継続回復'), 'victory': ('VICTOIRE • MVP PAR RÔLE', 'VICTORY • MVP BY ROLE', 'SIEG • MVP PRO ROLLE', '勝利 • ロール別MVP'), 'provisional': ('MVP PROVISOIRE', 'PROVISIONAL MVP', 'VORLÄUFIGER MVP', '暫定MVP'), 'hits': ('{n} coups ciblés', '{n} targeted hits', '{n} gezielte Treffer', '単体被弾 {n} 回'), 'mvp_empty': ('Aucun résultat pour ce rôle', 'No result for this role', 'Keine Daten für diese Rolle', '該当ロールのデータなし'), 'crit_hint': ('Critiques : impacts directs uniquement.', 'Crits: direct impacts only.', 'Krits: nur direkte Treffer.', 'クリ率：直接効果のみ。'), 'detail_hint': ('Molette : défiler • Retour : classement', 'Wheel: scroll • Back: ranking', 'Rad: scrollen • Zurück: Rangliste', 'ホイール：スクロール • 戻る：順位')})
 I18N.update({
@@ -1249,7 +1260,8 @@ def key_name(binding,lang="fr"):
 
 class Overlay:
     W=400
-    BG="#10151f"; CARD="#1b2432"; MUTED="#8b9bb1"; TEXT="#eef4ff"
+    BG="#13141a"; CARD="#202127"; MUTED="#a7a29a"; TEXT="#f2ebdd"
+    GOLD="#c7aa72"; LINE="#49433a"; WARM="#e8d8ba"
     SETTINGS=Path(os.environ.get("LOCALAPPDATA",os.environ["APPDATA"]))/"DottyRaidMeterDirect.settings.json"
     def __init__(self,reader,preview=False,smoke=False):
         self.reader=reader;self.preview=preview;self.smoke=smoke;self.mode=0;self.enabled=True
@@ -1258,7 +1270,9 @@ class Overlay:
         self.W=400;self.H=600
         self.bindings=dict(DEFAULT_KEYS);self.settings_open=False;self.capture=None;self.capture_prev=None;self.settings_notice=""
         self.opacity=0.94;self.opacity_drag=False;self.opacity_track=(12,0,100)
-        self.language="en";self.show_avatar=True;self.settings_tab="general";self.cache_clear_until=0;self.cache_notice=""
+        self.language="en";self.show_avatar=True;self.avatar_gender="m";self.farm_anim_start=0;self.settings_tab="general";self.cache_clear_until=0;self.cache_notice=""
+        self.role_tab_boxes=[];self.global_sort_boxes=[];self.global_sort="dps";self.global_desc=True
+        self.icons=IconCache(enabled=not preview and not smoke);self.icon_images=collections.OrderedDict()
         self.display=dict(DISPLAY_DEFAULTS);self.detail_key=None;self.detail_session=None;self.detail_scroll=0;self.row_boxes=[];self.detail_back=None
         self.seen_victory=getattr(reader,"latest_victory",None)
         self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_col=0
@@ -1280,6 +1294,7 @@ class Overlay:
                 lang=cfg.get("language","en")
                 if lang in LANGUAGES:self.language=lang
                 self.show_avatar=cfg.get("show_avatar",True) is not False
+                self.avatar_gender=cfg.get("avatar_gender","m") if cfg.get("avatar_gender") in ("m","f") else "m"
                 self.farm_world=str(cfg.get("farm_world",""))[:45]
                 custom=cfg.get("display",{})
                 if isinstance(custom,dict):self.display.update({k:v for k,v in custom.items() if k in DISPLAY_DEFAULTS and isinstance(v,bool)})
@@ -1336,7 +1351,7 @@ class Overlay:
     def save(self):
         if self.preview or self.smoke:return
         nw,nh,no=self.normal_layout if self.maximized and self.normal_layout else (self.W,self.H,self.offset)
-        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"display":self.display,"farm_world":self.farm_world}),encoding="utf-8")
+        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world}),encoding="utf-8")
         except OSError:pass
     def nofocus(self):
         # Only the overlay's Windows styles are changed, not the game.
@@ -1393,12 +1408,12 @@ class Overlay:
             self.history_open=False;self.toggle_settings()
     def draw_window_buttons(self,w,waiting=False):
         c=self.canvas;self.window_boxes=[]
-        actions=("close","maximize","minimize") if waiting else ("close","maximize","minimize","settings","history")
+        actions=("close","maximize","minimize","settings","history") if (self.settings_open or self.history_open) else ("close","maximize","minimize")
         for i,action in enumerate(actions):
             x2=w-6-i*28;x1=x2-24;y1=7;y2=35;cx=(x1+x2)/2;cy=(y1+y2)/2
             active=(action=="settings" and self.settings_open) or (action=="history" and self.history_open)
-            c.create_rectangle(x1,y1,x2,y2,fill="#36304e" if active else "#482a35" if action=="close" else self.CARD,outline="")
-            color="#ff9b9b" if action=="close" else "#d3c4ff"
+            c.create_rectangle(x1,y1,x2,y2,fill="#35302a" if active else self.BG,outline="")
+            color=self.WARM
             if action=="close":
                 c.create_line(cx-4,cy-4,cx+4,cy+4,fill=color,width=2);c.create_line(cx-4,cy+4,cx+4,cy-4,fill=color,width=2)
             elif action=="minimize":c.create_line(cx-5,cy+4,cx+5,cy+4,fill=color,width=2)
@@ -1408,7 +1423,7 @@ class Overlay:
                     c.create_rectangle(cx-6,cy-3,cx+3,cy+6,fill=self.CARD,outline=color,width=1)
                 else:c.create_rectangle(cx-5,cy-5,cx+5,cy+5,outline=color,width=1)
             elif action=="settings":
-                self.text(cx,cy,"!" if self.release.state=="newer" else "\u2699","#edc66c" if self.release.state=="newer" else color,12,True,"center")
+                self.text(cx,cy,"!" if self.release.state=="newer" else "\u2699","#e8c77d" if self.release.state=="newer" else color,12,True,"center")
             else:
                 for dy in (-4,0,4):c.create_line(cx-5,cy+dy,cx+5,cy+dy,fill=color,width=1)
             self.window_boxes.append((action,x1,y1,x2,y2))
@@ -1436,6 +1451,7 @@ class Overlay:
         if self.preview or self.smoke:return []
         root=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))
         paths=[root/n for n in ("Luciole.local.identity.json","Luciole.own-names.json","Luciole.combat-names.json")]
+        paths.extend(self.icons.files())
         project=Path(__file__).parent
         for folder,patterns in ((project/"__pycache__",("Luciole.*.pyc",)),(project/"engine"/"__pycache__",("decoder.*.pyc","gathering.*.pyc"))):
             if folder.is_dir() and not folder.is_symlink():
@@ -1454,7 +1470,7 @@ class Overlay:
             elif isinstance(value,(tuple,list,set)):n+=sum(size(v) for v in value)
             elif hasattr(value,"__dict__"):n+=size(vars(value))
             return n
-        ram=sum(size(v) for v in (self.market.cache,self.market.names,self.market.name_attempts,self.market.worlds,self.market.centers) if v)
+        ram=sum(size(v) for v in (self.market.cache,self.market.names,self.market.name_attempts,self.market.worlds,self.market.centers,self.icons.data) if v)
         return disk,ram
     def byte_label(self,n):
         units=("o","Kio","Mio","Gio") if self.language=="fr" else ("B","KiB","MiB","GiB")
@@ -1475,6 +1491,7 @@ class Overlay:
             try:old.tasks.get_nowait()
             except queue.Empty:break
         self.market=GATHER.Market(enabled=not self.preview and not self.smoke)
+        self.icons.enabled=False;self.icons=IconCache(enabled=not self.preview and not self.smoke);self.icon_images.clear()
         self.cache_clear_until=0;self.cache_notice=self.t("cache_error",n=failed) if failed else self.t("cache_done")
         self.draw()
     def draw_cache_settings(self):
@@ -1482,9 +1499,9 @@ class Overlay:
         disk,ram=self.cache_size()
         for y,key,n in ((83,"cache_disk",disk),(111,"cache_memory",ram)):
             self.text(12,y,self.fit(self.t(key),w-115,9,True),self.MUTED,9,True)
-            self.text(w-12,y,self.byte_label(n),"#d3c4ff",10,True,"e")
+            self.text(w-12,y,self.byte_label(n),"#e8d8ba",10,True,"e")
         pending=time.monotonic()<self.cache_clear_until
-        c.create_rectangle(12,134,w-12,166,fill="#572d3b" if pending else self.CARD,outline="#a88fff")
+        c.create_rectangle(12,134,w-12,166,fill="#572d3b" if pending else self.CARD,outline="#c7aa72")
         self.text(w/2,150,self.fit(self.t("cache_confirm" if pending else "cache_clear"),w-34,10,True),self.TEXT,10,True,"center")
         self.text(12,185,self.fit(self.t("cache_safe"),w-24,8),self.MUTED,8)
         if self.cache_notice:self.text(12,204,self.fit(self.cache_notice,w-24,9), "#73ddae",9,True)
@@ -1505,14 +1522,14 @@ class Overlay:
         bar=tk.Scrollbar(frame,orient="vertical",command=cn.yview);bar.pack(side="right",fill="y");cn.configure(yscrollcommand=bar.set);cn.pack(side="left",fill="both",expand=True)
         grid=tk.Frame(cn,bg=self.BG);item=cn.create_window((0,0),window=grid,anchor="nw")
         hover=tk.StringVar(value=LANGUAGES.get(self.language,"English"))
-        tk.Label(win,textvariable=hover,bg=self.BG,fg="#d3c4ff",font=("Segoe UI",11,"bold")).pack(pady=5)
+        tk.Label(win,textvariable=hover,bg=self.BG,fg="#e8d8ba",font=("Segoe UI",11,"bold")).pack(pady=5)
         tk.Label(win,text=self.t("game_data_note"),bg=self.BG,fg=self.MUTED,wraplength=510).pack(padx=10,pady=(0,8))
         def pick(lang):
             self.language=lang;self.settings_notice="";self.cache_notice="";self.save();win.destroy();self.draw()
         buttons=[]
         for lang,label in LANGUAGES.items():
             img=self.flag_icon(lang)
-            btn=tk.Button(grid,image=img or "",text=lang.upper(),compound="top",width=58 if img else 7,height=43 if img else 2,bg="#36304e" if lang==self.language else self.CARD,fg=self.TEXT,activebackground="#a88fff",activeforeground=self.TEXT,relief="solid" if lang==self.language else "flat",borderwidth=2,cursor="hand2",command=lambda lang=lang:pick(lang))
+            btn=tk.Button(grid,image=img or "",text=lang.upper(),compound="top",width=58 if img else 7,height=43 if img else 2,bg="#35302a" if lang==self.language else self.CARD,fg=self.TEXT,activebackground="#c7aa72",activeforeground=self.TEXT,relief="solid" if lang==self.language else "flat",borderwidth=2,cursor="hand2",command=lambda lang=lang:pick(lang))
             btn.bind("<Enter>",lambda e,label=label:hover.set(label));btn.bind("<FocusIn>",lambda e,label=label:hover.set(label))
             btn.bind("<MouseWheel>",lambda e:cn.yview_scroll(-int(e.delta/120),"units"))
             buttons.append(btn)
@@ -1529,39 +1546,43 @@ class Overlay:
             x1=12+i*(w-24)/len(tabs)+2;x2=12+(i+1)*(w-24)/len(tabs)-2
             self.setting_tabs.append((tab,x1,x2))
             active=self.settings_tab==tab
-            c.create_rectangle(x1,43,x2,65,fill="#36304e" if active else self.CARD,outline="#a88fff" if active else "")
-            self.text((x1+x2)/2,54,self.fit(self.t(tab),x2-x1-5,9,True),"#d3c4ff",9,True,"center")
+            c.create_rectangle(x1,43,x2,65,fill="#35302a" if active else self.CARD,outline="#c7aa72" if active else "")
+            self.text((x1+x2)/2,54,self.fit(self.t(tab),x2-x1-5,9,True),"#e8d8ba",9,True,"center")
         if self.settings_tab=="general":
             self.text(12,82,self.t("opacity"),self.TEXT,10,True)
-            self.text(w-12,82,f"{self.opacity*100:.0f} %","#d3c4ff",10,True,"e")
+            self.text(w-12,82,f"{self.opacity*100:.0f} %","#e8d8ba",10,True,"e")
             left,right,track_y=20,w-20,99
             self.opacity_track=(left,track_y,right)
-            c.create_line(left,track_y,right,track_y,fill="#354357",width=5,capstyle="round")
+            c.create_line(left,track_y,right,track_y,fill="#49433a",width=5,capstyle="round")
             knob=left+(right-left)*(self.opacity-0.25)/0.75
-            c.create_line(left,track_y,knob,track_y,fill="#a88fff",width=5,capstyle="round")
-            c.create_oval(knob-6,track_y-6,knob+6,track_y+6,fill="#e1d6ff",outline="#a88fff")
+            c.create_line(left,track_y,knob,track_y,fill="#c7aa72",width=5,capstyle="round")
+            c.create_oval(knob-6,track_y-6,knob+6,track_y+6,fill="#e1d6ff",outline="#c7aa72")
             c.create_rectangle(12,119,w-12,149,fill=self.CARD,outline="")
-            self.text(20,134,self.t("avatar"),size=10,bold=True)
-            c.create_rectangle(w-100,123,w-20,145,fill="#235344" if self.show_avatar else "#354357",outline="")
+            self.text(20,134,self.fit(self.t("avatar"),w-184,10,True),size=10,bold=True)
+            for i,(gender,symbol) in enumerate((("m","\u2642"),("f","\u2640"))):
+                x=w-166+32*i;active=self.avatar_gender==gender
+                c.create_rectangle(x,123,x+28,145,fill="#35302a" if active else self.CARD,outline=self.GOLD if active else self.LINE)
+                self.text(x+14,134,symbol,self.WARM if active else self.MUTED,12,True,"center")
+            c.create_rectangle(w-100,123,w-20,145,fill="#235344" if self.show_avatar else "#49433a",outline="")
             self.text(w-60,134,self.t("on" if self.show_avatar else "off"),"#a5ffd1" if self.show_avatar else self.MUTED,9,True,"center")
             self.text(12,164,self.t("language"),size=10,bold=True)
-            c.create_rectangle(12,177,w-12,207,fill=self.CARD,outline="#a88fff")
+            c.create_rectangle(12,177,w-12,207,fill=self.CARD,outline="#c7aa72")
             icon=self.flag_icon(self.language)
             if icon:c.create_image(37,192,image=icon)
-            else:self.text(37,192,self.language.upper(),"#d3c4ff",9,True,"center")
+            else:self.text(37,192,self.language.upper(),"#e8d8ba",9,True,"center")
             self.text(63,192,self.fit(LANGUAGES.get(self.language,"English"),w-100,10,True),self.TEXT,10,True)
-            self.text(w-25,192,"▼","#d3c4ff",10,True,"center")
+            self.text(w-25,192,"▼","#e8d8ba",10,True,"center")
             self.text(12,h-27,self.fit(self.t("autosave"),w-24,8),self.MUTED,8)
         elif self.settings_tab=="cache_tab":
             self.draw_cache_settings()
         elif self.settings_tab=="updates":
-            self.text(12,82,"DEUCALION", "#d3c4ff",10,True)
+            self.text(12,82,"DEUCALION", "#e8d8ba",10,True)
             self.text(12,103,self.t("version_installed",v=DEUCALION_INSTALLED),size=10)
             self.text(12,123,self.t("version_latest",v=self.release.latest or "—"),size=10)
             state=self.release.state
-            self.text(12,145,self.fit(self.t("update_"+state),w-24,9,True),"#73ddae" if state=="current" else "#edc66c",9,True)
-            c.create_rectangle(12,158,w-12,185,fill=self.CARD,outline="#a88fff")
-            self.text(w/2,171,self.t("update_refresh"),"#d3c4ff",10,True,"center")
+            self.text(12,145,self.fit(self.t("update_"+state),w-24,9,True),"#73ddae" if state=="current" else "#e8c77d",9,True)
+            c.create_rectangle(12,158,w-12,185,fill=self.CARD,outline="#c7aa72")
+            self.text(w/2,171,self.t("update_refresh"),"#e8d8ba",10,True,"center")
             self.text(12,197,self.fit(self.t("update_no_auto"),w-24,8),self.MUTED,8)
             if self.release.checked:self.text(12,214,self.t("update_checked",t=self.release.checked.strftime("%H:%M")),self.MUTED,8)
         elif self.settings_tab=="stats_tab":
@@ -1572,7 +1593,7 @@ class Overlay:
                 ww=(w-32)/2;y=72+row*step
                 c.create_rectangle(x,y,x+ww,y+step-4,fill=self.CARD,outline="")
                 on=self.display[key]
-                c.create_rectangle(x+5,y+5,x+15,y+15,fill="#70d49f" if on else "#354357",outline="")
+                c.create_rectangle(x+5,y+5,x+15,y+15,fill="#70d49f" if on else "#49433a",outline="")
                 self.text(x+20,y+(step-4)/2,self.fit(self.t(key),ww-25,9),size=9)
                 self.display_boxes.append((key,x,y,x+ww,y+step-4))
             self.text(12,h-27,self.fit(self.t("autosave"),w-24,8),self.MUTED,8)
@@ -1581,15 +1602,15 @@ class Overlay:
             for i,action in enumerate(ACTION_NAMES):
                 top=y+i*step
                 active=self.capture==action
-                c.create_rectangle(12,top,w-12,top+step-4,fill="#36304e" if active else self.CARD,outline="#a88fff" if active else "")
+                c.create_rectangle(12,top,w-12,top+step-4,fill="#35302a" if active else self.CARD,outline="#c7aa72" if active else "")
                 val=self.t("press") if active else self.key_label(self.bindings[action])
                 val=self.fit(val,(w-41)*.43,9,True)
                 self.text(21,top+(step-4)/2,self.fit(self.t(action),(w-41)*.54,9),size=9)
-                self.text(w-20,top+(step-4)/2,val,"#edc66c" if active else "#d3c4ff",9,True,"e")
+                self.text(w-20,top+(step-4)/2,val,"#e8c77d" if active else "#e8d8ba",9,True,"e")
             self.settings_rows=(y,step)
             note=self.settings_notice or self.t("hint_capture" if self.capture else "hint_keys")
             self.text(12,h-34,self.fit(note,w-24,8),self.MUTED,8)
-            self.text(12,h-17,self.fit(self.t("reset"),w//2-24,8,True),"#a88fff",8,True)
+            self.text(12,h-17,self.fit(self.t("reset"),w//2-24,8,True),"#c7aa72",8,True)
             self.text(w-12,h-17,self.t("close"),self.MUTED,8,False,"e")
     def preview_key(self,e):
         if not self.settings_open:return
@@ -1616,7 +1637,7 @@ class Overlay:
         elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in self.window_boxes):cur="hand2"
         elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in getattr(self,"credit_boxes",[])):cur="hand2"
         elif self.bar_at(e.x,e.y):cur="hand2"
-        elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in self.main_tab_boxes):cur="hand2"
+        elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in self.main_tab_boxes+self.role_tab_boxes+self.global_sort_boxes):cur="hand2"
         elif self.settings_open and e.y>=50:cur="hand2"
         elif not self.maximized and e.x>=self.W-28 and e.y>=self.H-28:cur="size_nw_se"
         elif not self.maximized and e.y<42:cur="fleur"
@@ -1640,6 +1661,13 @@ class Overlay:
             self.move_scroll(e.y);return
         for target,x1,y1,x2,y2 in self.main_tab_boxes:
             if x1<=e.x<=x2 and y1<=e.y<=y2:self.select_tab(target);return
+        for target,x1,y1,x2,y2 in self.role_tab_boxes:
+            if x1<=e.x<=x2 and y1<=e.y<=y2:
+                self.mode=target;self.farm_previous_mode=target;self.detail_key=None;self.detail_session=None;self.draw();return
+        for target,x1,y1,x2,y2 in self.global_sort_boxes:
+            if x1<=e.x<=x2 and y1<=e.y<=y2:
+                self.global_desc=not self.global_desc if self.global_sort==target else target!="name"
+                self.global_sort=target;self.set_scroll_value("rank:GLOBAL",0);self.draw();return
         if self.settings_open:
             if 43<=e.y<=65 and 12<=e.x<=self.W-12:
                 for tab,x1,x2 in self.setting_tabs:
@@ -1650,7 +1678,13 @@ class Overlay:
                 if left-10<=e.x<=right+10 and abs(e.y-track_y)<=12:
                     self.opacity_drag=True;self.set_opacity(e.x);return
                 if 119<=e.y<=149 and 12<=e.x<=self.W-12:
-                    self.show_avatar=not self.show_avatar;self.save();self.draw();return
+                    for i,gender in enumerate(("m","f")):
+                        x=self.W-166+32*i
+                        if x<=e.x<=x+28:
+                            self.avatar_gender=gender;self.avatar_frame=None;self.save();self.draw();return
+                    if e.x>=self.W-100 or e.x<self.W-170:
+                        self.show_avatar=not self.show_avatar;self.save();self.draw()
+                    return
                 if 177<=e.y<=207 and 12<=e.x<=self.W-12:
                     self.choose_language();return
             elif self.settings_tab=="cache_tab":
@@ -1766,8 +1800,8 @@ class Overlay:
         height=bottom-top;thumb_h=min(height-2,max(12,height*max(1,visible)/count))
         offset=min(maximum,self.scroll_value(key));self.set_scroll_value(key,offset)
         thumb_y=top+(height-thumb_h)*offset/maximum;c=self.canvas
-        c.create_rectangle(x,top,x+6,bottom,fill="#283344",outline="")
-        c.create_rectangle(x,thumb_y,x+6,thumb_y+thumb_h,fill="#a88fff",outline="")
+        c.create_rectangle(x,top,x+6,bottom,fill="#303038",outline="")
+        c.create_rectangle(x,thumb_y,x+6,thumb_y+thumb_h,fill="#c7aa72",outline="")
         self.scrollbars.append((key,x,top,x+6,bottom,thumb_y,thumb_h,maximum))
     def bar_at(self,x,y):
         return next((b for b in self.scrollbars if b[1]-2<=x<=b[3]+2 and b[2]<=y<=b[4]),None)
@@ -1799,14 +1833,82 @@ class Overlay:
             if region:
                 key=region[0];self.set_scroll_value(key,self.scroll_value(key)-(1 if e.delta>0 else -1)*3);self.draw()
 
-    def text(self,x,y,label,color=None,size=11,bold=False,anchor="w"):
-        self.canvas.create_text(x,y,text=label,fill=color or self.TEXT,anchor=anchor,font=("Segoe UI",size,"bold" if bold else "normal"))
-    def fit(self,label,width,size=9,bold=False):
+    def text(self,x,y,label,color=None,size=11,bold=False,anchor="w",family="Segoe UI"):
+        self.canvas.create_text(x,y,text=label,fill=color or self.TEXT,anchor=anchor,font=(family,size,"bold" if bold else "normal"))
+    def fit(self,label,width,size=9,bold=False,family="Segoe UI"):
         from tkinter import font
-        f=font.Font(root=self.root,family="Segoe UI",size=size,weight="bold" if bold else "normal")
+        f=font.Font(root=self.root,family=family,size=size,weight="bold" if bold else "normal")
         if f.measure(label)<=width:return label
         while label and f.measure(label+"…")>width:label=label[:-1]
         return label+"…"
+    def rule(self,y,x1=12,x2=None,diamond=True):
+        x2=self.W-12 if x2 is None else x2;mid=(x1+x2)/2
+        self.canvas.create_line(x1,y,x2,y,fill=self.LINE)
+        if diamond:self.canvas.create_polygon(mid,y-3,mid+4,y,mid,y+3,mid-4,y,fill=self.BG,outline=self.GOLD)
+    def image_icon(self,kind,value,x,y,size=22):
+        key=(kind,value,size)
+        if key in self.icon_images:
+            self.icon_images.move_to_end(key);img=self.icon_images[key]
+        else:
+            raw=self.icons.get(kind,value)
+            if not raw:return False
+            try:
+                img=tk.PhotoImage(master=self.root,data=base64.b64encode(raw).decode("ascii"))
+                scale=max(1,math.ceil(max(img.width(),img.height())/size))
+                if scale>1:img=img.subsample(scale,scale)
+            except tk.TclError:return False
+            self.icon_images[key]=img
+            while len(self.icon_images)>256:self.icon_images.popitem(last=False)
+        self.canvas.create_image(x,y,image=img);return True
+    def job_badge(self,job,x,y,color,size=25):
+        c=self.canvas;c.create_rectangle(x,y,x+size,y+size,fill=self.CARD,outline=color)
+        if not self.image_icon("job",job,x+size/2,y+size/2,size-4):
+            self.text(x+size/2,y+size/2,job,color,7,True,"center")
+    def inline_avatar(self):return self.show_avatar and self.H>=350
+    def draw_role_tabs(self):
+        self.role_tab_boxes=[];w=self.W;c=self.canvas
+        modes=[0,2,1,3,4]+([5] if self.display["show_mvp"] else [])
+        names={0:self.t("mode_TOP"),1:self.t("mode_DPS"),2:self.t("mode_TANK"),3:self.t("mode_HEAL"),4:self.t("mode_COMP"),5:self.t("mode_MVP")}
+        cell=(w-24)/len(modes)
+        for i,mode in enumerate(modes):
+            x1=12+i*cell;x2=x1+cell-2;active=self.mode==mode
+            if active:c.create_rectangle(x1,68,x2,88,fill="#35302a",outline=self.GOLD)
+            self.text((x1+x2)/2,78,self.fit(names[mode],cell-6,8,active),self.WARM if active else self.MUTED,8,active,"center")
+            self.role_tab_boxes.append((mode,x1,66,x2,90))
+        self.rule(93)
+    def draw_global(self,ranks,top,compact):
+        c=self.canvas;w=self.W;h=self.H;rows=[v for r in ("DPS","TANK","HEAL") for v in ranks[r]]
+        key="rank:GLOBAL";cols=[("name",12,(w-24)*.46),("dps",12+(w-24)*.46,(w-24)*.21),("hps",12+(w-24)*.67,(w-24)*.21),("deaths",12+(w-24)*.88,(w-24)*.12)]
+        labels={"name":self.t("history_actor"),"dps":"DPS","hps":"HPS","deaths":"K.O."}
+        c.create_rectangle(12,top,w-12,top+22,fill=self.CARD,outline=self.LINE)
+        for name,x,cw in cols:
+            label=labels[name]+(" \u25be" if self.global_desc else " \u25b4") if name==self.global_sort else labels[name]
+            self.text(x+5 if name=="name" else x+cw/2,top+11,self.fit(label,cw-8,8,True),self.WARM,8,True,"w" if name=="name" else "center")
+            self.global_sort_boxes.append((name,x,top,x+cw,top+22))
+        rows.sort(key=lambda v:(str(v["name"]).casefold() if self.global_sort=="name" else v[self.global_sort]),reverse=self.global_desc)
+        top+=24;step=38 if compact else 42
+        bottom=h-29;summary=bottom-22;cap=max(1,(summary-top)//step)
+        if top+step>summary:summary=bottom;cap=max(0,(summary-top)//step)
+        offset=min(self.scroll_value(key),max(0,len(rows)-cap));self.set_scroll_value(key,offset)
+        mx={k:max([1]+[v[k] for v in rows]) for k in ("dps","hps")}
+        for i,v in enumerate(rows[offset:offset+cap]):
+            y=top+i*step;color=COLORS[v["role"]]
+            c.create_rectangle(12,y,w-12,y+step-1,fill=self.BG if i%2 else "#191a20",outline="")
+            c.create_line(16,y+step-1,w-16,y+step-1,fill=self.LINE)
+            self.job_badge(v["job"],16,y+(step-26)/2,color,26)
+            name_x=49;name_w=cols[0][2]-(name_x-12)-8
+            self.text(name_x,y+11,self.fit(self.actor_label(v["name"]),max(8,name_w),9,True),self.TEXT,9,True)
+            self.text(name_x,y+26,v["job"],self.MUTED,8)
+            for k,x,cw in cols[1:]:
+                text=self.brief_stat(v[k]) if k!="deaths" else str(v[k]);self.text(x+cw/2,y+11,self.fit(text,cw-5,9,True),self.TEXT,9,True,"center")
+                if k in mx:
+                    left=x+5;right=x+cw-5;c.create_rectangle(left,y+24,right,y+28,fill="#35353b",outline="")
+                    if v[k]>0:c.create_rectangle(left,y+24,left+(right-left)*v[k]/mx[k],y+28,fill=color if k=="dps" else COLORS["HEAL"],outline="")
+            if self.display["show_details"]:self.row_boxes.append((v["key"],12,y,w-12,y+step))
+        self.draw_scrollbar(key,w-9,top,summary,len(rows),cap);self.rank_regions.append((key,12,top,w-5,summary))
+        if summary<bottom and rows:
+            self.rule(summary,diamond=False);self.text(16,summary+12,self.t("farm_total"),self.WARM,8,True)
+            for metric,x,cw in cols[1:]:self.text(x+cw/2,summary+12,self.fit(self.brief_stat(sum(v[metric] for v in rows)),cw-6,8,True),self.WARM,8,True,"center")
     @staticmethod
     def short(text,n):
         return text if len(text)<=n else text[:max(1,n-1)]+"…"
@@ -1893,7 +1995,7 @@ class Overlay:
         c=self.canvas;color=COLORS[r];start_y=y;key="rank:"+r
         if offset is None:
             offset=min(self.scroll_value(key),max(0,len(rows)-limit));self.set_scroll_value(key,offset)
-        c.create_rectangle(x,y,x+w,y+header_h,fill=self.CARD,outline="")
+        c.create_rectangle(x,y,x+w,y+header_h,fill=self.CARD,outline=self.LINE)
         icon_offset=20 if r=="COMP" else 0
         if r=="COMP":self.chocobo_icon(x+5,y+(header_h-16)/2,16)
         caption=self.fit(self.t(r),w-50-icon_offset,9 if compact else 10,True)
@@ -1903,12 +2005,13 @@ class Overlay:
         metric=lambda v:v["dps"] if r in ("DPS","COMP") else v["single"] if r=="TANK" else v["hps"]
         mx=max([1]+[metric(v) for v in rows])
         for i,v in enumerate(rows[offset:offset+limit],offset+1):
-            value=metric(v);c.create_rectangle(x,y+1,x+w,y+row_h-2,fill="#151e2a",outline="")
-            c.create_rectangle(x,y+1,x+w*value/mx,y+row_h-2,fill={"DPS":"#572d3b","TANK":"#294565","HEAL":"#235344","COMP":"#5a4930"}[r],outline="")
+            value=metric(v);c.create_rectangle(x,y+1,x+w,y+row_h-2,fill="#191a20",outline="")
+            c.create_rectangle(x,y+row_h-5,x+w*value/mx,y+row_h-3,fill=color,outline="")
             cy=y+10
-            self.text(x+6,cy,f"{i:02}",color,8 if compact else 9,True)
-            self.text(x+27,cy,v["job"],color,8 if compact else 9,True)
-            label_x=x+77 if r=="COMP" else x+61
+            self.text(x+5,cy,f"{i:02}",self.MUTED,8,True)
+            if r!="COMP":self.job_badge(v["job"],x+24,y+1,color,18)
+            else:self.text(x+24,cy,v["job"],color,8,True)
+            label_x=x+77 if r=="COMP" else x+47
             from tkinter import font
             primary=self.role_primary(r,v)
             size=9 if compact else 10
@@ -1974,6 +2077,7 @@ class Overlay:
             elif not self.tab_manual and before in GATHER.JOB_CODES and job in JOBS and job not in GATHER.JOB_CODES and self.mode==6 and self.farm_compare is None:
                 self.mode=self.farm_previous_mode if self.farm_previous_mode in range(6) else 0
             self.nextdraw=0
+        if new_harvest:self.farm_anim_start=time.time()
         if new_harvest and self.mode!=6 and not self.tab_manual and not self.settings_open and not self.history_open:
             self.farm_previous_mode=self.mode;self.detail_key=None;self.detail_session=None;self.mode=6;self.nextdraw=0
         if self.mode==6:self.market.catalog()
@@ -2032,9 +2136,18 @@ class Overlay:
     def draw_farm_avatar(self,now):
         c=self.canvas;c.delete("farm_avatar")
         if not self.show_avatar or self.farm_compare or self.farm_job not in GATHER.JOB_CODES:return
-        pixels=pixel_sprite(JOBS[self.farm_job]);dy=int(now*2)%2
-        for (x,y),color in pixels.items():
-            c.create_rectangle(12+x,98+y-dy,13+x,99+y-dy,fill=color,outline="",tags=("farm_avatar",))
+        elapsed=now-self.farm_anim_start
+        pose=farm_pose(elapsed,now)
+        art=avatar_sprite(c,JOBS[self.farm_job],self.avatar_gender,32,pose)
+        if art:
+            c.create_image(28,114,image=art,tags=("farm_avatar",))
+            if 0<=elapsed<.9:
+                c.create_line(37,100,37,106,fill=self.GOLD,width=2,tags=("farm_avatar",))
+                c.create_line(34,103,40,103,fill=self.GOLD,width=2,tags=("farm_avatar",))
+        else:
+            pixels=pixel_sprite(JOBS[self.farm_job]);dy=int(now*2)%2
+            for (x,y),color in pixels.items():
+                c.create_rectangle(12+x,98+y-dy,13+x,99+y-dy,fill=color,outline="",tags=("farm_avatar",))
     def draw_farm_tooltip(self):
         c=self.canvas;c.delete("farm_tooltip")
         if self.waiting_token or self.settings_open or self.history_open or self.mode!=6 or not self.farm_hover_pos:return
@@ -2048,7 +2161,7 @@ class Overlay:
                 lines=max(1,(f.measure(label)+max(1,width-16)-1)//max(1,width-16)+1)
                 height=lines*15+10
                 ty=y2+5 if y2+5+height<self.H-5 else max(5,y1-height-5)
-                c.create_rectangle(tx,ty,tx+width,ty+height,fill="#36304e",outline="#a88fff",tags=("farm_tooltip",))
+                c.create_rectangle(tx,ty,tx+width,ty+height,fill="#35302a",outline="#c7aa72",tags=("farm_tooltip",))
                 c.create_text(tx+8,ty+height/2,text=label,width=width-16,anchor="w",fill=self.TEXT,font=("Segoe UI",9),tags=("farm_tooltip",))
                 c.tag_raise("farm_tooltip");return
     def farm_item_label(self,item,old=""):
@@ -2062,7 +2175,7 @@ class Overlay:
     def draw_farm(self,compact):
         c=self.canvas;w=self.W;h=self.H;self.farm_boxes=[];self.farm_name_boxes=[]
         def button(x1,y,x2,label,action,value=None):
-            c.create_rectangle(x1,y,x2,y+22,fill="#36304e",outline="")
+            c.create_rectangle(x1,y,x2,y+22,fill="#35302a",outline=self.LINE)
             self.text((x1+x2)/2,y+11,self.fit(label,x2-x1-8,8,True),self.TEXT,8,True,"center")
             self.farm_boxes.append((action,value,x1,y,x2,y+22))
         wid=self.market.worlds.get(self.farm_world)
@@ -2074,7 +2187,7 @@ class Overlay:
             item,quality,old_name=self.farm_compare
             name=("COL ? " if quality=="COL" else quality+" " if quality!="NQ" else "")+self.farm_item_label(item,re.sub(r"^(?:HQ|NQ|COL\s*\?)\s+","",old_name))
             visible=self.fit(name,w-24,10,True)
-            self.text(12,105,visible,"#d3c4ff",10,True)
+            self.text(12,105,visible,"#e8d8ba",10,True)
             if visible!=name:self.farm_name_boxes.append((name,12,94,w-12,115))
             self.text(12,121,self.fit(self.t("farm_compare_note"),w-24,8),self.MUTED,8)
             self.market.catalog()
@@ -2093,7 +2206,7 @@ class Overlay:
                 diff=base.mean-q.ask if base and base.mean is not None and q and q.ask is not None else None
                 vals=(n,fmt(q.ask) if q else self.market_label(n,item,quality),(fmt(q.mean)+" ("+str(q.sample)+")") if q and q.mean is not None else "-",fmt(diff))
                 for j,((x,cw),v) in enumerate(zip(columns,vals)):
-                    self.text(x+3,y+10,self.fit(v,cw-6,8,j==0),"#d3c4ff" if n==self.farm_world else "#edc66c" if j==3 and diff is not None and diff>0 else self.TEXT,8,j==0)
+                    self.text(x+3,y+10,self.fit(v,cw-6,8,j==0),"#e8d8ba" if n==self.farm_world else "#e8c77d" if j==3 and diff is not None and diff>0 else self.TEXT,8,j==0)
             if not worlds:self.text(12,157,self.t("farm_pick_world"),self.MUTED,9)
             self.draw_scrollbar("farm_scroll",w-9,147,h-31,len(quotes),cap)
             return
@@ -2110,9 +2223,9 @@ class Overlay:
         total=sum(row.quantity*q.mean for row,q in priced if q and q.mean is not None)
         unpriced=sum(1 for row,q in priced if not q or q.mean is None)
         label_x=52 if self.show_avatar and self.farm_job in GATHER.JOB_CODES else 12
-        self.text(label_x,105,self.fit(self.t("farm_job",job=job)+" | "+self.farm_num(sum(row.quantity for row in rows))+" "+self.t("farm_units"),w-label_x-12,9,True),"#d3c4ff",9,True)
+        self.text(label_x,105,self.fit(self.t("farm_job",job=job)+" | "+self.farm_num(sum(row.quantity for row in rows))+" "+self.t("farm_units"),w-label_x-12,9,True),"#e8d8ba",9,True)
         suffix=f" (+{unpriced} ?)" if unpriced else ""
-        self.text(label_x,121,self.fit(self.t("farm_value")+" : "+self.farm_num(total)+" G"+suffix,w-label_x-12,10,True),"#edc66c",10,True)
+        self.text(label_x,121,self.fit(self.t("farm_value")+" : "+self.farm_num(total)+" G"+suffix,w-label_x-12,10,True),"#e8c77d",10,True)
         when=dt.datetime.fromtimestamp(self.farm.last_write).strftime("%H:%M:%S") if self.farm.last_write else "-"
         if self.farm.last_direct:
             direct=dt.datetime.fromtimestamp(self.farm.last_direct/1000).strftime("%H:%M:%S")
@@ -2121,8 +2234,9 @@ class Overlay:
         dense=h<320
         if not dense:self.text(12,137,self.fit(label,w-24,8),self.MUTED,8)
         self.draw_farm_avatar(time.time())
-        row_top=150 if dense else 165
-        cols=(.31,.24,.13,.14,.18);names=(self.t("farm_resource"),self.t("farm_trade"),self.t("farm_qty"),"G/u",self.t("farm_total"))
+        row_top=163 if dense else 178
+        cols=(.40,.20,.12,.12,.16);names=(self.t("farm_resource"),self.t("farm_trade"),self.t("farm_qty"),"G/u",self.t("farm_total"))
+        c.create_rectangle(12,row_top-23,w-12,row_top-1,fill=self.CARD,outline=self.LINE)
         columns=[];x=12
         for frac,label in zip(cols,names):
             cw=(w-24)*frac;columns.append((x,cw));self.text(x+3,row_top-11,self.fit(label,cw-6,8,True),self.MUTED,8,True);x+=cw
@@ -2140,7 +2254,7 @@ class Overlay:
                 else:line=trial
             if line:lines.append(line)
             return lines
-        def row_height(row):return max(24,7+13*len(wrap_jobs(row.item)))
+        def row_height(row):return max(30,7+13*len(wrap_jobs(row.item)))
         # Determine last scroll position by actual rendered row heights.
         limit=max(24,h-row_top-41);used=0;last=0
         for i in range(len(priced)-1,-1,-1):
@@ -2153,7 +2267,9 @@ class Overlay:
             job_lines=wrap_jobs(row.item);rh=row_height(row)
             if y>row_top and y+rh>h-41:break
             c.create_rectangle(12,y,w-12,y+rh-2,fill=self.CARD,outline="")
-            name=("COL ? " if row.quality=="COL" else row.quality+" " if row.quality!="NQ" or any(j<16 for j in GATHER.ITEM_JOBS.get(row.item,())) else "")+self.farm_item_label(row.item,row.name)
+            name=self.farm_item_label(row.item,row.name)
+            badge="COL ?" if row.quality=="COL" else row.quality if row.quality=="HQ" or any(j<16 for j in GATHER.ITEM_JOBS.get(row.item,())) else ""
+            full_name=(badge+" " if badge else "")+name
             unit=f"{q.mean:.1f}" if q and q.mean is not None else self.market_label(self.farm_world,row.item,row.quality)
             val=self.farm_num(row.quantity*q.mean) if q and q.mean is not None else "-"
             vals=(name,"",self.farm_num(row.quantity),unit,val)
@@ -2161,18 +2277,23 @@ class Overlay:
                 if j==1:
                     for k,line in enumerate(job_lines):self.text(x+3,y+rh/2+(k-(len(job_lines)-1)/2)*13,line,self.TEXT,8)
                 elif j==0:
-                    visible=self.fit(v,cw-6,8,True)
-                    color="#edc66c" if row.quality=="HQ" else "#a5a9b5" if name.startswith("NQ ") else "#9ee8d9" if row.quality=="COL" else self.TEXT
-                    self.text(x+3,y+rh/2,visible,color,8,True)
-                    if visible!=v:self.farm_name_boxes.append((v,x,y,x+cw,y+rh-2))
-                else:self.text(x+3,y+rh/2,self.fit(v,cw-6,8,False),"#edc66c" if j==4 else self.TEXT,8,j==4)
-            self.farm_boxes.append(("compare",(row.item,row.quality,name),12,y,w-12,y+rh-2))
+                    icon_w=23 if self.image_icon("item",row.item,x+13,y+rh/2,20) else 0
+                    badge_w=(33 if badge=="COL ?" else 23) if badge else 0
+                    text_left=x+3+icon_w;visible=self.fit(v,max(7,cw-icon_w-badge_w-10),8,True)
+                    self.text(text_left,y+rh/2,visible,self.TEXT,8,True)
+                    if badge:
+                        bx=x+cw-badge_w-3;color="#e8c77d" if row.quality=="HQ" else "#9ee8d9" if row.quality=="COL" else "#a5a9b5"
+                        c.create_rectangle(bx,y+rh/2-7,bx+badge_w,y+rh/2+7,fill="#35302a" if row.quality=="HQ" else "#292a30",outline=color)
+                        self.text(bx+badge_w/2,y+rh/2,badge,color,7,True,"center")
+                    if visible!=v:self.farm_name_boxes.append((full_name,x,y,x+cw,y+rh-2))
+                else:self.text(x+cw-4,y+rh/2,self.fit(v,cw-6,8,False),"#e8c77d" if j==4 else self.TEXT,8,j==4,"e")
+            self.farm_boxes.append(("compare",(row.item,row.quality,full_name),12,y,w-12,y+rh-2))
             y+=rh;shown+=1
         self.draw_scrollbar("farm_scroll",w-9,row_top,h-41,len(priced),shown,maximum=last)
         if not priced:
-            self.text(12,177,self.fit(self.t("farm_wait"),w-24,9),self.MUTED,9)
+            self.text(12,row_top+12,self.fit(self.t("farm_wait"),w-24,9),self.MUTED,9)
             started=dt.datetime.fromtimestamp(self.farm.cutoff).strftime("%H:%M")
-            self.text(12,194,self.fit(self.t("farm_since",when=started),w-24,8),self.MUTED,8)
+            self.text(12,row_top+29,self.fit(self.t("farm_since",when=started),w-24,8),self.MUTED,8)
         self.text(12,h-35,self.fit(self.t("farm_click"),w-24,8),self.MUTED,8)
     def combat_initialization_needed(self):
         if self.mode==6 or self.reader.status!="live":return False
@@ -2215,7 +2336,7 @@ class Overlay:
         c=self.canvas;w,h=self.display_size()
         c.configure(width=w,height=h)
         if self.mini_icon:c.create_image(9,h/2,image=self.mini_icon)
-        self.text(20,h/2,"LUCIOLE","#d3c4ff",7,True)
+        self.text(20,h/2,"LUCIOLE","#e8d8ba",7,True)
         if self.preview:self.root.geometry(f"{w}x{h}")
 
     def draw_wait(self,top=66):
@@ -2229,14 +2350,14 @@ class Overlay:
             x=left+74;anchor="w";width=min(240,w-x-12)
         else:x=w/2;anchor="center";width=min(310,w-24)
         warning=self.combat_initialization_needed()
-        self.canvas.create_text(x,center-13 if warning else center,text=self.t(self.waiting_token),width=width,fill="#d3c4ff",anchor=anchor,justify="left" if self.show_avatar else "center",font=("Segoe UI",10,"bold"),tags=("waiting_label",))
+        self.canvas.create_text(x,center-13 if warning else center,text=self.t(self.waiting_token),width=width,fill="#e8d8ba",anchor=anchor,justify="left" if self.show_avatar else "center",font=("Segoe UI",10,"bold"),tags=("waiting_label",))
         if warning:
-            self.canvas.create_text(x,center+15,text=self.t("zone_init_wait"),width=width,fill="#edc66c",anchor=anchor,justify="left" if self.show_avatar else "center",font=("Segoe UI",9),tags=("waiting_label",))
+            self.canvas.create_text(x,center+15,text=self.t("zone_init_wait"),width=width,fill="#e8c77d",anchor=anchor,justify="left" if self.show_avatar else "center",font=("Segoe UI",9),tags=("waiting_label",))
         self.avatar_frame=None
 
     def wait_menu(self,e):
         if self.minimized or not self.waiting_token:return
-        menu=tk.Menu(self.root,tearoff=False,bg=self.CARD,fg=self.TEXT,activebackground="#36304e",activeforeground="#d3c4ff")
+        menu=tk.Menu(self.root,tearoff=False,bg=self.CARD,fg=self.TEXT,activebackground="#35302a",activeforeground="#e8d8ba")
         def history():
             self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.draw()
         menu.add_command(label=self.t("tab_combat"),command=lambda:self.select_tab("combat"))
@@ -2256,15 +2377,14 @@ class Overlay:
         c=self.canvas;w=self.W;self.main_tab_boxes=[]
         for target,x1,x2 in (("combat",12,w/2-3),("farm",w/2+3,w-12)):
             active=(self.mode==6)==(target=="farm")
-            c.create_rectangle(x1,40,x2,62,fill="#36304e" if active else self.CARD,outline="#a88fff" if active else "#354357")
+            c.create_rectangle(x1,40,x2,62,fill="#35302a" if active else self.CARD,outline=self.GOLD if active else self.LINE)
+            if active:c.create_line(x1+2,61,x2-2,61,fill=self.GOLD,width=2)
             label=self.t("tab_"+target)
-            if target=="combat" and active:
-                label+=" / "+self.t("mode_"+("TOP","DPS","TANK","HEAL","COMP","MVP")[self.mode])
             self.text((x1+x2)/2,51,self.fit(label,x2-x1-8,9,True),self.TEXT if active else self.MUTED,9,True,"center")
             self.main_tab_boxes.append((target,x1,40,x2,62))
     def draw(self):
         c=self.canvas;c.delete("all");w=self.W;h=self.H
-        self.main_tab_boxes=[];self.scrollbars=[];self.rank_regions=[];self.window_boxes=[]
+        self.main_tab_boxes=[];self.role_tab_boxes=[];self.global_sort_boxes=[];self.scrollbars=[];self.rank_regions=[];self.window_boxes=[]
         self.row_boxes=[];self.detail_back=None;self.credit_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[]
         if self.minimized:
             self.waiting_token=None;self.draw_miniature();return
@@ -2273,7 +2393,7 @@ class Overlay:
         if self.preview:self.root.geometry(f"{w}x{h}")
         compact=w<390 or h<470
         head_y=21
-        c.create_rectangle(0,0,w,5,fill="#a88fff",outline="")
+        c.create_rectangle(1,1,w-2,h-2,outline=self.GOLD);c.create_line(12,36,w-12,36,fill=self.LINE)
         mode=("TOP","DPS","TANK","HEAL","COMP","MVP","FARM")[self.mode]
         header_x=12
         if self.brand_icon:
@@ -2281,12 +2401,12 @@ class Overlay:
         button_left=self.draw_window_buttons(w)
         mode_label=self.t("settings" if self.settings_open else "history" if self.history_open else "mode_detail" if self.detail_key is not None else "mode_"+mode)
         from tkinter import font
-        title="LUCIOLE (FFXIV METER)" if w>=580 else "LUCIOLE"
+        title="Luciole"
         mode_width=font.Font(root=self.root,family="Segoe UI",size=9,weight="bold").measure(mode_label)
-        title_width=font.Font(root=self.root,family="Segoe UI",size=9 if compact else 12,weight="bold").measure(title)
-        show_mode=button_left-header_x>=title_width+mode_width+20
-        self.text(header_x,head_y,self.fit(title,max(25,button_left-header_x-(mode_width+16 if show_mode else 8)),9 if compact else 12,True),"#d3c4ff",9 if compact else 12,True)
-        if show_mode:self.text(button_left-8,head_y,mode_label,"#d3c4ff",9,True,"e")
+        title_width=font.Font(root=self.root,family="Georgia",size=16 if compact else 18,weight="bold").measure(title)
+        show_mode=(self.settings_open or self.history_open) and button_left-header_x>=title_width+mode_width+20
+        self.text(header_x,head_y,self.fit(title,max(25,button_left-header_x-(mode_width+16 if show_mode else 8)),16 if compact else 18,True,"Georgia"),self.WARM,16 if compact else 18,True,"w","Georgia")
+        if show_mode:self.text(button_left-8,head_y,mode_label,"#e8d8ba",9,True,"e")
         if self.settings_open:
             self.draw_settings()
             if self.preview:self.root.geometry(f"{w}x{h}")
@@ -2296,31 +2416,32 @@ class Overlay:
         self.draw_main_tabs()
         if self.mode==6:
             self.draw_farm(compact);self.draw_footer(compact);self.draw_farm_tooltip();return
+        self.draw_role_tabs()
         if self.waiting_token:
-            self.draw_wait(top=66);self.draw_footer(compact);return
+            self.draw_wait(top=96);self.draw_footer(compact);return
         if self.reader.selected is None or self.reader.status!="live":
             token={"live":"init_direct","connecting":"direct_connect","version":"direct_version","collector_start":"collector_start","collector_failed":"collector_failed"}.get(self.reader.status,"direct_unavailable")
-            self.text(12,82,self.fit(self.t(token),w-24,10,True),"#edc66c",10,True)
+            self.text(12,108,self.fit(self.t(token),w-24,10,True),"#e8c77d",10,True)
             self.draw_footer(compact);return
         if self.detail_session is not None and self.detail_session is not self.reader.selected:
             self.detail_key=None;self.detail_session=None
         s=self.detail_session if self.detail_key is not None else (getattr(self.reader,"latest_victory",None) or self.reader.selected) if mode=="MVP" else self.reader.selected
         if s is not self.rank_session:
             self.rank_session=s;self.rank_scroll.clear();self.mvp_scroll=0
-        content_top=(141 if compact else 160) if self.show_avatar else (110 if compact else 120)
-        label_x=66 if compact and self.show_avatar else 82 if self.show_avatar else 12
+        content_top=(167 if compact else 186) if self.inline_avatar() else (137 if compact else 145)
+        label_x=66 if compact and self.inline_avatar() else 82 if self.inline_avatar() else 12
         if not s:
-            self.text(label_x,83,self.fit(self.t("wait"),w-label_x-12,11,True),size=11,bold=True)
+            self.text(label_x,109,self.fit(self.t("wait"),w-label_x-12,11,True),size=11,bold=True)
         else:
             zone_label=self.zone_label(s.zone_id,s.zone)
             current=self.reader.current
             if current is not None and current is not s and current.zone_id!="unknown" and current.zone_id!=s.zone_id:
                 zone_label=self.zone_label(current.zone_id,current.zone)
-            self.text(label_x,76 if compact else 81,self.fit(zone_label,w-label_x-12,11 if compact else 13,True),size=11 if compact else 13,bold=True)
-            self.text(label_x,94 if compact else 103,self.fit(self.t("combat",n=len(s.party),time=clock(s.duration()),state=self.t("live" if s is self.reader.current and s.hostile and not self.reader.finished and time.time()-s.last<=20 else "last")),w-label_x-12,8 if compact else 9),self.MUTED,8 if compact else 9)
+            self.text(label_x,102 if compact else 107,self.fit(zone_label,w-label_x-12,11 if compact else 13,True),size=11 if compact else 13,bold=True)
+            self.text(label_x,120 if compact else 125,self.fit(self.t("combat",n=len(s.party),time=clock(s.duration()),state=self.t("live" if s is self.reader.current and s.hostile and not self.reader.finished and time.time()-s.last<=20 else "last")),w-label_x-12,8 if compact else 9),self.MUTED,8 if compact else 9)
             ranks=s.ranked()
             if self.combat_initialization_needed():
-                self.text(label_x,content_top-8,self.fit(self.t("zone_init_hint"),w-label_x-10,8), "#edc66c",8,True)
+                self.text(label_x,content_top-8,self.fit(self.t("zone_init_hint"),w-label_x-10,8), "#e8c77d",8,True)
             if not s.party and not s.pet_events and mode!="COMP":self.text(12,content_top+12,self.fit(self.t("wait"),w-24,9),self.MUTED,9)
             if self.detail_key is not None:
                 self.draw_detail(s,ranks,content_top,compact)
@@ -2330,11 +2451,13 @@ class Overlay:
                 self.draw_mvp(s,ranks,content_top,compact)
                 self.draw_footer(compact)
                 return
-            roles=[r for r in ("DPS","TANK","HEAL") if (mode=="TOP" or mode==r) and ranks[r]]
+            if mode=="TOP":
+                self.draw_global(ranks,content_top,compact);self.draw_footer(compact);return
+            roles=[r for r in ("DPS","TANK","HEAL") if mode==r and ranks[r]]
             if mode=="COMP":roles=["COMP"] if ranks["COMP"] else []
             if mode=="COMP" and not ranks["COMP"]:
                 self.text(12,content_top+12,self.fit(self.t("no_comp"),w-24,9),self.MUTED,9)
-            row_h=46 if compact else 48;header_h=20 if compact else 24
+            row_h=56 if compact else 60;header_h=20 if compact else 24
             avail=max(0,h-content_top-30)
             # At large width independently fit DPS and support columns. At
             # narrow width stack them, and adapt number of visible rows to height.
@@ -2357,11 +2480,11 @@ class Overlay:
         store=self.reader.history
         store.save(self.reader.current)
         def button(action,value,x1,y1,x2,y2,label):
-            c.create_rectangle(x1,y1,x2,y2,fill=self.CARD,outline="#36304e")
-            self.text((x1+x2)/2,(y1+y2)/2,self.fit(label,x2-x1-5,9,True),"#d3c4ff",9,True,"center")
+            c.create_rectangle(x1,y1,x2,y2,fill=self.CARD,outline="#35302a")
+            self.text((x1+x2)/2,(y1+y2)/2,self.fit(label,x2-x1-5,9,True),"#e8d8ba",9,True,"center")
             self.history_boxes.append((action,value,x1,y1,x2,y2))
         if self.history_id is None:
-            self.text(12,48,self.t("history_title"),"#d3c4ff",12,True)
+            self.text(12,48,self.t("history_title"),"#e8d8ba",12,True)
             n=store.count();step=38;cap=max(1,(h-100)//step)
             self.history_offset=min(self.history_offset,max(0,n-cap))
             rows=store.list(self.history_offset,cap)
@@ -2385,7 +2508,7 @@ class Overlay:
         if self.history_actor is not None:
             v=next((x for x in rows if x["id"]==self.history_actor),None)
             if not v:self.history_actor=None;return
-            self.text(12,76,self.fit(self.actor_label(v["name"],v.get("npc_id"))+"  "+v["job"]+"  "+self.t("history_"+v["type"]),w-24,11,True),"#d3c4ff",11,True)
+            self.text(12,76,self.fit(self.actor_label(v["name"],v.get("npc_id"))+"  "+v["job"]+"  "+self.t("history_"+v["type"]),w-24,11,True),"#e8d8ba",11,True)
             lines=[(self.t("history_"+k),self.history_metric(v,k)) for k in ("dps","hps","ehps","overheal","damage","heal","taken","dtps","single","received_heal","deaths","crit","direct_pct")]
             if v.get("owner"):lines.insert(0,(self.t("history_companion"),self.actor_label(v["owner"])))
             lines.append((self.t("history_actions"),""))
@@ -2395,7 +2518,7 @@ class Overlay:
             for i,(label,right) in enumerate(lines[self.history_offset:self.history_offset+cap]):
                 y=94+i*step;c.create_rectangle(12,y,w-12,y+step-2,fill=self.CARD,outline="")
                 self.text(19,y+10,self.fit(label,w-150,9),self.TEXT,9)
-                self.text(w-19,y+10,self.fit(right,116,9),"#d3c4ff",9,True,"e")
+                self.text(w-19,y+10,self.fit(right,116,9),"#e8d8ba",9,True,"e")
             self.draw_scrollbar("history_offset",w-9,94,h-30,len(lines),cap)
             return
         # Fixed name column; metric pages adapt to available width.
@@ -2417,7 +2540,7 @@ class Overlay:
         rows=sorted(known,key=lambda a:(str(a[key]).casefold() if key in ("name","type","job") else a[key]),reverse=self.history_desc)+unknown
         step=31 if compact else 36;cap=max(1,(h-150)//step)
         self.history_offset=min(self.history_offset,max(0,len(rows)-cap))
-        colors={"player":"#d3c4ff","monster":"#ee727d","companion":"#edc66c"}
+        colors={"player":"#e8d8ba","monster":"#ee727d","companion":"#e8c77d"}
         for i,v in enumerate(rows[self.history_offset:self.history_offset+cap]):
             y=123+i*step;c.create_rectangle(12,y,w-12,y+step-2,fill=self.CARD,outline="")
             self.text(19,y+9,self.fit(self.actor_label(v["name"],v.get("npc_id")),name_w-15,9,True),colors[v["type"]],9,True)
@@ -2434,24 +2557,30 @@ class Overlay:
         c=self.canvas;w=self.W;h=self.H
         c.create_rectangle(0,h-27,w,h,fill=self.BG,outline="")
         footer=self.t("footer",prev=self.key_label(self.bindings["previous"]),next=self.key_label(self.bindings["next"]),toggle=self.key_label(self.bindings["toggle"]),quit=self.key_label(self.bindings["quit"]))
-        self.text(12,h-20,self.fit(self.t("detail_hint") if detail else footer,w-35,8),self.MUTED,8)
+        self.rule(h-29,diamond=False)
+        for action,x1,x2,label in (("history",12,84,self.t("history")),("settings",w-88,w-12,self.t("settings"))):
+            c.create_rectangle(x1,h-27,x2,h-14,fill=self.CARD,outline=self.LINE)
+            self.text((x1+x2)/2,h-20.5,self.fit(label,x2-x1-5,7,True),self.WARM,7,True,"center")
+            self.window_boxes.append((action,x1,h-27,x2,h-14))
+        center=self.t("detail_hint") if detail else footer
+        self.text(w/2,h-20,self.fit(center,max(6,w-184),7),self.MUTED,7,False,"center")
         credit=self.t("credit",name=DEVELOPER_NAME)
         from tkinter import font
         f=font.Font(root=self.root,family="Segoe UI",size=7,weight="bold")
         gap=9;right=w-28 if self.edit and not self.maximized else w-12
         if 12+f.measure(credit)+sum(f.measure(label)+gap for label,_ in DEVELOPER_LINKS)>right:
             credit=DEVELOPER_NAME
-        self.text(12,h-8,credit,"#9cb9cc",7,True)
+        self.text(12,h-8,credit,"#aaa297",7,True)
         x=12+f.measure(credit)+gap;self.credit_boxes=[]
         for label,url in DEVELOPER_LINKS:
             width=f.measure(label)
-            self.text(x,h-8,label,"#83cdf7",7,True)
+            self.text(x,h-8,label,"#dbc398",7,True)
             self.credit_boxes.append((url,x-2,h-15,x+width+2,h-1))
             x+=width+gap
         if self.edit and not self.maximized:
             for i in (0,5,10):
-                c.create_line(w-18+i,h-4,w-4,h-18+i,fill="#a88fff",width=1)
-        if self.show_avatar and not self.waiting_token and not self.history_open and self.mode!=6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=62)
+                c.create_line(w-18+i,h-4,w-4,h-18+i,fill="#c7aa72",width=1)
+        if self.inline_avatar() and not self.waiting_token and not self.history_open and self.mode!=6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=88,gender=self.avatar_gender)
         self.avatar_frame=None
         if self.preview:self.root.geometry(f"{w}x{h}")
     def draw_detail(self,s,ranks,top,compact):
@@ -2460,7 +2589,7 @@ class Overlay:
         if not v:return
         color=COLORS[v["role"]]
         c.create_rectangle(12,top,w-12,top+24,fill=self.CARD,outline="")
-        self.text(20,top+12,self.t("back"),"#d3c4ff",9,True)
+        self.text(20,top+12,self.t("back"),"#e8d8ba",9,True)
         self.text(w-20,top+12,self.fit(v["job"]+"  "+self.actor_label(v["name"]),w-114,10,True),color,10,True,"e")
         self.detail_back=(12,top,95,top+24)
         stats,crit,hits=s.player_details(self.detail_key)
@@ -2473,15 +2602,15 @@ class Overlay:
             lines.append((self.t("stat_oh_explain"),self.MUTED,False))
             lines.append((self.t("received_heal",n=v["received_heal"]),self.MUTED,False))
         if self.display["detail_crit"]:
-            lines.append((self.t("hit_crit")+" : "+fmt("damage")+" / "+fmt("heal"),"#edc66c",False))
-            lines.append((self.t("stat_direct")+" : "+(f"{v['direct_pct']:.1f}%" if v.get("direct_pct") is not None else "-"),"#edc66c",False))
+            lines.append((self.t("hit_crit")+" : "+fmt("damage")+" / "+fmt("heal"),"#e8c77d",False))
+            lines.append((self.t("stat_direct")+" : "+(f"{v['direct_pct']:.1f}%" if v.get("direct_pct") is not None else "-"),"#e8c77d",False))
             lines.append((self.t("crit_hint"),self.MUTED,False))
         if self.display["detail_taken"]:
             lines.append((self.t("taken",n=v["taken"])+f" | {v['dtps']:.0f} DTPS",COLORS["TANK"],False))
             if v["role"]=="TANK":lines.append((self.t("hits",n=v["single"]),COLORS["TANK"],False))
         if self.display["detail_deaths"]:lines.append((self.t("death",n=v["deaths"]),self.TEXT,False))
         if self.display["detail_skills"]:
-            lines.append((self.t("skills_head"),"#d3c4ff",True))
+            lines.append((self.t("skills_head"),"#e8d8ba",True))
             order=sorted(stats.items(),key=lambda item:-item[1]["heal" if v["role"]=="HEAL" else "damage"])
             for name,values in order:
                 name=self.skill_label(name)
@@ -2491,19 +2620,19 @@ class Overlay:
         self.detail_scroll=min(self.detail_scroll,max(0,len(lines)-capacity))
         for line in lines[self.detail_scroll:self.detail_scroll+capacity]:
             label,color,bold=line[:3]
-            c.create_rectangle(12,y,w-12,y+step-2,fill="#151e2a",outline="")
+            c.create_rectangle(12,y,w-12,y+step-2,fill="#191a20",outline="")
             if len(line)==4:
                 from tkinter import font
                 right=line[3];rw=font.Font(root=self.root,family="Segoe UI",size=9,weight="bold").measure(right)
                 self.text(19,y+(step-2)/2,self.fit(label,max(18,w-46-rw),9),color,9)
-                self.text(w-19,y+(step-2)/2,right,"#d3c4ff",9,True,"e")
+                self.text(w-19,y+(step-2)/2,right,"#e8d8ba",9,True,"e")
             else:self.text(19,y+(step-2)/2,self.fit(label,w-38,9,bold),color,9,bold)
             y+=step
         self.draw_scrollbar("detail_scroll",w-9,top+28,h-29,len(lines),capacity)
     def draw_mvp(self,s,ranks,top,compact):
         c=self.canvas;w=self.W;h=self.H
-        self.text(12,top+8,self.fit(self.t("victory" if getattr(s,"victory",0) else "provisional")+" | TOP 4",w-24,10,True),"#edc66c",10,True)
-        top+=20;step=48 if compact else 52
+        self.text(12,top+8,self.fit(self.t("victory" if getattr(s,"victory",0) else "provisional")+" | TOP 4",w-24,10,True),"#e8c77d",10,True)
+        top+=20;step=56 if compact else 60
         entries=[]
         for r in ("DPS","TANK","HEAL"):
             rows=[v for v in ranks[r] if v.get("damage",0)>0 or v.get("heal",0)>0 or v["single"]>0 or v["taken"]>0][:4]
@@ -2519,12 +2648,9 @@ class Overlay:
                 self.text(19,y+step/2,self.fit(self.t("mode_"+r)+" | "+self.t("mvp_empty"),w-42,9),self.MUTED,9);continue
             x=22
             if self.display["mvp_art"]:
-                pix=pixel_sprite(v["job"]);ox=19;oy=y+(step-36)/2
-                for (px,py),col in pix.items():
-                    c.create_rectangle(round(ox+px),round(oy+py),round(ox+px+1),round(oy+py+1),fill=col,outline="")
-                x=57
+                self.job_badge(v["job"],19,y+(step-30)/2,color,30);x=57
             self.text(x,y+9,self.fit(f"{self.t('mode_'+r)} #{rank} | {v['job']} {self.actor_label(v['name'])}",w-x-20,9,True),color,9,True)
-            self.text(x,y+23,self.fit(self.role_primary(r,v)+" | "+self.role_metric_lines(r,v)[0],w-x-20,8,True),"#edc66c",8,True)
+            self.text(x,y+23,self.fit(self.role_primary(r,v)+" | "+self.role_metric_lines(r,v)[0],w-x-20,8,True),"#e8c77d",8,True)
             self.text(x,y+36,self.fit(self.role_metric_lines(r,v)[1],w-x-20,8),self.MUTED,8)
     def maybe_mvp(self):
         new=getattr(self.reader,"latest_victory",None)
@@ -2611,6 +2737,7 @@ class Overlay:
             try:self.reader.update()
             except (OSError,ValueError):pass
             self.farm_poll()
+            if self.icons.poll():self.nextdraw=0
             if self.mode!=6:self.maybe_mvp()
             if self.waiting_token and self.waiting_reason()!=self.waiting_token:self.nextdraw=0
             self.nextread=now+.25
@@ -2623,15 +2750,15 @@ class Overlay:
             if frame!=self.avatar_frame:
                 draw_waiting_sprite(self.canvas,frame[1],*self.wait_sprite_origin);self.avatar_frame=frame
         elif not self.minimized and not self.settings_open and not self.history_open and self.mode==6 and self.show_avatar:
-            frame=("farm",self.farm_job,self.farm_compare,int(time.time()*2))
+            wall=time.time();frame=("farm",self.farm_job,self.farm_compare,self.avatar_gender,farm_pose(wall-self.farm_anim_start,wall))
             if frame!=self.avatar_frame:
                 self.draw_farm_avatar(time.time());self.avatar_frame=frame
-        if not self.minimized and not self.waiting_token and not self.settings_open and not self.history_open and self.mode!=6 and self.show_avatar:
+        if not self.minimized and not self.waiting_token and not self.settings_open and not self.history_open and self.mode!=6 and self.inline_avatar():
             a=self.reader.avatar;wall=time.time()
             mode="ko" if a.dead else a.anim if wall<a.anim_until else "idle"
-            frame=(a.job,a.hp,a.maxhp,mode,int(wall*2) if mode in ("idle","ko") else int((wall-a.anim_start)*15))
+            frame=(a.job,self.avatar_gender,a.hp,a.maxhp,mode,int(wall*2) if mode in ("idle","ko") else int((wall-a.anim_start)*15))
             if frame!=self.avatar_frame:
-                draw_avatar(self.canvas,a,wall,self.W<390 or self.H<470,offset_y=62);self.avatar_frame=frame
+                draw_avatar(self.canvas,a,wall,self.W<390 or self.H<470,offset_y=88,gender=self.avatar_gender);self.avatar_frame=frame
         if not self.preview:self.position()
         self.root.after(65,self.tick)
 
