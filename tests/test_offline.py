@@ -7,6 +7,8 @@ import runpy
 import string
 import sys
 import unittest
+import tempfile
+from unittest.mock import patch, mock_open
 
 sys.dont_write_bytecode=True
 ROOT=Path(__file__).resolve().parents[1]
@@ -58,6 +60,19 @@ class OfflineTests(unittest.TestCase):
         ledger.add(GATHER.Gather(999,"HQ","Fixture",2),8)
         rows={(r.item,r.quality):r.quantity for r in ledger.resource_rows()}
         self.assertEqual(rows,{(999,"NQ"):10,(999,"HQ"):2})
+
+    def test_collector_launch_is_limited_and_explicit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe=Path(tmp)/"Deucalion.exe"
+            exe.touch()
+            with patch.object(APP["subprocess"],"Popen") as launch, patch.object(APP["subprocess"],"CREATE_NO_WINDOW",0,create=True):
+                APP["start_collector"](exe,None)
+            args=launch.call_args.args[0]
+            self.assertIn("-NoProfile",args)
+            self.assertIn("-Verb RunAs",args[-1])
+            self.assertIn("-ne 1",args[-1])
+            self.assertEqual(launch.call_args.kwargs["env"]["LUCIOLE_COLLECTOR_EXE"],str(exe.resolve()))
+            self.assertNotIn("Bypass",args[-1])
 
     def test_python_syntax(self):
         for p in (ROOT/"Luciole.pyw",ROOT/"engine/decoder.py",ROOT/"engine/gathering.py",ROOT/"scripts/build_catalogs.py"):

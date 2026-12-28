@@ -10,7 +10,7 @@ if not defined LUCIOLE_PY goto :python_missing
 if not exist "%LUCIOLE_PY%" goto :python_missing
 for %%P in ("%LUCIOLE_PY%") do set "LUCIOLE_PYW=%%~dpPpythonw.exe"
 if not exist "%LUCIOLE_PYW%" goto :python_missing
-if not exist "%~dp0collector\bin\DottyDeucalionCollector.exe" goto :setup_missing
+if not exist "%~dp0collector\bin\Deucalion.exe" goto :setup_missing
 if not exist "%~dp0collector\bin\deucalion-1.5.1.dll" goto :setup_missing
 for %%F in (item_jobs actions collectable_ids monsters zones game_names_en game_names_fr game_names_de game_names_ja) do if not exist "%~dp0engine\%%F.json.gz" goto :setup_missing
 "%LUCIOLE_PY%" -c "import tkinter" >nul 2>nul

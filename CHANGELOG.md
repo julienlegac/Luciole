@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 — collector startup
+
+- Request explicit standard Windows UAC authorization for the local collector only when needed.
+- Rename the Luciole helper to Deucalion.exe; no repeated prompt on cancellation.
+- Wait for a compatible running client and allow the stream to start after consent.
+
 ## 1.0.0 — initial release
 
 - Combat: live statistics by role, companion metrics, local history, player ability breakdown and top-four MVP per role.

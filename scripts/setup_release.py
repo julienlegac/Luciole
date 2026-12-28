@@ -53,8 +53,8 @@ def download_dll(path: Path = DLL) -> None:
 
 def main() -> int:
     if "--check" in sys.argv:
-        return 0 if valid_dll() and valid_catalogs() and (COLLECTOR / "DottyDeucalionCollector.exe").is_file() else 1
-    print("LUCIOLE 1.0.0 - One-time setup / Configuration initiale")
+        return 0 if valid_dll() and valid_catalogs() and (COLLECTOR / "Deucalion.exe").is_file() else 1
+    print(f"LUCIOLE {(ROOT / 'VERSION').read_text().strip()} - One-time setup / Configuration initiale")
     print()
     print("WARNING: Square Enix does not authorize third-party tools. Using Luciole may result in account penalties.")
     print("ATTENTION : Square Enix n'autorise pas les outils tiers. Des sanctions sur le compte sont possibles.")
@@ -65,7 +65,7 @@ def main() -> int:
     print("and prepares local files. It does not launch FFXIV or Luciole.")
     print("La configuration telecharge les CSV publics et la DLL officielle Deucalion 1.5.1, verifie son SHA-256,")
     print("puis prepare les fichiers locaux. Elle ne lance ni FFXIV ni Luciole.")
-    if not (COLLECTOR / "DottyDeucalionCollector.exe").is_file():
+    if not (COLLECTOR / "Deucalion.exe").is_file():
         print("Collector missing. Download the Windows release ZIP (not Source code.zip), or build from source.")
         print("Collecteur absent. Telecharger le ZIP Windows, pas l'archive Source code, ou compiler le projet.")
         return 1

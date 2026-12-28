@@ -15,10 +15,12 @@ Luciole is Ozzlo's independent Windows overlay for Final Fantasy XIV, with a com
 
 ## Download and quick start (Windows x64)
 
-1. Download **Luciole-1.0.0-Windows-x64.zip** from [Releases](https://github.com/julienlegac/Luciole/releases), not the automatically generated source archive.
+1. Download **Luciole-1.0.1-Windows-x64.zip** from [Releases](https://github.com/julienlegac/Luciole/releases), not the automatically generated source archive.
 2. Extract the entire ZIP into its own folder. Install [Python 3.13 x64 with Tkinter](https://www.python.org/downloads/windows/) and [.NET 8 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) if they are missing.
 3. Double-click `Setup.cmd` once. Read the warning, then explicitly confirm if you want to retrieve the public game catalog data and the official Deucalion 1.5.1 DLL. The DLL is verified against the pinned SHA-256. No game is launched during setup.
 4. Double-click `Luciole.cmd` to open the app. You do not need ACT or the .NET SDK for the Windows release.
+
+If a compatible game client is running and no Deucalion stream exists, the Luciole helper `Deucalion.exe` requests standard Windows UAC consent. Only the helper runs elevated. If declined, restart Luciole to try again. No ACT is required when the helper initializes successfully. Do not disable security protections.
 
 ## Setup from source (Windows x64)
 
@@ -76,10 +78,12 @@ Luciole est un overlay Windows indépendant pour Final Fantasy XIV qui réunit u
 
 ### Téléchargement et installation rapide (Windows x64)
 
-1. Télécharger **Luciole-1.0.0-Windows-x64.zip** depuis les [Releases](https://github.com/julienlegac/Luciole/releases), et non l'archive des sources générée automatiquement.
+1. Télécharger **Luciole-1.0.1-Windows-x64.zip** depuis les [Releases](https://github.com/julienlegac/Luciole/releases), et non l'archive des sources générée automatiquement.
 2. Extraire entièrement le ZIP dans un dossier. Installer [Python 3.13 x64 avec Tkinter](https://www.python.org/downloads/windows/) et le [runtime .NET 8 x64](https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0) s'ils manquent.
 3. Double-cliquer sur `Setup.cmd` une fois. Lire l'avertissement et confirmer explicitement le téléchargement des catalogues publics et de la DLL officielle Deucalion 1.5.1, vérifiée par SHA-256. Aucun jeu n'est lancé durant cette configuration.
 4. Double-cliquer sur `Luciole.cmd` pour ouvrir l'application. ACT et le SDK .NET ne sont pas nécessaires pour le ZIP Windows.
+
+Si un client compatible est ouvert et qu’aucun flux Deucalion n’est déjà actif, le collecteur Luciole `Deucalion.exe` demande l’autorisation UAC de Windows. Seul le collecteur est élevé. En cas de refus, relancer Luciole pour réessayer. ACT n’est pas requis si l’initialisation réussit. Ne pas désactiver les protections de sécurité.
 
 ### Installation depuis les sources (Windows x64)
 

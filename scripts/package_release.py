@@ -9,8 +9,8 @@ import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARIES = ("DottyDeucalionCollector.exe", "DottyDeucalionCollector.dll",
-            "DottyDeucalionCollector.deps.json", "DottyDeucalionCollector.runtimeconfig.json")
+BINARIES = ("Deucalion.exe", "Deucalion.dll",
+            "Deucalion.deps.json", "Deucalion.runtimeconfig.json")
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collector", type=Path, default=ROOT / "collector" / "bin")

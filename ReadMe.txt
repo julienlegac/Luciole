@@ -11,7 +11,7 @@ Luciole is an external third-party tool. Square Enix does not authorize the use 
 Official notice: https://fr.finalfantasyxiv.com/lodestone/topics/detail/db4c60cfe917201c4cf8c03e82102503ae5d3b34
 
 GETTING STARTED
-- Windows release ZIP: extract all files, install Python and .NET Runtime if needed, run Setup.cmd once, then Luciole.cmd. Setup obtains public catalogs and verifies the official Deucalion DLL after your explicit confirmation.
+- Windows release ZIP: extract all files, install Python and .NET Runtime if needed, run Setup.cmd once, then Luciole.cmd. Setup obtains public catalogs and verifies the official Deucalion DLL after your explicit confirmation. On launch, if no compatible Deucalion stream exists, the Luciole helper Deucalion.exe requests standard Windows UAC consent; accept only if you intend to use the third-party tool. The overlay stays unprivileged.
 - Requires Windows, Python 3.13 and .NET 8.
   Python 3.13 (Windows 64-bit installer): https://www.python.org/downloads/windows/
   .NET 8 Runtime (Windows x64, .NET Runtime section): https://dotnet.microsoft.com/en-us/download/dotnet/8.0
@@ -96,7 +96,7 @@ Luciole est un outil externe tiers. Square Enix n'autorise pas les outils tiers 
 Avis officiel : https://fr.finalfantasyxiv.com/lodestone/topics/detail/db4c60cfe917201c4cf8c03e82102503ae5d3b34
 
 PRISE EN MAIN
-- ZIP Windows : extraire tous les fichiers, installer Python et le runtime .NET si nécessaire, lancer Setup.cmd une fois puis Luciole.cmd. Setup récupère les catalogues publics et vérifie la DLL officielle Deucalion après confirmation explicite.
+- ZIP Windows : extraire tous les fichiers, installer Python et le runtime .NET si nécessaire, lancer Setup.cmd une fois puis Luciole.cmd. Setup récupère les catalogues publics et vérifie la DLL officielle Deucalion après confirmation explicite. Au lancement, si aucun flux Deucalion compatible n’existe, le collecteur Luciole Deucalion.exe demande l’autorisation UAC de Windows ; accepter uniquement si vous souhaitez utiliser cet outil tiers. L’overlay reste sans élévation.
 - Nécessite Windows, Python 3.13 et .NET 8.
   Python 3.13 (installateur Windows 64 bits) : https://www.python.org/downloads/windows/
   .NET 8 Runtime (Windows x64, section .NET Runtime) : https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0

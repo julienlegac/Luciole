@@ -660,6 +660,21 @@ class HistoryStore:
         return json.loads(row[0]) if row else None
     def close(self):self.db.close()
 
+# Only the fixed, local Luciole collector requests explicit Windows UAC consent.
+# The Python overlay remains unprivileged; no changes to game or Windows ACLs.
+def start_collector(exe,log):
+    exe=exe.resolve(strict=True)
+    shell=Path(os.environ.get("SystemRoot",r"C:\Windows"))/"System32"/"WindowsPowerShell"/"v1.0"/"powershell.exe"
+    env=dict(os.environ,LUCIOLE_COLLECTOR_EXE=str(exe))
+    command=("$ErrorActionPreference='Stop'; "
+             "if (@(Get-Process -Name ffxiv_dx11 -ErrorAction SilentlyContinue).Count -ne 1) { exit 3 }; "
+             "try { $p=Start-Process -FilePath $env:LUCIOLE_COLLECTOR_EXE "
+             "-ArgumentList '--start-ffxiv' -WorkingDirectory (Split-Path -LiteralPath $env:LUCIOLE_COLLECTOR_EXE) "
+             "-Verb RunAs -WindowStyle Hidden -PassThru -Wait; exit $p.ExitCode } "
+             "catch { Write-Output $_.Exception.Message; exit 7 }")
+    return subprocess.Popen([str(shell),"-NoProfile","-NonInteractive","-Command",command],
+                            stdout=log,stderr=subprocess.STDOUT,env=env,creationflags=subprocess.CREATE_NO_WINDOW)
+
 class Reader:
     def __init__(self,offline=False,standalone=False):
         self.offline=offline;self.standalone=standalone and not offline;self.bootstrap_attempted=False;self.bootstrap=None;self.bootstrap_until=0;self.bootstrap_reported=False;self.collector_log=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"Luciole.collector.log";self.live=None;self.model=None
@@ -722,24 +737,30 @@ class Reader:
                 if not self.standalone:raise
                 if not self.bootstrap_attempted:
                     self.bootstrap_attempted=True
-                    exe=Path(__file__).with_name("collector")/"bin"/"DottyDeucalionCollector.exe"
+                    exe=Path(__file__).with_name("collector")/"bin"/"Deucalion.exe"
                     try:
                         with self.collector_log.open("w",encoding="utf-8") as log:
                             log.write(f"Luciole collector startup: {dt.datetime.now().isoformat()}\n")
                             log.flush()
-                            self.bootstrap=subprocess.Popen([str(exe),"--start-ffxiv"],stdout=log,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
-                        self.bootstrap_until=time.monotonic()+12
+                            self.bootstrap=start_collector(exe,log)
+                        self.bootstrap_until=0
                     except OSError as exc:
                         try:
                             with self.collector_log.open("a",encoding="utf-8") as log:log.write(f"Unable to launch collector: {exc}\n")
                         except OSError:pass
                 code=self.bootstrap.poll() if self.bootstrap else 1
-                self.status="collector_start" if (code is None or code==0 and time.monotonic()<self.bootstrap_until) else "collector_failed"
                 if code is not None and not self.bootstrap_reported:
                     self.bootstrap_reported=True
+                    if code==0:self.bootstrap_until=time.monotonic()+12
                     try:
                         with self.collector_log.open("a",encoding="utf-8") as log:log.write(f"Collector exit code: {code}\n")
                     except OSError:pass
+                if code==3:
+                    # No single game client: wait without repeatedly asking for UAC.
+                    self.bootstrap_attempted=False;self.bootstrap_reported=False;self.bootstrap=None
+                    self.status="connecting"
+                else:
+                    self.status="collector_start" if (code is None or code==0 and time.monotonic()<self.bootstrap_until) else "collector_failed"
                 return
             _,actions=LAB.read_profile_metadata(profile)
             self.reset_model(actions)
@@ -1046,7 +1067,7 @@ I18N.update({
 "update_checked":("Vérifié à {t}","Checked at {t}","Geprüft um {t}","確認時刻: {t}"),
 
 "collector_start":("Initialisation de Deucalion…","Starting Deucalion…","Deucalion wird initialisiert…","Deucalion 初期化中…"),
-"collector_failed":("Deucalion indisponible • vérifie le jeu, puis relance.","Deucalion unavailable • check game, then restart.","Deucalion nicht verfügbar • Spiel prüfen, neu starten.","Deucalion 接続不可・ゲームを確認後再起動。"),
+"collector_failed":("Deucalion indisponible • vérifie le jeu et l’autorisation Windows, puis relance.","Deucalion unavailable • check game and Windows permission, then restart.","Deucalion nicht verfügbar • Spiel prüfen, neu starten.","Deucalion 接続不可・ゲームを確認後再起動。"),
 "received_heal":("{n:,} soins reçus","{n:,} healing received","{n:,} Heilung erhalten","{n:,} 被回復量"),
 })
 I18N.update({
