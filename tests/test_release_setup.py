@@ -32,7 +32,7 @@ class ReleaseSetupTests(unittest.TestCase):
             root=Path(tmp);(root/"Luciole.cmd").touch()
             (root/"collector").mkdir();(root/"collector"/"Luciole-blue.ico").touch()
             with patch.object(setup.subprocess,"run") as call:
-                self.assertEqual(setup.create_shortcut(root),root/"Luciole.lnk")
+                self.assertEqual(setup.create_shortcut(root),root.resolve()/"Luciole.lnk")
             args=call.call_args.args[0]
             self.assertIn("Luciole.cmd",args[-1])
             self.assertIn("Luciole-blue.ico",args[-1])
