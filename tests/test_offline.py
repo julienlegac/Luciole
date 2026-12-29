@@ -8,7 +8,7 @@ import string
 import sys
 import unittest
 import tempfile
-from unittest.mock import patch, mock_open
+from unittest.mock import patch, mock_open, Mock
 
 sys.dont_write_bytecode=True
 ROOT=Path(__file__).resolve().parents[1]
@@ -30,6 +30,38 @@ class OfflineTests(unittest.TestCase):
             for key,source in APP["I18N"].items():
                 values={n:(100 if spec else "Example") for _,n,spec,_ in fmt.parse(source[1]) if n is not None}
                 self.assertTrue(APP["tr"](lang,key,**values),(lang,key))
+
+    def test_detached_geometry_with_negative_monitor_coordinates(self):
+        clamp=APP["clamp_desktop"]
+        self.assertEqual(clamp(-1800,40,400,600,(-1920,0,0,1040)),(-1800,40))
+        self.assertEqual(clamp(-2050,990,400,600,(-1920,0,0,1040)),(-1920,440))
+        self.assertEqual(clamp(2200,90,400,500,(1920,0,3840,1040)),(2200,90))
+        self.assertEqual(clamp(3900,-50,400,500,(1920,0,3840,1040)),(3440,0))
+
+    def test_detached_maximize_restore_and_reattach(self):
+        o=object.__new__(APP["Overlay"])
+        o.detached=False;o.desktop_pos=None;o.last_geom=(840,100,400,600)
+        o.W,o.H=400,600;o.offset=(840,100);o.normal_layout=None
+        o.minimized=False;o.maximized=False;o.preview=False;o.visible=True;o.enabled=True;o.edit=True;o.hwnd=10
+        o.drag=o.scroll_drag=None;o.opacity_drag=False;o.game_hwnd=None;o.game_bounds=(0,0,1920,1080)
+        o.u=Mock();o.u.GetForegroundWindow.return_value=7
+        o.draw=Mock();o.save=Mock();o.apply_geometry=Mock()
+        o.monitor_area=lambda work=True:(-1920,0,0,1040 if work else 1080)
+        o.toggle_detached()
+        self.assertTrue(o.detached)
+        # Dragging to a left monitor preserves signed absolute coordinates.
+        o.desktop_pos=(-1600,200);o.position()
+        o.apply_geometry.assert_called_with(-1600,200,400,600)
+        o.toggle_maximize()
+        self.assertEqual((o.W,o.H),(1920,1080))
+        o.apply_geometry.assert_called_with(-1920,0,1920,1080)
+        o.toggle_maximize()
+        self.assertEqual((o.W,o.H),(400,600))
+        o.apply_geometry.assert_called_with(-1600,200,400,600)
+        o.toggle_detached()
+        self.assertFalse(o.detached)
+        self.assertEqual(o.desktop_pos,(-1600,200))
+        self.assertEqual(o.offset,(840,100))
 
     def test_combat_metrics(self):
         reader=APP["Reader"](offline=True)

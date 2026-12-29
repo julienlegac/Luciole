@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1 - detached multi-monitor window
+
+- Add a window-arrow button to detach Luciole from FFXIV or reattach it in one click.
+- Move the independent window to any monitor and maximize it on that monitor; restore the previous size afterwards.
+- Remember desktop position separately from the in-game overlay position, including monitors with negative coordinates.
+- Detached mode remains visible without FFXIV in the foreground. Existing overlay mode and settings are retained.
+
 ## 1.2.0 - combat rankings and portable launcher
 
 - Accumulate combat stats and current-session player identities throughout a registered duty, including internal zone transitions; ordinary outdoor encounters remain separate.

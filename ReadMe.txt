@@ -24,6 +24,7 @@ GETTING STARTED
 
 INTERFACE AND CONTROLS
 - Insert: minimize/restore to the small Luciole badge at the bottom left.
+- The window-arrow button detaches or reattaches Luciole. In detached mode, drag Luciole to any monitor, then maximize it on that monitor; it remains visible independently of FFXIV.
 - End: exit. Page Up / Page Down: switch combat categories.
 - Combat and Farm tabs remain accessible while waiting for data.
 - The square window button maximizes within the game area; press again to restore the previous size.
@@ -112,7 +113,8 @@ INTERFACE ET COMMANDES
 - Inser : réduire/restaurer via la miniature Luciole en bas à gauche.
 - Fin : quitter. Page haut / Page bas : changer de catégorie de combat.
 - Les onglets Combat et Farm restent accessibles pendant l'attente de données.
-- Le bouton carré agrandit la fenêtre dans la zone du jeu ; appuyer de nouveau restaure la taille précédente.
+- Le bouton carré agrandit la fenêtre dans la zone du jeu ou sur le moniteur choisi si Luciole est détachée ; appuyer de nouveau restaure la taille précédente.
+- Le bouton fenêtre/flèche détache ou rattache Luciole à FFXIV. En mode détaché, déplacez la fenêtre sur l’écran voulu, puis agrandissez-la sur cet écran.
 - La collecte continue pendant la réduction. Les listes longues sont défilables avec la molette ou la barre verticale.
 - L'anglais est utilisé au premier lancement. Choisir parmi 100 langues d'interface via les drapeaux dans les paramètres. Les traductions sont assistées automatiquement ; les noms du jeu utilisent les traductions officielles disponibles, sinon l'anglais.
 

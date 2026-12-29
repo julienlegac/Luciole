@@ -1362,6 +1362,28 @@ def key_name(binding,lang="fr"):
         if lang!="fr":name="Num "+KEY_NAMES[k].split(" ")[-1]
     return "+".join(([ctrl] if m&1 else [])+([shift] if m&2 else [])+(["Alt"] if m&4 else [])+[name])
 
+def desktop_bounds(rect, work=True):
+    """Bounds of the monitor with the largest intersection, or nearest monitor."""
+    from ctypes import wintypes
+    class MonitorInfo(ctypes.Structure):
+        _fields_=[("cbSize",wintypes.DWORD),("rcMonitor",wintypes.RECT),
+                  ("rcWork",wintypes.RECT),("dwFlags",wintypes.DWORD)]
+    user=ctypes.windll.user32
+    user.MonitorFromRect.argtypes=[ctypes.POINTER(wintypes.RECT),wintypes.DWORD]
+    user.MonitorFromRect.restype=ctypes.c_void_p
+    user.GetMonitorInfoW.argtypes=[ctypes.c_void_p,ctypes.POINTER(MonitorInfo)]
+    user.GetMonitorInfoW.restype=wintypes.BOOL
+    handle=user.MonitorFromRect(ctypes.byref(wintypes.RECT(*rect)),2)
+    info=MonitorInfo();info.cbSize=ctypes.sizeof(info)
+    if handle and user.GetMonitorInfoW(handle,ctypes.byref(info)):
+        area=info.rcWork if work else info.rcMonitor
+        return area.left,area.top,area.right,area.bottom
+    return 0,0,user.GetSystemMetrics(0),user.GetSystemMetrics(1)
+
+def clamp_desktop(x,y,w,h,bounds):
+    l,t,r,b=bounds
+    return max(l,min(max(l,r-w),x)),max(t,min(max(t,b-h),y))
+
 class Overlay:
     W=400
     BG="#13141a"; CARD="#202127"; MUTED="#a7a29a"; TEXT="#f2ebdd"
@@ -1370,6 +1392,7 @@ class Overlay:
     def __init__(self,reader,preview=False,smoke=False):
         self.reader=reader;self.preview=preview;self.smoke=smoke;self.mode=0;self.enabled=True
         self.minimized=False;self.maximized=False;self.normal_layout=None;self.window_boxes=[];self.wait_sprite_origin=(8,28)
+        self.detached=False;self.desktop_pos=None
         self.edit=True;self.drag=None;self.scroll_drag=None;self.scrollbars=[];self.rank_regions=[];self.rank_scroll={};self.rank_session=None;self.mvp_scroll=0;self.offset=None;self.game_bounds=None;self.game_hwnd=None
         self.W=400;self.H=600
         self.bindings=dict(DEFAULT_KEYS);self.settings_open=False;self.capture=None;self.capture_prev=None;self.settings_notice=""
@@ -1394,6 +1417,9 @@ class Overlay:
                 self.H=max(250,min(1200,int(cfg["height"])))
                 off=cfg.get("offset")
                 if isinstance(off,list) and len(off)==2:self.offset=tuple(map(int,off))
+                self.detached=cfg.get("detached") is True
+                pos=cfg.get("desktop_pos")
+                if isinstance(pos,list) and len(pos)==2:self.desktop_pos=tuple(map(int,pos))
                 self.opacity=max(0.25,min(1.0,float(cfg.get("opacity",0.94))))
                 lang=cfg.get("language","en")
                 if lang in LANGUAGES:self.language=lang
@@ -1455,18 +1481,42 @@ class Overlay:
     def save(self):
         if self.preview or self.smoke:return
         nw,nh,no=self.normal_layout if self.maximized and self.normal_layout else (self.W,self.H,self.offset)
-        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world}),encoding="utf-8")
+        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world}),encoding="utf-8")
         except OSError:pass
     def nofocus(self):
         # Only the overlay's Windows styles are changed, not the game.
         self.hwnd=self.u.GetParent(self.root.winfo_id()) or self.root.winfo_id()
         ex=self.u.GetWindowLongW(self.hwnd,-20)
-        ex|=0x08000000|0x00000080|0x00080000 # noactivate / toolwindow / layered
-        if self.edit:ex&=~0x00000020
-        else:ex|=0x00000020
+        ex|=0x00080000 # layered
+        if self.detached:
+            # A normal independent window can be focused and moved.
+            ex=(ex & ~(0x08000000|0x00000080|0x00000020))|0x00040000
+        else:
+            ex=(ex & ~0x00040000)|0x08000000|0x00000080
+            if self.edit:ex&=~0x00000020
+            else:ex|=0x00000020
         self.u.SetWindowLongW(self.hwnd,-20,ex)
     def t(self,token,**values):return tr(self.language,token,**values)
     def key_label(self,binding):return key_name(binding,self.language)
+    def monitor_area(self,work=True):
+        x,y=self.desktop_pos or (50,50)
+        w,h=self.normal_layout[:2] if self.maximized and self.normal_layout else (self.W,self.H)
+        if self.preview:return 0,0,self.root.winfo_screenwidth(),self.root.winfo_screenheight()
+        return desktop_bounds((x,y,x+w,y+h),work)
+    def toggle_detached(self):
+        # Restore the normal size before changing which coordinate system owns
+        # the window. Keep separate desktop and in-game positions.
+        if self.maximized:
+            if self.normal_layout:self.W,self.H,self.offset=self.normal_layout
+            self.maximized=False;self.normal_layout=None
+        self.drag=None;self.scroll_drag=None;self.opacity_drag=False
+        if not self.detached and self.desktop_pos is None:
+            self.desktop_pos=self.last_geom[:2] if self.last_geom else (50,50)
+        self.detached=not self.detached
+        self.last_geom=None
+        self.draw()
+        if not self.preview:self.position()
+        self.save()
     def toggle_minimize(self):
         self.minimized=not self.minimized
         self.drag=None;self.scroll_drag=None;self.opacity_drag=False;self.capture=None;self.capture_prev=None
@@ -1489,10 +1539,14 @@ class Overlay:
             if self.preview:self.offset=(self.root.winfo_x(),self.root.winfo_y())
             self.normal_layout=(self.W,self.H,self.offset)
             self.maximized=True
-            if self.game_bounds:
+            if self.detached:
+                l,t,r,b=self.monitor_area(False);self.W=max(300,r-l);self.H=max(250,b-t)
+            elif self.game_bounds:
                 l,t,r,b=self.game_bounds;self.W=max(300,r-l);self.H=max(250,b-t)
-            else:self.W=max(300,self.root.winfo_screenwidth());self.H=max(250,self.root.winfo_screenheight())
-            self.offset=(0,0)
+                self.offset=(0,0)
+            else:
+                self.W=max(300,self.root.winfo_screenwidth());self.H=max(250,self.root.winfo_screenheight())
+                self.offset=(0,0)
         self.draw()
         if self.preview:
             w,h=self.display_size();ox,oy=self.offset or (0,0);self.root.geometry(f"{w}x{h}{ox:+d}{oy:+d}")
@@ -1505,6 +1559,7 @@ class Overlay:
     def window_action(self,action):
         if action=="minimize":self.toggle_minimize()
         elif action=="maximize":self.toggle_maximize()
+        elif action=="detach":self.toggle_detached()
         elif action=="close":self.quit_app()
         elif action=="history":
             self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.draw()
@@ -1512,10 +1567,10 @@ class Overlay:
             self.history_open=False;self.toggle_settings()
     def draw_window_buttons(self,w,waiting=False):
         c=self.canvas;self.window_boxes=[]
-        actions=("close","maximize","minimize","settings","history") if (self.settings_open or self.history_open) else ("close","maximize","minimize")
+        actions=("close","maximize","minimize","detach","settings","history") if (self.settings_open or self.history_open) else ("close","maximize","minimize","detach")
         for i,action in enumerate(actions):
             x2=w-6-i*28;x1=x2-24;y1=7;y2=35;cx=(x1+x2)/2;cy=(y1+y2)/2
-            active=(action=="settings" and self.settings_open) or (action=="history" and self.history_open)
+            active=(action=="settings" and self.settings_open) or (action=="history" and self.history_open) or (action=="detach" and self.detached)
             c.create_rectangle(x1,y1,x2,y2,fill="#35302a" if active else self.BG,outline="")
             color=self.WARM
             if action=="close":
@@ -1526,6 +1581,13 @@ class Overlay:
                     c.create_rectangle(cx-3,cy-6,cx+6,cy+3,outline=color,width=1)
                     c.create_rectangle(cx-6,cy-3,cx+3,cy+6,fill=self.CARD,outline=color,width=1)
                 else:c.create_rectangle(cx-5,cy-5,cx+5,cy+5,outline=color,width=1)
+            elif action=="detach":
+                c.create_rectangle(cx-7,cy-5,cx+3,cy+4,outline=color,width=1)
+                c.create_line(cx-2,cy+7,cx+5,cy+7,fill=color,width=1)
+                if self.detached:
+                    c.create_line(cx+7,cy-7,cx-1,cy+1,fill=self.GOLD,width=2,arrow="last")
+                else:
+                    c.create_line(cx-1,cy+1,cx+7,cy-7,fill=color,width=2,arrow="last")
             elif action=="settings":
                 self.text(cx,cy,"!" if self.release.state=="newer" else "\u2699","#e8c77d" if self.release.state=="newer" else color,12,True,"center")
             else:
@@ -1846,7 +1908,7 @@ class Overlay:
         elif e.y<42:
             kind="move"
         else:return
-        off=self.offset or (0,0)
+        off=self.desktop_pos or (self.last_geom[:2] if self.last_geom else (50,50)) if self.detached else (self.offset or (0,0))
         if self.preview:off=(self.root.winfo_x(),self.root.winfo_y())
         self.drag=(kind,e.x_root,e.y_root,self.W,self.H,off)
     def mouse_move(self,e):
@@ -1856,14 +1918,16 @@ class Overlay:
         kind,sx,sy,w,h,off=self.drag
         dx=e.x_root-sx;dy=e.y_root-sy
         if kind=="move":
-            self.offset=(off[0]+dx,off[1]+dy)
+            if self.detached:self.desktop_pos=(off[0]+dx,off[1]+dy)
+            else:self.offset=(off[0]+dx,off[1]+dy)
             if self.preview:
-                x,y=self.offset
+                x,y=self.desktop_pos if self.detached else self.offset
                 dw,dh=self.display_size();self.root.geometry(f"{dw}x{dh}{x:+d}{y:+d}")
         else:
             maxw=1400;maxh=1200
-            if self.game_bounds:
-                l,t,r,b=self.game_bounds;maxw=min(maxw,r-l);maxh=min(maxh,b-t)
+            if self.detached or self.game_bounds:
+                l,t,r,b=self.monitor_area() if self.detached else self.game_bounds
+                maxw=min(maxw,r-l);maxh=min(maxh,b-t)
             self.W=max(300,min(maxw,w+dx));self.H=max(250,min(maxh,h+dy))
             self.canvas.configure(width=self.W,height=self.H)
             self.draw()
@@ -1875,6 +1939,7 @@ class Overlay:
             self.opacity_drag=False;self.save();return
         if self.drag:
             self.drag=None
+            if self.detached and not self.preview:self.position()
             self.save()
     def select_tab(self,target):
         self.tab_manual=True;self.history_open=False;self.settings_open=False
@@ -2809,8 +2874,28 @@ class Overlay:
         ingame="FINAL FANTASY XIV" in name.value.upper()
         if ingame:self.game_hwnd=fg
         elif self.edit and fg==self.hwnd and self.game_hwnd:ingame=True
-        if not self.enabled or not ingame:
+        if not self.enabled or (not self.detached and not ingame):
             if self.visible:self.u.ShowWindow(self.hwnd,0);self.visible=False
+            return
+        if self.detached:
+            if self.desktop_pos is None:self.desktop_pos=(50,50)
+            l,t,r,b=self.monitor_area(not self.maximized)
+            if self.minimized:
+                dw,dh=self.display_size();x=l+12;y=max(t,b-dh-12)
+            elif self.maximized:
+                nw,nh=max(300,r-l),max(250,b-t)
+                if (self.W,self.H)!=(nw,nh):self.W,self.H=nw,nh;self.draw()
+                dw,dh=self.display_size();x,y=l,t
+            else:
+                dw,dh=self.display_size();x,y=self.desktop_pos
+                # During a drag, let the window cross monitor boundaries freely.
+                # Afterwards keep it visible even if a monitor was disconnected.
+                if not self.drag:
+                    nw,nh=min(dw,max(300,r-l)),min(dh,max(250,b-t))
+                    if (self.W,self.H)!=(nw,nh):self.W,self.H=nw,nh;self.draw()
+                    dw,dh=self.display_size()
+                    x,y=clamp_desktop(x,y,dw,dh,(l,t,r,b));self.desktop_pos=(x,y)
+            self.apply_geometry(x,y,dw,dh)
             return
         rect=wintypes.RECT()
         if not self.u.GetWindowRect(self.game_hwnd,ctypes.byref(rect)):return
@@ -2829,10 +2914,13 @@ class Overlay:
             ox=max(0,min(max(0,r-l-self.W),ox));oy=max(0,min(max(0,b-t-self.H),oy))
             self.offset=(ox,oy);x,y=l+ox,t+oy
             dw,dh=self.display_size()
+        self.apply_geometry(x,y,dw,dh)
+    def apply_geometry(self,x,y,dw,dh):
         geom=(x,y,dw,dh)
         if geom!=self.last_geom or not self.visible:
             self.nofocus()
-            self.u.SetWindowPos(self.hwnd,ctypes.c_void_p(-1),x,y,dw,dh,0x0010|0x0040)
+            z=ctypes.c_void_p(-2 if self.detached else -1) # not-topmost / topmost
+            self.u.SetWindowPos(self.hwnd,z,x,y,dw,dh,0x0010|0x0040|0x0020)
             self.u.ShowWindow(self.hwnd,4)
             self.last_geom=geom;self.visible=True
     def tick(self):
