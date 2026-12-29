@@ -20,7 +20,7 @@ class ReleaseSetupTests(unittest.TestCase):
             root=Path(tmp)
             self.assertFalse(setup.valid_catalogs(root))
             for name in setup.CATALOGS:
-                value={"jobs":{"2":[16]}} if name=="item_jobs" else {"recipes":[[1]],"names":{"en":{"1":"Fixture"}}} if name=="recipes" else {"zones":{"1":"fixture"},"actions":{"1":"fixture"},"npc":{"1":"fixture"}} if name.startswith("game_names_") else {"1":"fixture"}
+                value={"jobs":{"2":[16]}} if name=="item_jobs" else {"recipes":[[1]],"names":{"en":{"1":"Fixture"}}} if name=="recipes" else {"resources":[[16,1,1]],"names":{"en":{"1":"Fixture"}}} if name=="gatherables" else {"zones":{"1":"fixture"},"actions":{"1":"fixture"},"npc":{"1":"fixture"}} if name.startswith("game_names_") else {"1":"fixture"}
                 with gzip.open(root/(name+".json.gz"),"wt",encoding="utf-8") as file:
                     json.dump(value,file)
             self.assertTrue(setup.valid_catalogs(root))

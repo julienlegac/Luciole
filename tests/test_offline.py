@@ -22,7 +22,7 @@ class OfflineTests(unittest.TestCase):
 
     def test_complete_locales(self):
         self.assertEqual(len(APP["LANGUAGES"]),100)
-        self.assertEqual(len(APP["I18N"]),220)
+        self.assertEqual(len(APP["I18N"]),236)
         fmt=string.Formatter()
         for lang in APP["LANGUAGES"]:
             country=APP["LOCALE_META"][lang][0]

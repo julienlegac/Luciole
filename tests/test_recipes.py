@@ -3,8 +3,30 @@ import gzip, json, tempfile, unittest, sys
 from pathlib import Path
 from engine.recipes import Catalog,Recipe,value,level_groups,accordion_rows
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from build_catalogs import recipe_data
+from build_catalogs import recipe_data,gatherable_data
+from engine.gathering import observed_demand,Market,Demand,recent_velocity
+import time
 class RecipeTests(unittest.TestCase):
+    def test_gatherable_levels_and_jobs(self):
+        items=[{"#":"1","Item":"42","GatheringItemLevel":"205"}]
+        points=[{"GatheringType":"0","Item[0]":"1","GatheringLevel":"80"},{"GatheringType":"2","Item[0]":"1","GatheringLevel":"80"}]
+        fish=[{"Item":"43","GatheringItemLevel":"4"}]
+        self.assertEqual(gatherable_data(items,points,fish,[],{"205":70,"4":4}),[[16,42,70],[17,42,70],[18,43,4]])
+    def test_high_filter_only_returns_verified_14_day_results(self):
+        m=Market(enabled=False);now=time.time()
+        m.demand_cache["Moogle",2]=(now,Demand(100,10,75,12,1200,100,False,False))
+        m.demand_cache["Moogle",3]=(now,Demand(900,90,0,1,900,90,False,False))
+        m.demand_cache["Moogle",4]=(now,None)
+        m.screen_cache["Moogle",5]=(now,99999)
+        self.assertEqual(m.scan_demand("Moogle",[2,3,4,5,5]),({2},2,4,1))
+        self.assertEqual(m.scan_demand("Other",[2]),(set(),0,1,0))
+        self.assertEqual(recent_velocity({"results":[{"itemId":2,"nq":{"dailySaleVelocity":{"world":{"quantity":5}}},"hq":{"dailySaleVelocity":{"world":{"quantity":2}}}}]}),{2:7})
+    def test_stable_demand_not_one_day_spike(self):
+        now=2000000;regular=[dict(timestamp=now-d*86400-3600-i,quantity=10) for d in range(10) for i in range(5)]
+        v=observed_demand(regular,now);self.assertTrue(v.high);self.assertEqual((v.units24,v.sales24,v.strong_days),(50,5,10))
+        spike=observed_demand([dict(timestamp=now-60-i,quantity=99) for i in range(100)],now)
+        self.assertFalse(spike.high);self.assertEqual(spike.strong_days,1)
+        self.assertFalse(observed_demand(regular,now,last_upload=(now-3*86400)*1000).high)
     def test_accordion_only_displays_open_groups(self):
         rows=[Recipe(i,9,l,i,1,False,()) for i,l in enumerate((1,10,11,20,21,0),1)]
         self.assertEqual([(k,len(v)) for k,v in level_groups(rows)],[(0,1),(1,2),(11,2),(21,1)])

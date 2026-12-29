@@ -3,7 +3,7 @@
 from __future__ import annotations
 import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string, base64, math
 from engine.icons import IconCache
-from engine.recipes import Catalog as RecipeCatalog, value as recipe_value, level_groups, accordion_rows
+from engine.recipes import Catalog as RecipeCatalog, ResourceCatalog, value as recipe_value, level_groups, accordion_rows
 from engine.avatars import sprite as avatar_sprite, combat_pose, farm_pose, waiting_sprite
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -1401,6 +1401,22 @@ I18N.update({
     "personal_no_ko":("Aucun K.O. observé","No observed KOs","Keine beobachteten K.O.","戦闘不能なし"),
     "personal_review":("Intervalles à revoir selon le combat","Review gaps in fight context","Pausen im Kampfkontext prüfen","戦闘状況を確認"),
     "personal_note":("Dégâts / soins ; hors attaques auto.","Damage/healing; excludes auto-attacks.","Schaden/Heilung; ohne Autoangriffe.","ダメージ・回復、自動攻撃除外"),
+    "recipe_library":("Catalogue","Catalog","Katalog","カタログ"),
+    "recipe_resources":("Ressources","Resources","Rohstoffe","素材"),
+    "recipe_job_16":("Mineur","Miner","Minenarbeiter","採掘師"),
+    "recipe_job_17":("Botaniste","Botanist","Gärtner","園芸師"),
+    "recipe_job_18":("Pêcheur","Fisher","Fischer","漁師"),
+    "recipe_resource_count":("{n} ressources","{n} resources","{n} Rohstoffe","{n}素材"),
+    "recipe_demand_high":("DEMANDE","HIGH","GEFRAGT","高需要"),
+    "recipe_demand_24":("24 h : {units} u. / {sales} ventes","24 h: {units} units / {sales} sales","24 h: {units} Stk. / {sales} Käufe","24h: {units}個 / {sales}回"),
+    "recipe_demand_14":("14 j : {days}/14 jours forts | méd. {median} u./j","14 d: {days}/14 strong days | median {median} u/day","14 T: {days}/14 starke Tage | Median {median}/T","14日: {days}/14日 | 中央{median}個/日"),
+    "recipe_demand_rule":("Fort : 50+ unités et 5+ ventes, 10 jours sur 14 (observés).","High: 50+ units and 5+ sales on 10 of 14 observed days.","Hoch: 50+ Stk. und 5+ Käufe an 10 von 14 Tagen.","14日中10日で数量50+、取引5+"),
+    "recipe_demand_partial":("Historique partiel ou ancien","Partial or stale history","Teilweiser/alter Verlauf","一部・古い履歴"),
+    "recipe_demand_wait":("Analyse des ventes 14 j","Analyzing 14-day sales","14-Tage-Analyse","14日分分析"),
+    "recipe_demand_filter":("Demande","Demand","Nachfrage","需要"),
+    "recipe_demand_progress":("{done}/{total} vérifiés | {n} forts","{done}/{total} checked | {n} high","{done}/{total} geprüft | {n} hoch","{done}/{total}確認 | {n}高需要"),
+    "recipe_demand_failed":("{n} donnée(s) indisponible(s)","{n} unavailable","{n} nicht verfügbar","{n}件不明"),
+    "recipe_favorites":("Favoris","Favorites","Favoriten","お気に入り"),
     "recipe_catalog":("Recettes","Recipes","Rezepte","レシピ"),
     "recipe_choose_job":("Choisis un métier","Choose a craft","Handwerk wählen","製作職を選択"),
     "recipe_count":("{n} recettes","{n} recipes","{n} Rezepte","{n}レシピ"),
@@ -1547,7 +1563,7 @@ class Overlay:
         self.farm=GATHER.GatheringLedger(enabled=not preview and not smoke)
         self.market=GATHER.Market(enabled=not preview and not smoke)
         self.farm_world="";self.farm_boxes=[];self.farm_name_boxes=[];self.farm_hover_pos=None;self.farm_scroll=0;self.farm_compare=None;self.farm_reset_until=0
-        self.recipe_open=False;self.recipe_catalog=None;self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_quality="NQ";self.recipe_expanded=set();self.recipe_group_query=None;self.recipe_editing=False;self.recipe_entry=None;self.recipe_var=None;self.recipe_entry_sync=False;self.recipe_search_timer=None
+        self.recipe_open=False;self.recipe_catalog=None;self.resource_catalog=None;self.recipe_category="craft";self.recipe_favorites=set();self.recipe_favorites_only=False;self.recipe_high_only=False;self.recipe_auto_groups=set();self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_quality="NQ";self.recipe_expanded=set();self.recipe_group_query=None;self.recipe_editing=False;self.recipe_entry=None;self.recipe_var=None;self.recipe_entry_sync=False;self.recipe_search_timer=None
         self.farm_previous_mode=0;self.farm_job=0;self.farm_last_avatar=0;self.farm_live_seen=0;self.main_tab_boxes=[];self.tab_manual=False
         if not preview and not smoke:self.release.refresh()
         if not preview and not smoke:
@@ -1567,6 +1583,8 @@ class Overlay:
                 self.avatar_gender=cfg.get("avatar_gender","m") if cfg.get("avatar_gender") in ("m","f") else "m"
                 candidate=cfg.get("coach_identity")
                 if isinstance(candidate,list) and len(candidate)==2 and isinstance(candidate[0],str) and player(candidate[0]) and isinstance(candidate[1],str):self.coach_identity=tuple(candidate)
+                favorites=cfg.get("catalog_favorites",[])
+                if isinstance(favorites,list):self.recipe_favorites={v for v in favorites[:10000] if type(v) is int and v>0}
                 self.farm_world=str(cfg.get("farm_world",""))[:45]
                 custom=cfg.get("display",{})
                 if isinstance(custom,dict):self.display.update({k:v for k,v in custom.items() if k in DISPLAY_DEFAULTS and isinstance(v,bool)})
@@ -1627,7 +1645,7 @@ class Overlay:
     def save(self):
         if self.preview or self.smoke:return
         nw,nh,no=self.normal_layout if self.maximized and self.normal_layout else (self.W,self.H,self.offset)
-        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world,"coach_identity":self.coach_identity}),encoding="utf-8")
+        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world,"coach_identity":self.coach_identity,"catalog_favorites":sorted(self.recipe_favorites)}),encoding="utf-8")
         except OSError:pass
     def nofocus(self):
         # Only the overlay's Windows styles are changed, not the game.
@@ -1789,7 +1807,7 @@ class Overlay:
             elif isinstance(value,(tuple,list,set)):n+=sum(size(v) for v in value)
             elif hasattr(value,"__dict__"):n+=size(vars(value))
             return n
-        ram=sum(size(v) for v in (self.market.cache,self.market.names,self.market.name_attempts,self.market.worlds,self.market.centers,self.icons.data) if v)
+        ram=sum(size(v) for v in (self.market.cache,self.market.demand_cache,self.market.screen_cache,self.market.names,self.market.name_attempts,self.market.worlds,self.market.centers,self.icons.data) if v)
         return disk,ram
     def byte_label(self,n):
         units=("o","Kio","Mio","Gio") if self.language=="fr" else ("B","KiB","MiB","GiB")
@@ -2499,8 +2517,17 @@ class Overlay:
         self.finish_recipe_search()
     def farm_action(self,action,value):
         if action=="recipes":
-            self.recipe_open=True;self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_compare=None;self.farm_scroll=0
+            self.recipe_open=True;self.recipe_category="craft";self.recipe_favorites_only=False;self.recipe_high_only=False;self.recipe_auto_groups=set();self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_compare=None;self.farm_scroll=0
             if self.recipe_catalog is None:self.recipe_catalog=RecipeCatalog()
+        elif action=="recipe_category":
+            self.recipe_category=value;self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_scroll=0
+            if value=="gather" and self.resource_catalog is None:self.resource_catalog=ResourceCatalog()
+        elif action=="recipe_favorite":
+            if value in self.recipe_favorites:self.recipe_favorites.remove(value)
+            else:self.recipe_favorites.add(value)
+            self.save()
+        elif action=="recipe_favorites_only":self.recipe_favorites_only=not self.recipe_favorites_only;self.recipe_group_query=None;self.farm_scroll=0
+        elif action=="recipe_high_only":self.recipe_high_only=not self.recipe_high_only;self.recipe_group_query=None;self.farm_scroll=0
         elif action=="recipe_job":self.recipe_job=value;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_scroll=0
         elif action=="recipe_detail":self.recipe_id=value;self.recipe_quality="NQ";self.farm_scroll=0
         elif action=="recipe_clear":
@@ -2566,31 +2593,64 @@ class Overlay:
     def market_label(self,world,item,quality):
         status=self.market.status(world,item,quality)
         return self.t("market_untradeable") if status=="non-marchand" else self.t("market_world_missing") if status=="monde?" else status
+    def demand_label(self,d,item=None):
+        if d is None:
+            if not self.farm_world or not self.market.enabled or (self.farm_world,item) in self.market.demand_cache:return self.t("unavailable")
+            return self.t("recipe_demand_wait")
+        label=self.t("recipe_demand_24",units=self.farm_num(d.units24),sales=d.sales24)+" | "+self.t("recipe_demand_14",days=d.strong_days,median=self.farm_num(d.median_units))
+        if d.partial or d.stale:label+=" | "+self.t("recipe_demand_partial")
+        return label
     def draw_recipes(self,button):
-        c=self.canvas;w=self.W;h=self.H;catalog=self.recipe_catalog;lang=game_lang(self.language)
+        c=self.canvas;w=self.W;h=self.H;catalog=self.resource_catalog if self.recipe_category=="gather" else self.recipe_catalog;lang=game_lang(self.language)
         button(w*.58,70,w-12,self.t("back"),"recipe_back")
         if not catalog or not catalog.recipes:
             self.text(12,107,self.fit(self.t("recipe_unavailable"),w-24,9),self.MUTED,9);return
         if self.recipe_job is None:
-            self.text(12,105,self.t("recipe_choose_job"),self.WARM,10,True)
             width=(w-32)/2
-            for i,job in enumerate(range(8,16)):
-                x=12+i%2*(width+8);y=116+i//2*24
+            # Navigation tabs: shared baseline and active gold underline, not
+            # the bordered action-button style used by the world/job controls.
+            c.create_line(12,118,w-12,118,fill=self.LINE)
+            for target,token,x1,x2 in (("craft","recipe_catalog",12,w/2),("gather","recipe_resources",w/2,w-12)):
+                active=self.recipe_category==target
+                if active:
+                    c.create_rectangle(x1+1,95,x2-1,118,fill="#2e2a25",outline="")
+                    c.create_line(x1+4,118,x2-4,118,fill=self.GOLD,width=2)
+                self.text((x1+x2)/2,106,self.fit(self.t(token).upper(),x2-x1-10,10,active),self.WARM if active else self.MUTED,10,active,"center")
+                self.farm_boxes.append(("recipe_category",target,x1,94,x2,118))
+            for i,job in enumerate(range(16,19) if self.recipe_category=="gather" else range(8,16)):
+                x=12+i%2*(width+8);y=125+i//2*24
                 label=GATHER.JOB_CODES[job]+" | "+self.t("recipe_job_"+str(job))
                 button(x,y,x+width,label,"recipe_job",job)
             return
         job_label=self.t("recipe_job_"+str(self.recipe_job))
         if self.recipe_id is None:
             rows=catalog.find(self.recipe_job,lang,self.recipe_query)
-            if self.recipe_group_query!=self.recipe_query:
-                self.recipe_expanded={start for start,_ in level_groups(rows)} if self.recipe_query.strip() else set()
-                self.recipe_group_query=self.recipe_query
+            if self.recipe_favorites_only:rows=[r for r in rows if r.id in self.recipe_favorites]
+            progress=None
+            if self.recipe_high_only:
+                high,checked,total,failed=self.market.scan_demand(self.farm_world,[r.result for r in rows if r.result not in catalog.untradeable])
+                rows=[r for r in rows if r.result in high];progress=(checked,total,failed,len(rows))
+            filter_key=(self.recipe_query,self.recipe_favorites_only,self.recipe_high_only,self.farm_world,self.recipe_job)
+            groups={start for start,_ in level_groups(rows)}
+            if self.recipe_group_query!=filter_key:
+                self.recipe_expanded=groups.copy() if self.recipe_query.strip() or self.recipe_favorites_only or self.recipe_high_only else set()
+                self.recipe_auto_groups=groups.copy();self.recipe_group_query=filter_key
+            elif self.recipe_high_only:
+                self.recipe_expanded.update(groups-self.recipe_auto_groups);self.recipe_auto_groups.update(groups)
+            count_token="recipe_resource_count" if self.recipe_category=="gather" else "recipe_count"
             shown=accordion_rows(rows,self.recipe_expanded)
             self.text(12,107,self.fit(self.t("recipe_search"),73,8,True),self.WARM,8,True)
             c.create_rectangle(89,96,w-41,118,outline=self.LINE,fill=self.CARD)
             self.render_recipe_search();button(w-37,96,w-12,"x","recipe_clear")
-            self.text(12,131,self.fit(job_label+" | "+self.t("recipe_count",n=len(rows)),w-24,9,True),self.WARM,9,True)
-            top=142;step=30;cap=max(1,(h-31-top)//step)
+            summary=job_label+" | "+self.t(count_token,n=len(rows))
+            if progress is not None:
+                checked,total,failed,found=progress
+                summary=self.t("recipe_demand_progress",done=checked,total=total,n=found) if self.farm_world else self.t("farm_pick_world")
+                self.farm_name_boxes.append((summary+(" | "+self.t("recipe_demand_failed",n=failed) if failed else ""),12,120,w-166,142))
+            self.text(12,131,self.fit(summary,w-174,8,True),self.WARM,8,True)
+            button(w-164,120,w-90,("✓ " if self.recipe_high_only else "")+self.t("recipe_demand_filter"),"recipe_high_only")
+            button(w-88,120,w-12,("★ " if self.recipe_favorites_only else "☆ ")+self.t("recipe_favorites"),"recipe_favorites_only")
+            top=145;step=32;cap=max(1,(h-31-top)//step)
             self.farm_scroll=min(self.farm_scroll,max(0,len(shown)-cap))
             for i,(kind,ident,data) in enumerate(shown[self.farm_scroll:self.farm_scroll+cap]):
                 y=top+i*step
@@ -2599,21 +2659,57 @@ class Overlay:
                     prefix="-" if ident in self.recipe_expanded else "+"
                     level=self.t("recipe_level",n=f"{ident}-{ident+9}") if ident else self.t("unavailable")
                     self.text(20,y+14,prefix+"   "+level,self.WARM,10,True)
-                    self.text(w-19,y+14,self.fit(self.t("recipe_count",n=data),w*.45,8),self.MUTED,8,False,"e")
+                    self.text(w-19,y+14,self.fit(self.t(count_token,n=data),w*.45,8),self.MUTED,8,False,"e")
                     self.farm_boxes.append(("recipe_group",ident,12,y,w-12,y+step-2));continue
                 r=data;c.create_rectangle(24,y,w-12,y+step-2,fill=self.CARD,outline="")
                 x=31
                 if self.image_icon("item",r.result,36,y+14,22):x=52
-                label=catalog.name(r.result,lang)
-                self.text(x,y+14,self.fit(label,w-x-77,9,True),self.TEXT,9,True)
-                self.text(w-19,y+14,self.t("recipe_level",n=r.level),self.MUTED,8,False,"e")
-                self.farm_boxes.append(("recipe_detail",r.id,12,y,w-12,y+step-2))
-                self.farm_name_boxes.append((label,12,y,w-12,y+step-2))
-            if not rows:self.text(12,158,self.t("recipe_no_results"),self.MUTED,9)
+                label=catalog.name(r.result,lang);fav=r.id in self.recipe_favorites
+                demand=None if r.result in catalog.untradeable else self.market.demand(self.farm_world,r.result)
+                self.text(x,y+9,self.fit(label,w-x-111,9,True),self.TEXT,9,True)
+                detail=self.t("recipe_level",n=r.level)
+                if self.recipe_category=="gather":
+                    q=None if r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
+                    price=self.farm_num(q.mean)+" G/u" if q and q.mean is not None else self.t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
+                    detail+=" | "+price
+                self.text(x,y+23,self.fit(detail,w-x-111,8),self.MUTED,8)
+                if demand and demand.high:
+                    c.create_rectangle(w-106,y+7,w-42,y+25,fill="#253d33",outline="#73ddae")
+                    self.text(w-74,y+16,self.fit(self.t("recipe_demand_high"),60,7,True),"#73ddae",7,True,"center")
+                elif demand is None and (self.farm_world,r.result) in self.market.demand_pending:self.text(w-45,y+16,"...",self.MUTED,8,False,"e")
+                c.create_rectangle(w-37,y+4,w-14,y+28,fill="#35302a" if fav else self.CARD,outline=self.GOLD if fav else self.LINE)
+                self.text(w-25.5,y+16,"★" if fav else "☆",self.GOLD if fav else self.MUTED,13,True,"center")
+                self.farm_boxes.append(("recipe_favorite",r.id,w-37,y+3,w-12,y+29))
+                self.farm_boxes.append(("recipe_detail",r.id,12,y,w-38,y+step-2))
+                self.farm_name_boxes.append((label+(" | "+self.demand_label(demand) if demand else ""),12,y,w-12,y+step-2))
+            if not rows:
+                label=self.t("recipe_no_results")
+                if progress is not None and not self.farm_world:label=self.t("farm_pick_world")
+                elif progress is not None and progress[0]+progress[2]<progress[1]:label=self.t("recipe_demand_wait")
+                self.text(12,160,self.fit(label,w-24,9),self.MUTED,9)
             self.draw_scrollbar("farm_scroll",w-9,top,h-29,len(shown),cap);return
         r=catalog.recipes.get(self.recipe_id)
         if r is None:self.recipe_id=None;return
         fmt=lambda n:self.farm_num(n)+" G" if n is not None else self.t("unavailable")
+        demand=None if r.result in catalog.untradeable else self.market.demand(self.farm_world,r.result)
+        badge=self.t("recipe_demand_high")+" | " if demand and demand.high else ""
+        demand_color="#73ddae" if demand and demand.high else self.MUTED
+        button(w-37,96,w-12,"★" if r.id in self.recipe_favorites else "☆","recipe_favorite",r.id)
+        if self.recipe_category=="gather":
+            x=16
+            if self.image_icon("item",r.result,24,106,22):x=40
+            title=catalog.name(r.result,lang)
+            self.text(x,106,self.fit(title,w-x-45,10,True),self.WARM,10,True)
+            q=None if r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
+            price=fmt(q.mean)+"/u" if q and q.mean is not None else self.t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
+            self.text(12,127,self.t("recipe_level",n=r.level)+" | "+price,self.TEXT,10,True)
+            if demand:
+                self.text(12,148,self.fit(badge+self.t("recipe_demand_24",units=self.farm_num(demand.units24),sales=demand.sales24),w-24,9,True),demand_color,9,True)
+                self.text(12,165,self.fit(self.t("recipe_demand_14",days=demand.strong_days,median=self.farm_num(demand.median_units)),w-24,8),self.TEXT,8)
+                if demand.partial or demand.stale:self.text(12,181,self.t("recipe_demand_partial"),self.MUTED,8)
+                self.canvas.create_text(12,201,text=self.t("recipe_demand_rule"),width=w-24,fill=self.MUTED,anchor="w",font=("Segoe UI",8))
+            else:self.text(12,148,self.fit(self.demand_label(None,r.result) if r.result not in catalog.untradeable else self.t("market_untradeable"),w-24,9),self.MUTED,9)
+            return
         prices={};labels={}
         def get(item,quality):
             key=item,quality
@@ -2625,18 +2721,20 @@ class Overlay:
         result=get(r.result,self.recipe_quality)
         for item,qty in r.ingredients:get(item,"NQ")
         cost,revenue,margin=recipe_value(r,prices,self.recipe_quality)
-        if r.hq:button(w-59,96,w-12,self.recipe_quality,"recipe_quality")
+        if r.hq:button(w-88,96,w-42,self.recipe_quality,"recipe_quality")
         x=14
         if self.image_icon("item",r.result,24,106,22):x=40
         title=catalog.name(r.result,lang)+f" x{r.quantity}"
-        self.text(x,106,self.fit(title,w-x-(67 if r.hq else 14),10,True),self.WARM,10,True)
-        self.farm_name_boxes.append((title,12,95,w-65 if r.hq else w-12,117))
+        self.text(x,106,self.fit(title,w-x-(94 if r.hq else 44),10,True),self.WARM,10,True)
+        self.farm_name_boxes.append((title,12,95,w-94 if r.hq else w-42,117))
         self.text(12,125,self.fit(f"{self.recipe_quality} | {result}/u | "+self.t("recipe_revenue")+" : "+fmt(revenue),w-24,8),self.TEXT,8)
         self.text(12,140,self.fit(self.t("recipe_cost")+" : "+fmt(cost),w-24,9),self.TEXT,9)
         color=self.MUTED if margin is None else "#73ddae" if margin>=0 else "#ee727d"
         self.text(12,155,self.fit(self.t("recipe_margin")+" : "+fmt(margin),w-24,9,True),color,9,True)
         self.text(12,168,self.fit(self.t("recipe_note"),w-24,7),self.MUTED,7)
-        top=177;step=28;cap=max(1,(h-31-top)//step)
+        self.text(12,181,self.fit(badge+self.demand_label(demand,r.result) if r.result not in catalog.untradeable else self.t("market_untradeable"),w-24,8,True),demand_color,8,True)
+        if demand:self.farm_name_boxes.append((self.demand_label(demand)+" | "+self.t("recipe_demand_rule"),12,174,w-12,190))
+        top=191;step=26;cap=max(1,(h-31-top)//step)
         self.farm_scroll=min(self.farm_scroll,max(0,len(r.ingredients)-cap))
         for i,(item,qty) in enumerate(r.ingredients[self.farm_scroll:self.farm_scroll+cap]):
             y=top+i*step;c.create_rectangle(12,y,w-12,y+step-2,fill=self.CARD,outline="")
@@ -2688,7 +2786,7 @@ class Overlay:
             if not worlds:self.text(12,157,self.t("farm_pick_world"),self.MUTED,9)
             self.draw_scrollbar("farm_scroll",w-9,147,h-31,len(quotes),cap)
             return
-        button(w*.46,70,w*.70,self.t("recipe_catalog"),"recipes")
+        button(w*.46,70,w*.70,self.t("recipe_library"),"recipes")
         button(w*.72,70,w-12,self.t("farm_confirm_reset") if time.monotonic()<self.farm_reset_until else self.t("farm_reset"),"reset")
         if self.waiting_token:
             self.draw_wait(top=96);return

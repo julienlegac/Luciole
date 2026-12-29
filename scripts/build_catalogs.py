@@ -96,6 +96,37 @@ def build_recipes(ref: str, output: Path, recipe_rows=None, english_items=None):
     emit(output,"recipes",dict(source=ref,recipes=recipes,names=names,untradeable=untradeable))
 
 
+def gatherable_data(items,points,fish,spear,levels):
+    gathered={}
+    def add(job,item,level):
+        if not 0<item<500000:return
+        key=(job,item);prev=gathered.get(key,0)
+        gathered[key]=min(prev,level) if prev and level else prev or level
+    by_id={r["#"]:(number(r.get("Item")),levels.get(r.get("GatheringItemLevel"),0)) for r in items}
+    for r in points:
+        typ=number(r.get("GatheringType"))
+        if typ not in (0,1,2,3):continue
+        for i in range(8):
+            item,level=by_id.get(r.get(f"Item[{i}]"),(0,0))
+            add(16 if typ in (0,1) else 17,item,level or number(r.get("GatheringLevel")))
+    for r in (*fish,*spear):add(18,number(r.get("Item")),levels.get(r.get("GatheringItemLevel"),0))
+    return [[job,item,level] for (job,item),level in sorted(gathered.items())]
+
+
+def build_gatherables(ref: str,output:Path,english_items=None):
+    levels={r["#"]:number(r.get("GatheringItemLevel")) for r in rows(ref,"en","GatheringItemLevelConvertTable")}
+    records=gatherable_data(rows(ref,"en","GatheringItem"),rows(ref,"en","GatheringPointBase"),rows(ref,"en","FishParameter"),rows(ref,"en","SpearfishingItem"),levels)
+    ids={item for _,item,_ in records};names={};untradeable=[]
+    for lang in LANGS:
+        data=english_items if lang=="en" and english_items is not None else rows(ref,lang,"Item")
+        names[lang]={r["#"]:r["Name"] for r in data if number(r.get("#")) in ids and r.get("Name")}
+        if lang=="en":untradeable=sorted(number(r["#"]) for r in data if number(r.get("#")) in ids and (yes(r.get("IsUntradable")) or yes(r.get("AlwaysCollectable"))))
+        del data
+    records=[r for r in records if str(r[1]) in names["en"]]
+    if len(records)<500 or not all(names.values()):raise ValueError("Incomplete gatherable catalog")
+    emit(output,"gatherables",dict(source=ref,resources=records,names=names,untradeable=untradeable))
+
+
 def build(ref: str, output: Path):
     output.mkdir(parents=True, exist_ok=True)
     territories = rows(ref, "en", "TerritoryType")
@@ -152,6 +183,7 @@ def build(ref: str, output: Path):
     collectable=sorted({number(r["#"]) for r in english_items if number(r.get("#"))>0 and (yes(r.get("IsCollectable")) or yes(r.get("AlwaysCollectable")))})
     emit(output,"collectable_ids",collectable)
     build_recipes(ref,output,recipe_rows,english_items)
+    build_gatherables(ref,output,english_items)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

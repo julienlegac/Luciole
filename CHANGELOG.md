@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 - gathering catalog and market demand
+
+- Add 4,347 gatherable resources across Miner, Botanist and Fisher with actual levels and localized names, inline search and expandable level groups.
+- Give Recipes and Resources distinct navigation tabs; add persistent local favorites with one-click stars on list rows and detail cards.
+- Show historical sales volume and a regular-demand badge for the selected World: at least 50 units and 5 transactions per day on at least 10 of the past 14 rolling days. Stale data does not qualify; incomplete history may limit results.
+- Combine favorites and Demand filters. Demand results appear progressively as bounded background requests verify sale histories; recent aggregate velocity only prioritizes verification.
+- Extend explicit setup to generate the gatherable catalog; existing installations can prepare the missing catalog without rebuilding valid catalogs. Existing history and settings are retained.
+
 ## 1.3.0 - personal Coach and recipe catalog
 
 - Add Coach to local combat history: own character selection, strict job separation, observed action cadence, intra-fight gaps and KOs, with individual fight details.

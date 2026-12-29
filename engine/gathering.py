@@ -296,9 +296,74 @@ def api_get(path):
     if len(raw)>1000000:raise ValueError("response too large")
     return json.loads(raw)
 
+DEMAND_DAYS=14
+DEMAND_UNITS=50
+DEMAND_SALES=5
+DEMAND_MIN_DAYS=10
+
+@dataclass(frozen=True)
+class Demand:
+    units24:int
+    sales24:int
+    median_units:float
+    strong_days:int
+    total_units:int
+    total_sales:int
+    partial:bool
+    stale:bool
+    @property
+    def high(self):return self.strong_days>=DEMAND_MIN_DAYS and not self.stale
+
+def observed_demand(entries,now,partial=False,last_upload=0):
+    units=[0]*DEMAND_DAYS;sales=[0]*DEMAND_DAYS
+    for e in entries:
+        try:
+            age=now-int(e["timestamp"]);q=int(e["quantity"])
+            if not 0<=age<DEMAND_DAYS*86400 or q<=0:continue
+            day=int(age//86400);units[day]+=q;sales[day]+=1
+        except (ValueError,TypeError,KeyError):continue
+    ordered=sorted(units);median=(ordered[6]+ordered[7])/2
+    strong=sum(q>=DEMAND_UNITS and n>=DEMAND_SALES for q,n in zip(units,sales))
+    stale=bool(last_upload and now-last_upload/1000>2*86400)
+    return Demand(units[0],sales[0],median,strong,sum(units),sum(sales),bool(partial),stale)
+
+def history_demand(world,item,now=None):
+    # Query the public history endpoint using only world and item. Retain numeric
+    # aggregates, never buyer names. Bound request size and continuation count.
+    now=int(time.time() if now is None else now);start=now-DEMAND_DAYS*86400;until=now
+    entries=[];last_upload=0;partial=False;limit=3000
+    for _ in range(3):
+        params=urllib.parse.urlencode(dict(entriesToReturn=limit,entriesWithin=max(1,until-start),entriesUntil=until))
+        data=api_get(f"history/{urllib.parse.quote(world,safe='')}/{int(item)}?"+params)
+        batch=data.get("entries")
+        if not isinstance(batch,list):raise ValueError("Missing sale history")
+        last_upload=max(last_upload,int(data.get("lastUploadTime",0) or 0))
+        times=[]
+        for row in batch:
+            try:t=int(row["timestamp"]);q=int(row["quantity"])
+            except (ValueError,TypeError,KeyError):continue
+            if start<t<=until and q>0:entries.append(dict(timestamp=t,quantity=q));times.append(t)
+        partial=len(batch)>=limit and bool(times) and min(times)>start
+        if not partial:break
+        next_until=min(times)-1
+        if next_until>=until:break
+        until=next_until
+    if not entries and not last_upload:return None
+    return observed_demand(entries,now,partial,last_upload)
+
+
+def recent_velocity(data):
+    result={}
+    for r in data.get("results",[]):
+        try:
+            item=int(r["itemId"])
+            result[item]=sum(float(r.get(q,{}).get("dailySaleVelocity",{}).get("world",{}).get("quantity",0) or 0) for q in ("nq","hq"))
+        except (ValueError,TypeError,KeyError):continue
+    return result
+
 class Market:
     def __init__(self,enabled=True):
-        self.enabled=enabled;self.worlds={};self.centers={};self.cache={};self.pending=set();self.tasks=queue.Queue(maxsize=180);self.results=queue.Queue();self.worker=None;self.catalog_requested=False;self.catalog_error=False;self.names={};self.name_attempts={}
+        self.enabled=enabled;self.worlds={};self.centers={};self.cache={};self.pending=set();self.tasks=queue.Queue(maxsize=180);self.results=queue.Queue();self.worker=None;self.catalog_requested=False;self.catalog_error=False;self.names={};self.name_attempts={};self.demand_cache={};self.demand_pending=set();self.demand_tasks=queue.Queue(maxsize=16);self.demand_results=queue.Queue();self.demand_worker=None;self.screen_cache={};self.screen_pending=set();self.screen_results=queue.Queue()
     def _enqueue(self,task):
         if not self.enabled or task in self.pending:return
         try:self.tasks.put_nowait(task)
@@ -316,6 +381,72 @@ class Market:
         if cached and time.time()-cached[0]< (300 if cached[1] else 60):return cached[1]
         self._enqueue(("quote",)+key)
         return cached[1] if cached else None
+    def demand(self,world,item):
+        if not world:return None
+        key=(str(world),int(item));cached=self.demand_cache.get(key)
+        if cached and time.time()-cached[0]<(3600 if cached[1] else 300):return cached[1]
+        if self.enabled and key not in self.demand_pending:
+            try:self.demand_tasks.put_nowait(key)
+            except queue.Full:return cached[1] if cached else None
+            self.demand_pending.add(key)
+            if self.demand_worker is None or not self.demand_worker.is_alive():
+                self.demand_worker=threading.Thread(target=self._demand_worker,daemon=True);self.demand_worker.start()
+        return cached[1] if cached else None
+    def _demand_worker(self):
+        while True:
+            try:key=self.demand_tasks.get(timeout=2)
+            except queue.Empty:return
+            if len(key)==3 and key[0]=="screen":
+                _,world,items=key;result={}
+                try:result=recent_velocity(api_get(f"aggregated/{urllib.parse.quote(world,safe='')}/"+",".join(map(str,items))))
+                except (OSError,ValueError,TypeError,KeyError):pass
+                self.screen_results.put((world,items,result))
+            else:
+                result=None
+                try:result=history_demand(*key)
+                except (OSError,ValueError,TypeError,KeyError):pass
+                self.demand_results.put((key,result))
+            time.sleep(.15)
+    def scan_demand(self,world,items):
+        """Progressively verify the requested selection. A cheap four-day
+        aggregate only prioritizes requests; only 14-day histories qualify.
+        No further requests are queued after the caller leaves the filter."""
+        items=list(dict.fromkeys(int(i) for i in items));now=time.time()
+        if not world:return set(),0,len(items),0
+        high=set();checked=failed=0;unknown=[]
+        for item in items:
+            key=world,item;cached=self.demand_cache.get(key)
+            if cached and now-cached[0]<(3600 if cached[1] else 300):
+                if cached[1]:
+                    checked+=1
+                    if cached[1].high:high.add(item)
+                else:failed+=1
+            elif key not in self.demand_pending:unknown.append(item)
+        if self.enabled and unknown:
+            unscreened=[i for i in unknown if (world,i) not in self.screen_pending and ((world,i) not in self.screen_cache or now-self.screen_cache[world,i][0]>=3600)]
+            if len(unknown)>20 and unscreened and not self.screen_pending and self.demand_tasks.qsize()<10:
+                batch=tuple(unscreened[:100])
+                try:
+                    self.demand_tasks.put_nowait(("screen",world,batch));self.screen_pending.update((world,i) for i in batch)
+                    if self.demand_worker is None or not self.demand_worker.is_alive():self.demand_worker=threading.Thread(target=self._demand_worker,daemon=True);self.demand_worker.start()
+                except queue.Full:pass
+            screened=[i for i in unknown if (world,i) in self.screen_cache and now-self.screen_cache[world,i][0]<3600]
+            # Small selections are quick enough to verify directly. For large
+            # selections wait for batches, then verify high recent velocity first.
+            candidates=unknown if len(unknown)<=20 else screened
+            candidates=sorted(candidates,key=lambda i:-(self.screen_cache.get((world,i),(0,0))[1] or 0))
+            for i in candidates[:max(0,min(5,12-self.demand_tasks.qsize()))]:self.demand(world,i)
+        return high,checked,len(items),failed
+    def _poll_demand(self):
+        while True:
+            try:world,items,result=self.screen_results.get_nowait()
+            except queue.Empty:break
+            for i in items:
+                self.screen_pending.discard((world,i));self.screen_cache[world,i]=(time.time(),result.get(i))
+        while True:
+            try:key,result=self.demand_results.get_nowait()
+            except queue.Empty:return
+            self.demand_pending.discard(key);self.demand_cache[key]=(time.time(),result)
     def status(self,world,item,quality):
         if quality=="COL":return "non-marchand"
         if not world:return "monde?"
@@ -352,6 +483,7 @@ class Market:
             except (OSError,ValueError,KeyError,TypeError):pass
             self.results.put((task,result))
     def poll(self):
+        self._poll_demand()
         while True:
             try:task,result=self.results.get_nowait()
             except queue.Empty:return

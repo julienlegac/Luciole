@@ -28,6 +28,17 @@ class Catalog:
         rows=self.by_job.get(job,[])
         return sorted((r for r in rows if not query or query in normalized(self.name(r.result,lang))),key=lambda r:(r.level,normalized(self.name(r.result,lang)),r.id))
 
+class ResourceCatalog(Catalog):
+    def __init__(self,path=None):
+        self.names={};self.untradeable=set();self.recipes={};self.by_job={}
+        try:
+            with gzip.open(path or Path(__file__).with_name("gatherables.json.gz"),"rt",encoding="utf-8") as f:data=json.load(f)
+            self.names=data["names"];self.untradeable=set(data["untradeable"])
+            for j,item,level in data["resources"]:
+                ident=j*500000+item
+                row=Recipe(ident,j,level,item,1,False,());self.recipes[ident]=row;self.by_job.setdefault(j,[]).append(row)
+        except (OSError,ValueError,TypeError,KeyError):self.recipes={};self.by_job={}
+
 def level_groups(rows):
     groups={}
     for r in rows:
