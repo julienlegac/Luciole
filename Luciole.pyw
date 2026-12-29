@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string, base64, math
 from engine.icons import IconCache
+from engine.recipes import Catalog as RecipeCatalog, value as recipe_value, level_groups, accordion_rows
 from engine.avatars import sprite as avatar_sprite, combat_pose, farm_pose, waiting_sprite
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -615,6 +616,27 @@ class Session:
         result["COMP"]=self.companion_ranked(windows,duration)
         return result
 
+    def personal_summary(self):
+        """Observed own non-auto-attack damage/heal effects, not a GCD or skill score."""
+        key=self.local_id
+        if not key or key not in self.party or self.jobs.get(key) not in JOBS:return None
+        spans=self.windows()
+        if not spans:return None
+        # All targets of an AOE with the same timestamp/action count only once.
+        observed=sorted({(t,skill) for t,who,skill,kind,n,_ in self.skill_events
+                         if who==key and isinstance(skill,int) and skill>0 and skill not in (7,8)
+                         and kind in ("damage","heal") and n>0})
+        count=0;gaps=[]
+        for a,b in spans:
+            actions=[(t,skill) for t,skill in observed if a-.001<=t<=b+.001]
+            count+=len(actions)
+            times=sorted({t for t,_ in actions})
+            gaps.extend(y-x for x,y in zip(times,times[1:]))
+        duration=self.duration()
+        deaths=sum(n for t,who,stat,n in self.events if who==key and stat=="deaths" and any(a-.001<=t<=b+.001 for a,b in spans))
+        return dict(job=JOBS[self.jobs[key]],count=count,rate=count*60/duration if duration>=30 else None,
+                    longest=max(gaps) if gaps else None,gaps=sum(g>5 for g in gaps) if gaps else None,deaths=deaths)
+
     def player_details(self,key):
         spans=self.windows()
         stats=collections.defaultdict(collections.Counter)
@@ -693,10 +715,18 @@ class ReleaseCheck:
             self.checked=dt.datetime.now();self.state="error"
 
 
+def coach_job_stats(records,job):
+    rows=[r for r in records if r["summary"]["job"]==job]
+    rates=[r["summary"]["rate"] for r in rows if r["summary"].get("rate") is not None]
+    longest=[r["summary"]["longest"] for r in rows if r["summary"].get("longest") is not None]
+    return rows,dict(fights=len(rows),without_ko=sum(not r["summary"]["deaths"] for r in rows),
+                     rate=sum(rates)/len(rates) if rates else None,samples=len(rates),
+                     longest=max(longest) if longest else None)
+
 class HistoryStore:
     """Local summaries only; no raw traffic, ACT logs, or remote storage."""
     def __init__(self,offline=False):
-        self.persistent=not offline
+        self.persistent=not offline;self.coach_cache=None;self.coach_candidate_cache=None
         try:self.db=sqlite3.connect(":memory:" if offline else str(Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"DottyRaidMeterDirect.history.sqlite3"),timeout=1)
         except sqlite3.Error:self.db=sqlite3.connect(":memory:");self.persistent=False
         self.db.execute("CREATE TABLE IF NOT EXISTS battles (id TEXT PRIMARY KEY, started REAL, zone TEXT, duration REAL, actors INTEGER, data TEXT)")
@@ -714,14 +744,58 @@ class HistoryStore:
                 direct_pct=100*v["direct"]/v["hits"] if v["hits"] else None,
                 dtps=v["taken"]/duration,single=v["single"],overheal=overheal,ehps=ehps,
                 skills=[dict(id=label if isinstance(label,int) else None,name=translated_game_name("en","actions",label) if isinstance(label,int) else label,damage=c["damage"],heal=c["heal"],hits=c["hits"]) for label,c in session.full_skills.get(key,{}).items()]))
-        data=dict(id=session.history_id,started=session.full_start,zone=session.zone,zone_id=session.zone_id,duration=duration,actors=actors)
+        data=dict(id=session.history_id,started=session.full_start,zone=session.zone,zone_id=session.zone_id,duration=duration,actors=actors,local_id=session.local_id,personal=session.personal_summary())
         try:
             self.db.execute("INSERT OR REPLACE INTO battles VALUES (?,?,?,?,?,?)",(session.history_id,session.full_start,session.zone,duration,len(actors),json.dumps(data,ensure_ascii=False)))
-            self.db.commit();session.history_dirty=False
+            self.db.commit();session.history_dirty=False;self.coach_cache=None;self.coach_candidate_cache=None
         except sqlite3.Error:pass
     def list(self,offset,limit):
         return self.db.execute("SELECT id,started,zone,duration,actors,json_extract(data,'$.zone_id') FROM battles ORDER BY started DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()
     def count(self):return self.db.execute("SELECT count(*) FROM battles").fetchone()[0]
+    def coach_candidates(self):
+        if self.coach_candidate_cache is None:
+            self.coach_candidate_cache=[]
+            query="""SELECT json_extract(a.value,'$.id'),json_extract(a.value,'$.name'),count(*)
+                     FROM battles b,json_each(b.data,'$.actors') a WHERE json_extract(a.value,'$.type')='player'
+                     GROUP BY 1,2 ORDER BY 3 DESC,2"""
+            for k,name,n in self.db.execute(query):
+                if isinstance(k,str) and player(k) and isinstance(name,str) and name and name!=k and name!="Vous (nom en attente)":
+                    self.coach_candidate_cache.append((k,name,n))
+        return self.coach_candidate_cache
+
+    def coach_records(self,identities=()):
+        key=frozenset(identities)
+        if self.coach_cache is None or self.coach_cache[0]!=key:
+            records=[];known=set(key)
+            query="SELECT id,started,zone,duration,json_extract(data,'$.zone_id'),json_extract(data,'$.local_id'),json_extract(data,'$.personal') FROM battles WHERE json_type(data,'$.personal')='object' ORDER BY started DESC"
+            for ident,started,zone,duration,zone_id,local_id,summary in self.db.execute(query):
+                try:
+                    v=json.loads(summary)
+                    if v.get("job") not in JOBS.values() or not local_id:continue
+                    records.append(dict(id=ident,started=started,zone=zone,zone_id=zone_id,duration=duration,local_id=local_id,summary=v))
+                except (ValueError,TypeError):continue
+            # New records mark the real local actor. A confirmed old identity must
+            # match both actor ID and name; ambiguous legacy rows are left alone.
+            q="""SELECT json_extract(a.value,'$.id'),json_extract(a.value,'$.name') FROM battles b,json_each(b.data,'$.actors') a
+                 WHERE json_extract(a.value,'$.type')='player' AND json_extract(a.value,'$.id')=json_extract(b.data,'$.local_id')"""
+            known.update((k,n) for k,n in self.db.execute(q) if isinstance(k,str) and player(k) and n and n!=k and n!="Vous (nom en attente)")
+            if known:
+                q="""SELECT b.id,b.started,b.zone,b.duration,json_extract(b.data,'$.zone_id'),a.value
+                       FROM battles b,json_each(b.data,'$.actors') a WHERE COALESCE(json_type(b.data,'$.personal'),'null')!='object'
+                       AND json_extract(a.value,'$.type')='player' ORDER BY b.started DESC"""
+                matches=collections.defaultdict(list)
+                for ident,started,zone,duration,zone_id,actor in self.db.execute(q):
+                    try:
+                        v=json.loads(actor);local_id=v.get("id")
+                        if (local_id,v.get("name")) not in known or v.get("job") not in JOBS.values():continue
+                        summary=dict(job=v["job"],count=None,rate=None,longest=None,gaps=None,deaths=int(v.get("deaths",0)),legacy=True,
+                                     dps=v.get("dps"),hps=v.get("hps"),ehps=v.get("ehps"),single=v.get("single"))
+                        matches[ident].append(dict(id=ident,started=started,zone=zone,zone_id=zone_id,duration=duration,local_id=local_id,summary=summary))
+                    except (ValueError,TypeError):continue
+                records.extend(rows[0] for rows in matches.values() if len(rows)==1)
+            records.sort(key=lambda r:r["started"],reverse=True)
+            self.coach_cache=(key,(self.count(),records))
+        return self.coach_cache[1]
     def get(self,id):
         row=self.db.execute("SELECT data FROM battles WHERE id=?",(id,)).fetchone()
         return json.loads(row[0]) if row else None
@@ -1312,14 +1386,55 @@ def load_locales():
             available[lang]=meta;continue
         try:
             table=json.loads((LOCALE_DIR/(lang+".json")).read_text(encoding="utf-8"))
-            if set(table)!=set(I18N) or any(not isinstance(v,str) or not v.strip() or "\n" in v or fields(v)!=fields(I18N[k][1]) for k,v in table.items()):continue
+            if not set(table).issubset(I18N) or set(I18N)-{k for k in I18N if k.startswith(("personal_","coach_","recipe_"))}-set(table) or any(not isinstance(v,str) or not v.strip() or "\n" in v or fields(v)!=fields(I18N[k][1]) for k,v in table.items()):continue
             catalogs[lang]=table;available[lang]=meta
         except (OSError,TypeError,ValueError,KeyError):continue
     return available,catalogs
 LOCALE_META,LOCALE_CATALOGS=load_locales()
+# New optional strings fall back to English in the existing translated catalogs.
+I18N.update({
+    "personal_title":("BILAN PERSONNEL","PERSONAL REVIEW","PERSÖNLICHE AUSWERTUNG","個人レポート"),
+    "personal_actions":("Actions observées / min","Observed actions/min","Beobachtete Aktionen/min","観測アクション/分"),
+    "personal_gap":("Plus long intervalle observé","Longest observed gap","Längste beobachtete Pause","最長の観測間隔"),
+    "personal_gaps":("Intervalles > 5 s","Gaps > 5 s","Pausen > 5 s","5秒超の間隔"),
+    "personal_ko":("K.O. observés","Observed KOs","Beobachtete K.O.","戦闘不能"),
+    "personal_no_ko":("Aucun K.O. observé","No observed KOs","Keine beobachteten K.O.","戦闘不能なし"),
+    "personal_review":("Intervalles à revoir selon le combat","Review gaps in fight context","Pausen im Kampfkontext prüfen","戦闘状況を確認"),
+    "personal_note":("Dégâts / soins ; hors attaques auto.","Damage/healing; excludes auto-attacks.","Schaden/Heilung; ohne Autoangriffe.","ダメージ・回復、自動攻撃除外"),
+    "recipe_catalog":("Recettes","Recipes","Rezepte","レシピ"),
+    "recipe_choose_job":("Choisis un métier","Choose a craft","Handwerk wählen","製作職を選択"),
+    "recipe_count":("{n} recettes","{n} recipes","{n} Rezepte","{n}レシピ"),
+    "recipe_search":("Rechercher","Search","Suchen","検索"),
+    "recipe_job_8":("Menuisier","Carpenter","Zimmerer","木工師"),
+    "recipe_job_9":("Forgeron","Blacksmith","Grobschmied","鍛冶師"),
+    "recipe_job_10":("Armurier","Armorer","Plattner","甲冑師"),
+    "recipe_job_11":("Orfèvre","Goldsmith","Goldschmied","彫金師"),
+    "recipe_job_12":("Tanneur","Leatherworker","Gerber","革細工師"),
+    "recipe_job_13":("Couturier","Weaver","Weber","裁縫師"),
+    "recipe_job_14":("Alchimiste","Alchemist","Alchemist","錬金術師"),
+    "recipe_job_15":("Cuisinier","Culinarian","Gourmet","調理師"),
+    "recipe_level":("Niv. {n}","Lv. {n}","St. {n}","Lv. {n}"),
+    "recipe_cost":("Coût ingrédients NQ","NQ ingredient cost","NQ-Materialkosten","NQ素材費"),
+    "recipe_revenue":("Valeur produite","Output value","Ergebniswert","製品価値"),
+    "recipe_margin":("Marge brute","Gross margin","Bruttomarge","粗利益"),
+    "recipe_materials":("Ingrédients","Ingredients","Materialien","素材"),
+    "recipe_note":("Estimation hors taxes, d'après les ventes.","Sales-based estimate, before tax.","Verkaufsschätzung vor Steuern.","売上推定、税別"),
+    "recipe_unavailable":("Catalogue absent : lance Setup.cmd.","Catalog missing: run Setup.cmd.","Katalog fehlt: Setup.cmd starten.","Setup.cmdを実行"),
+    "recipe_no_results":("Aucune recette trouvée.","No recipes found.","Keine Rezepte gefunden.","該当レシピなし"),
+    "coach_character":("Mon personnage","My character","Mein Charakter","自分のキャラ"),
+    "coach_choose":("Choisis ton personnage dans l'historique.","Choose your character from history.","Wähle deinen Charakter im Verlauf.","履歴から自分を選択"),
+    "coach_legacy":("Ancien relevé | {metric} | {ko} KO","Earlier record | {metric} | {ko} KO","Alter Kampf | {metric} | {ko} KO","旧データ | {metric} | {ko} KO"),
+    "coach_empty":("Aucun bilan enregistré. Fais un combat.","No personal review yet. Enter combat.","Noch keine Auswertung. Kämpfe zuerst.","戦闘レポートなし"),
+    "coach_coverage":("{n}/{total} combats analysables","{n}/{total} fights with review","{n}/{total} Kämpfe auswertbar","分析可能 {n}/{total}"),
+    "coach_sessions":("{n} combats | {safe} sans K.O.","{n} fights | {safe} without KO","{n} Kämpfe | {safe} ohne K.O.","{n}戦 | {safe}戦 K.O.なし"),
+    "coach_rate":("Actions/min moy. : {rate} ({n} combats)","Mean actions/min: {rate} ({n} fights)","Aktionen/min: {rate} ({n} Kämpfe)","平均アクション/分 {rate} ({n}戦)"),
+    "coach_record":("{rate} act/min | {gap} s max | {ko} KO","{rate} act/min | {gap}s max | {ko} KO","{rate} Akt/min | {gap}s max | {ko} KO","{rate}/分 | {gap}秒 | {ko} KO"),
+    "coach_caution":("Compare des combats similaires, pas les niveaux.","Compare similar fights, not raw levels.","Vergleiche nur ähnliche Kämpfe.","同じ種類の戦闘を比較"),
+    "personal_limit":("Observation partielle, pas une note de rotation.","Partial observation, not a rotation score.","Teilbeobachtung, keine Rotationsnote.","部分観測、回しの評価ではない"),
+})
 LANGUAGES={lang:meta[1] for lang,meta in LOCALE_META.items()}
 def tr(lang,token,**values):
-    if lang in LOCALE_CATALOGS:return LOCALE_CATALOGS[lang][token].format(**values)
+    if lang in LOCALE_CATALOGS and token in LOCALE_CATALOGS[lang]:return LOCALE_CATALOGS[lang][token].format(**values)
     return I18N[token][LANG_INDEX.get(lang,LANG_INDEX["en"])].format(**values)
 def game_lang(lang):return lang if lang in ("en","fr","de","ja") else "en"
 @functools.lru_cache(maxsize=4)
@@ -1362,6 +1477,30 @@ def key_name(binding,lang="fr"):
         if lang!="fr":name="Num "+KEY_NAMES[k].split(" ")[-1]
     return "+".join(([ctrl] if m&1 else [])+([shift] if m&2 else [])+(["Alt"] if m&4 else [])+[name])
 
+def set_luciole_app_id():
+    """Give the GUI its own Windows taskbar identity, separate from pythonw."""
+    if os.name!="nt":return
+    try:
+        f=ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+        f.argtypes=[ctypes.c_wchar_p];f.restype=ctypes.c_long
+        f("Ozzlo.Luciole")
+    except (AttributeError,OSError):pass
+
+def load_window_icons(user,icon_path):
+    """Load both taskbar/window icon sizes from Luciole's original ICO."""
+    user.LoadImageW.argtypes=[ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_uint,ctypes.c_int,ctypes.c_int,ctypes.c_uint]
+    user.LoadImageW.restype=ctypes.c_void_p
+    icons={}
+    for kind,cx,cy in ((0,49,50),(1,11,12)):
+        handle=user.LoadImageW(None,str(icon_path),1,user.GetSystemMetrics(cx),user.GetSystemMetrics(cy),0x10)
+        if handle:icons[kind]=handle
+    return icons
+
+def apply_window_icons(user,hwnd,icons):
+    user.SendMessageW.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_size_t,ctypes.c_ssize_t]
+    user.SendMessageW.restype=ctypes.c_ssize_t
+    for kind,handle in icons.items():user.SendMessageW(hwnd,0x0080,kind,handle)
+
 def desktop_bounds(rect, work=True):
     """Bounds of the monitor with the largest intersection, or nearest monitor."""
     from ctypes import wintypes
@@ -1403,11 +1542,12 @@ class Overlay:
         self.display=dict(DISPLAY_DEFAULTS);self.detail_key=None;self.detail_session=None;self.detail_scroll=0;self.row_boxes=[];self.detail_back=None
         self.seen_victory=getattr(reader,"latest_victory",None)
         self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_col=0
-        self.history_sort="dps";self.history_desc=True;self.history_boxes=[]
+        self.history_sort="dps";self.history_desc=True;self.history_boxes=[];self.coach_open=False;self.coach_return=False;self.coach_job=None;self.coach_choose=False;self.coach_identity=None
         self.release=ReleaseCheck()
         self.farm=GATHER.GatheringLedger(enabled=not preview and not smoke)
         self.market=GATHER.Market(enabled=not preview and not smoke)
         self.farm_world="";self.farm_boxes=[];self.farm_name_boxes=[];self.farm_hover_pos=None;self.farm_scroll=0;self.farm_compare=None;self.farm_reset_until=0
+        self.recipe_open=False;self.recipe_catalog=None;self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_quality="NQ";self.recipe_expanded=set();self.recipe_group_query=None;self.recipe_editing=False;self.recipe_entry=None;self.recipe_var=None;self.recipe_entry_sync=False;self.recipe_search_timer=None
         self.farm_previous_mode=0;self.farm_job=0;self.farm_last_avatar=0;self.farm_live_seen=0;self.main_tab_boxes=[];self.tab_manual=False
         if not preview and not smoke:self.release.refresh()
         if not preview and not smoke:
@@ -1425,6 +1565,8 @@ class Overlay:
                 if lang in LANGUAGES:self.language=lang
                 self.show_avatar=cfg.get("show_avatar",True) is not False
                 self.avatar_gender=cfg.get("avatar_gender","m") if cfg.get("avatar_gender") in ("m","f") else "m"
+                candidate=cfg.get("coach_identity")
+                if isinstance(candidate,list) and len(candidate)==2 and isinstance(candidate[0],str) and player(candidate[0]) and isinstance(candidate[1],str):self.coach_identity=tuple(candidate)
                 self.farm_world=str(cfg.get("farm_world",""))[:45]
                 custom=cfg.get("display",{})
                 if isinstance(custom,dict):self.display.update({k:v for k,v in custom.items() if k in DISPLAY_DEFAULTS and isinstance(v,bool)})
@@ -1438,7 +1580,9 @@ class Overlay:
                         else:loaded[action]=default
                     if len(set(loaded.values()))==len(DEFAULT_KEYS):self.bindings=loaded
             except (OSError,ValueError,TypeError,KeyError):pass
+        set_luciole_app_id()
         self.root=tk.Tk();self.root.title("Luciole (FFXIV Meter)");self.root.configure(bg=self.BG)
+        self.window_icons={};self.icon_target=None
         try:self.root.iconbitmap(str(Path(__file__).with_name("collector")/"Luciole-blue.ico"))
         except (OSError,tk.TclError):pass
         try:self.brand_icon=tk.PhotoImage(file=str(Path(__file__).with_name("collector")/"Luciole-blue-24.png"))
@@ -1474,6 +1618,8 @@ class Overlay:
             self.u.SetWindowPos.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_uint]
             self.u.ShowWindow.argtypes=[ctypes.c_void_p,ctypes.c_int]
             self.hwnd=self.u.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            try:self.window_icons=load_window_icons(self.u,Path(__file__).with_name("collector")/"Luciole-blue.ico")
+            except (OSError,AttributeError):pass
             self.nofocus();self.u.ShowWindow(self.hwnd,0);self.visible=False
         self.draw()
         self.root.after(200,self.tick)
@@ -1481,7 +1627,7 @@ class Overlay:
     def save(self):
         if self.preview or self.smoke:return
         nw,nh,no=self.normal_layout if self.maximized and self.normal_layout else (self.W,self.H,self.offset)
-        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world}),encoding="utf-8")
+        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world,"coach_identity":self.coach_identity}),encoding="utf-8")
         except OSError:pass
     def nofocus(self):
         # Only the overlay's Windows styles are changed, not the game.
@@ -1493,9 +1639,16 @@ class Overlay:
             ex=(ex & ~(0x08000000|0x00000080|0x00000020))|0x00040000
         else:
             ex=(ex & ~0x00040000)|0x08000000|0x00000080
+            if getattr(self,"recipe_editing",False):ex&=~0x08000000
             if self.edit:ex&=~0x00000020
             else:ex|=0x00000020
         self.u.SetWindowLongW(self.hwnd,-20,ex)
+        # Tk's iconbitmap can be lost when the overrideredirect wrapper
+        # becomes a taskbar window. Set the native handles on that wrapper.
+        target=(self.hwnd,self.detached)
+        if self.icon_target!=target and self.window_icons:
+            try:apply_window_icons(self.u,self.hwnd,self.window_icons);self.icon_target=target
+            except (OSError,AttributeError):pass
     def t(self,token,**values):return tr(self.language,token,**values)
     def key_label(self,binding):return key_name(binding,self.language)
     def monitor_area(self,work=True):
@@ -1562,7 +1715,7 @@ class Overlay:
         elif action=="detach":self.toggle_detached()
         elif action=="close":self.quit_app()
         elif action=="history":
-            self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.draw()
+            self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
         elif action=="settings":
             self.history_open=False;self.toggle_settings()
     def draw_window_buttons(self,w,waiting=False):
@@ -1779,6 +1932,7 @@ class Overlay:
             self.text(12,h-17,self.fit(self.t("reset"),w//2-24,8,True),"#c7aa72",8,True)
             self.text(w-12,h-17,self.t("close"),self.MUTED,8,False,"e")
     def preview_key(self,e):
+        if self.recipe_editing:return
         if not self.settings_open:return
         if e.keysym=="Escape":self.capture=None;self.settings_notice=self.t("cancelled");self.draw();return
         if not self.capture:return
@@ -1812,6 +1966,7 @@ class Overlay:
         except tk.TclError:pass
     def mouse_down(self,e):
         if not self.edit:return
+        if self.recipe_editing:self.finish_recipe_search()
         if self.minimized:self.toggle_minimize();return
         for action,x1,y1,x2,y2 in self.window_boxes:
             if x1<=e.x<=x2 and y1<=e.y<=y2:self.window_action(action);return
@@ -1878,10 +2033,21 @@ class Overlay:
         if self.history_open:
             for action,value,x1,y1,x2,y2 in self.history_boxes:
                 if x1<=e.x<=x2 and y1<=e.y<=y2:
-                    if action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0
+                    if action=="coach":self.coach_open=True;self.coach_return=False;self.coach_choose=False;self.history_offset=0
+                    elif action=="coach_choose":self.coach_choose=True;self.history_offset=0
+                    elif action=="coach_identity":
+                        self.coach_identity=value;self.coach_choose=False;self.coach_job=None;self.history_offset=0;self.save()
+                    elif action=="coach_job":self.coach_job=value;self.history_offset=0
+                    elif action=="coach_battle":
+                        self.history_id,self.history_actor=value;self.coach_open=False;self.coach_return=True;self.history_offset=0
+                    elif action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0;self.coach_return=False
                     elif action=="actor":self.history_actor=value;self.history_offset=0
                     elif action=="back":
-                        if self.history_actor is not None:self.history_actor=None
+                        if self.coach_return:
+                            self.coach_return=False;self.coach_open=True;self.history_id=None;self.history_actor=None
+                        elif self.coach_choose:self.coach_choose=False
+                        elif self.coach_open:self.coach_open=False
+                        elif self.history_actor is not None:self.history_actor=None
                         else:self.history_id=None
                         self.history_offset=0
                     elif action=="sort":
@@ -1989,7 +2155,7 @@ class Overlay:
             else:self.history_offset=max(0,self.history_offset-(1 if e.delta>0 else -1)*3)
             self.draw();return
         if not self.settings_open and self.mode==6:
-            self.farm_scroll=max(0,self.farm_scroll-(1 if e.delta>0 else -1)*(3 if self.farm_compare else 1))
+            self.farm_scroll=max(0,self.farm_scroll-(1 if e.delta>0 else -1)*(3 if self.farm_compare or self.recipe_open and self.recipe_id is None else 1))
             self.draw();return
         if not self.settings_open and self.detail_key is not None:
             self.detail_scroll=max(0,self.detail_scroll-(1 if e.delta>0 else -1)*3)
@@ -2245,7 +2411,7 @@ class Overlay:
             if not self.tab_manual and job in GATHER.JOB_CODES and before not in GATHER.JOB_CODES and not self.settings_open and not self.history_open:
                 if self.mode!=6:self.farm_previous_mode=self.mode
                 self.detail_key=None;self.detail_session=None;self.mode=6
-            elif not self.tab_manual and before in GATHER.JOB_CODES and job in JOBS and job not in GATHER.JOB_CODES and self.mode==6 and self.farm_compare is None:
+            elif not self.tab_manual and before in GATHER.JOB_CODES and job in JOBS and job not in GATHER.JOB_CODES and self.mode==6 and self.farm_compare is None and not self.recipe_open:
                 self.mode=self.farm_previous_mode if self.farm_previous_mode in range(6) else 0
             self.nextdraw=0
         if new_harvest:self.farm_anim_start=time.time()
@@ -2291,8 +2457,65 @@ class Overlay:
         dc.bind("<<ComboboxSelected>>",dc_change)
         ttk.Button(win,text=self.t("confirm"),command=confirm).pack(pady=9)
         choice.bind("<Return>",lambda _e:confirm());refresh();choice.focus_set()
+    def start_recipe_search(self,_event=None):
+        if not self.recipe_editing:
+            self.recipe_editing=True
+            if not self.preview:
+                self.nofocus()
+                if not self.detached:
+                    self.u.SetForegroundWindow.argtypes=[ctypes.c_void_p]
+                    self.u.SetForegroundWindow(self.hwnd)
+        self.recipe_entry.focus_force()
+    def finish_recipe_search(self,_event=None):
+        if self.recipe_editing:
+            self.recipe_editing=False
+            if self.recipe_entry is not None and self.root.focus_get()==self.recipe_entry:self.canvas.focus_set()
+            if not self.preview:self.nofocus()
+        return "break" if _event is not None and getattr(_event,"keysym","")=="Escape" else None
+    def recipe_search_changed(self,*_args):
+        if self.recipe_entry_sync:return
+        if self.recipe_search_timer is not None:self.root.after_cancel(self.recipe_search_timer)
+        self.recipe_search_timer=self.root.after(70,self.apply_recipe_search)
+    def apply_recipe_search(self):
+        self.recipe_search_timer=None
+        value=self.recipe_var.get()[:100]
+        if value!=self.recipe_query:
+            self.recipe_query=value;self.farm_scroll=0;self.draw()
+    def render_recipe_search(self):
+        if self.recipe_entry is None:
+            self.recipe_var=tk.StringVar(master=self.root)
+            self.recipe_entry=tk.Entry(self.root,textvariable=self.recipe_var,bg=self.CARD,fg=self.TEXT,insertbackground=self.WARM,selectbackground="#57504a",relief="flat",font=("Segoe UI",9))
+            self.recipe_var.trace_add("write",self.recipe_search_changed)
+            self.recipe_entry.bind("<Button-1>",self.start_recipe_search)
+            self.recipe_entry.bind("<FocusOut>",self.finish_recipe_search)
+            self.recipe_entry.bind("<Escape>",self.finish_recipe_search)
+        if self.recipe_search_timer is None and self.recipe_var.get()!=self.recipe_query:
+            self.recipe_entry_sync=True;self.recipe_var.set(self.recipe_query);self.recipe_entry_sync=False
+        self.recipe_entry.place(x=90,y=97,width=max(40,self.W-132),height=20)
+    def hide_recipe_search(self):
+        if self.recipe_search_timer is not None:
+            self.root.after_cancel(self.recipe_search_timer);self.recipe_search_timer=None
+        if self.recipe_entry is not None:self.recipe_entry.place_forget()
+        self.finish_recipe_search()
     def farm_action(self,action,value):
-        if action=="world":self.choose_farm_world()
+        if action=="recipes":
+            self.recipe_open=True;self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_compare=None;self.farm_scroll=0
+            if self.recipe_catalog is None:self.recipe_catalog=RecipeCatalog()
+        elif action=="recipe_job":self.recipe_job=value;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_scroll=0
+        elif action=="recipe_detail":self.recipe_id=value;self.recipe_quality="NQ";self.farm_scroll=0
+        elif action=="recipe_clear":
+            self.recipe_query="";self.farm_scroll=0;self.recipe_expanded.clear();self.recipe_group_query=None
+            if self.recipe_search_timer is not None:self.root.after_cancel(self.recipe_search_timer);self.recipe_search_timer=None
+        elif action=="recipe_group":
+            if value in self.recipe_expanded:self.recipe_expanded.remove(value)
+            else:self.recipe_expanded.add(value)
+        elif action=="recipe_quality":self.recipe_quality="HQ" if self.recipe_quality=="NQ" else "NQ"
+        elif action=="recipe_back":
+            if self.recipe_id is not None:self.recipe_id=None
+            elif self.recipe_job is not None:self.recipe_job=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None
+            else:self.recipe_open=False
+            self.farm_scroll=0
+        elif action=="world":self.choose_farm_world()
         elif action=="reset":
             if time.monotonic()<self.farm_reset_until:
                 self.farm.reset();self.farm_scroll=0;self.farm_compare=None;self.farm_reset_until=0
@@ -2306,7 +2529,7 @@ class Overlay:
         return f"{n:,.0f}".replace(","," ")
     def draw_farm_avatar(self,now):
         c=self.canvas;c.delete("farm_avatar")
-        if not self.show_avatar or self.farm_compare or self.farm_job not in GATHER.JOB_CODES:return
+        if not self.show_avatar or self.farm_compare or self.recipe_open or self.farm_job not in GATHER.JOB_CODES:return
         elapsed=now-self.farm_anim_start
         pose=farm_pose(elapsed,now)
         art=avatar_sprite(c,JOBS[self.farm_job],self.avatar_gender,32,pose)
@@ -2343,6 +2566,88 @@ class Overlay:
     def market_label(self,world,item,quality):
         status=self.market.status(world,item,quality)
         return self.t("market_untradeable") if status=="non-marchand" else self.t("market_world_missing") if status=="monde?" else status
+    def draw_recipes(self,button):
+        c=self.canvas;w=self.W;h=self.H;catalog=self.recipe_catalog;lang=game_lang(self.language)
+        button(w*.58,70,w-12,self.t("back"),"recipe_back")
+        if not catalog or not catalog.recipes:
+            self.text(12,107,self.fit(self.t("recipe_unavailable"),w-24,9),self.MUTED,9);return
+        if self.recipe_job is None:
+            self.text(12,105,self.t("recipe_choose_job"),self.WARM,10,True)
+            width=(w-32)/2
+            for i,job in enumerate(range(8,16)):
+                x=12+i%2*(width+8);y=116+i//2*24
+                label=GATHER.JOB_CODES[job]+" | "+self.t("recipe_job_"+str(job))
+                button(x,y,x+width,label,"recipe_job",job)
+            return
+        job_label=self.t("recipe_job_"+str(self.recipe_job))
+        if self.recipe_id is None:
+            rows=catalog.find(self.recipe_job,lang,self.recipe_query)
+            if self.recipe_group_query!=self.recipe_query:
+                self.recipe_expanded={start for start,_ in level_groups(rows)} if self.recipe_query.strip() else set()
+                self.recipe_group_query=self.recipe_query
+            shown=accordion_rows(rows,self.recipe_expanded)
+            self.text(12,107,self.fit(self.t("recipe_search"),73,8,True),self.WARM,8,True)
+            c.create_rectangle(89,96,w-41,118,outline=self.LINE,fill=self.CARD)
+            self.render_recipe_search();button(w-37,96,w-12,"x","recipe_clear")
+            self.text(12,131,self.fit(job_label+" | "+self.t("recipe_count",n=len(rows)),w-24,9,True),self.WARM,9,True)
+            top=142;step=30;cap=max(1,(h-31-top)//step)
+            self.farm_scroll=min(self.farm_scroll,max(0,len(shown)-cap))
+            for i,(kind,ident,data) in enumerate(shown[self.farm_scroll:self.farm_scroll+cap]):
+                y=top+i*step
+                if kind=="group":
+                    c.create_rectangle(12,y,w-12,y+step-2,fill="#35302a",outline=self.LINE)
+                    prefix="-" if ident in self.recipe_expanded else "+"
+                    level=self.t("recipe_level",n=f"{ident}-{ident+9}") if ident else self.t("unavailable")
+                    self.text(20,y+14,prefix+"   "+level,self.WARM,10,True)
+                    self.text(w-19,y+14,self.fit(self.t("recipe_count",n=data),w*.45,8),self.MUTED,8,False,"e")
+                    self.farm_boxes.append(("recipe_group",ident,12,y,w-12,y+step-2));continue
+                r=data;c.create_rectangle(24,y,w-12,y+step-2,fill=self.CARD,outline="")
+                x=31
+                if self.image_icon("item",r.result,36,y+14,22):x=52
+                label=catalog.name(r.result,lang)
+                self.text(x,y+14,self.fit(label,w-x-77,9,True),self.TEXT,9,True)
+                self.text(w-19,y+14,self.t("recipe_level",n=r.level),self.MUTED,8,False,"e")
+                self.farm_boxes.append(("recipe_detail",r.id,12,y,w-12,y+step-2))
+                self.farm_name_boxes.append((label,12,y,w-12,y+step-2))
+            if not rows:self.text(12,158,self.t("recipe_no_results"),self.MUTED,9)
+            self.draw_scrollbar("farm_scroll",w-9,top,h-29,len(shown),cap);return
+        r=catalog.recipes.get(self.recipe_id)
+        if r is None:self.recipe_id=None;return
+        fmt=lambda n:self.farm_num(n)+" G" if n is not None else self.t("unavailable")
+        prices={};labels={}
+        def get(item,quality):
+            key=item,quality
+            if key not in prices:
+                quote=None if item in catalog.untradeable else self.market.request(self.farm_world,item,quality)
+                prices[key]=quote.mean if quote else None
+                labels[key]=fmt(prices[key]) if prices[key] is not None else self.t("market_untradeable") if item in catalog.untradeable else self.market_label(self.farm_world,item,quality)
+            return labels[key]
+        result=get(r.result,self.recipe_quality)
+        for item,qty in r.ingredients:get(item,"NQ")
+        cost,revenue,margin=recipe_value(r,prices,self.recipe_quality)
+        if r.hq:button(w-59,96,w-12,self.recipe_quality,"recipe_quality")
+        x=14
+        if self.image_icon("item",r.result,24,106,22):x=40
+        title=catalog.name(r.result,lang)+f" x{r.quantity}"
+        self.text(x,106,self.fit(title,w-x-(67 if r.hq else 14),10,True),self.WARM,10,True)
+        self.farm_name_boxes.append((title,12,95,w-65 if r.hq else w-12,117))
+        self.text(12,125,self.fit(f"{self.recipe_quality} | {result}/u | "+self.t("recipe_revenue")+" : "+fmt(revenue),w-24,8),self.TEXT,8)
+        self.text(12,140,self.fit(self.t("recipe_cost")+" : "+fmt(cost),w-24,9),self.TEXT,9)
+        color=self.MUTED if margin is None else "#73ddae" if margin>=0 else "#ee727d"
+        self.text(12,155,self.fit(self.t("recipe_margin")+" : "+fmt(margin),w-24,9,True),color,9,True)
+        self.text(12,168,self.fit(self.t("recipe_note"),w-24,7),self.MUTED,7)
+        top=177;step=28;cap=max(1,(h-31-top)//step)
+        self.farm_scroll=min(self.farm_scroll,max(0,len(r.ingredients)-cap))
+        for i,(item,qty) in enumerate(r.ingredients[self.farm_scroll:self.farm_scroll+cap]):
+            y=top+i*step;c.create_rectangle(12,y,w-12,y+step-2,fill=self.CARD,outline="")
+            x=19
+            if self.image_icon("item",item,24,y+13,22):x=40
+            label=catalog.name(item,lang);self.text(x,y+13,self.fit(label,max(18,w*.52-x),8,True),self.TEXT,8,True)
+            self.text(w*.56,y+13,"x"+str(qty),self.MUTED,8,False,"center")
+            self.text(w-19,y+13,self.fit(get(item,"NQ")+"/u",w*.33,8),self.WARM,8,False,"e")
+            self.farm_name_boxes.append((label,12,y,w*.55,y+step-2))
+        self.draw_scrollbar("farm_scroll",w-9,top,h-29,len(r.ingredients),cap)
+
     def draw_farm(self,compact):
         c=self.canvas;w=self.W;h=self.H;self.farm_boxes=[];self.farm_name_boxes=[]
         def button(x1,y,x2,label,action,value=None):
@@ -2352,7 +2657,9 @@ class Overlay:
         wid=self.market.worlds.get(self.farm_world)
         dc=next((n for n,ids in self.market.centers.items() if wid is not None and wid in ids),"")
         world=(dc+" / " if dc else "")+self.farm_world if self.farm_world else self.t("farm_pick_world")
-        button(12,70,max(90,w*.55),self.t("farm_world")+" : "+world,"world")
+        button(12,70,max(90,w*.55) if self.farm_compare or self.recipe_open else w*.44,self.t("farm_world")+" : "+world,"world")
+        if self.recipe_open:
+            self.draw_recipes(button);return
         if self.farm_compare:
             button(w*.58,70,w-12,self.t("back"),"back")
             item,quality,old_name=self.farm_compare
@@ -2381,7 +2688,8 @@ class Overlay:
             if not worlds:self.text(12,157,self.t("farm_pick_world"),self.MUTED,9)
             self.draw_scrollbar("farm_scroll",w-9,147,h-31,len(quotes),cap)
             return
-        button(w*.58,70,w-12,self.t("farm_confirm_reset") if time.monotonic()<self.farm_reset_until else self.t("farm_reset"),"reset")
+        button(w*.46,70,w*.70,self.t("recipe_catalog"),"recipes")
+        button(w*.72,70,w-12,self.t("farm_confirm_reset") if time.monotonic()<self.farm_reset_until else self.t("farm_reset"),"reset")
         if self.waiting_token:
             self.draw_wait(top=96);return
         job=JOBS.get(self.farm_job,"?") if self.farm_job in GATHER.JOB_CODES else "-"
@@ -2482,7 +2790,7 @@ class Overlay:
         if self.settings_open or self.history_open:return None
         # The existing Farm ledger and public price lookup remain usable even
         # if the game feed has not connected yet.
-        if self.mode==6 and (self.farm_compare or self.farm.rows):return None
+        if self.mode==6 and (self.recipe_open or self.farm_compare or self.farm.rows):return None
         status=self.reader.status
         if status!="live":
             if status=="version":return "direct_version"
@@ -2530,7 +2838,7 @@ class Overlay:
         if self.minimized or not self.waiting_token:return
         menu=tk.Menu(self.root,tearoff=False,bg=self.CARD,fg=self.TEXT,activebackground="#35302a",activeforeground="#e8d8ba")
         def history():
-            self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.draw()
+            self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
         menu.add_command(label=self.t("tab_combat"),command=lambda:self.select_tab("combat"))
         menu.add_command(label=self.t("tab_farm"),command=lambda:self.select_tab("farm"))
         menu.add_separator()
@@ -2554,6 +2862,7 @@ class Overlay:
             self.text((x1+x2)/2,51,self.fit(label,x2-x1-8,9,True),self.TEXT if active else self.MUTED,9,True,"center")
             self.main_tab_boxes.append((target,x1,40,x2,62))
     def draw(self):
+        if not (self.mode==6 and self.recipe_open and self.recipe_job is not None and self.recipe_id is None and not self.minimized and not self.settings_open and not self.history_open):self.hide_recipe_search()
         c=self.canvas;c.delete("all");w=self.W;h=self.H
         self.main_tab_boxes=[];self.role_tab_boxes=[];self.global_sort_boxes=[];self.scrollbars=[];self.rank_regions=[];self.window_boxes=[]
         self.row_boxes=[];self.detail_back=None;self.credit_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[]
@@ -2647,6 +2956,57 @@ class Overlay:
         if k=="type":return self.t("history_"+val)
         if k=="job":return str(val)
         return f"{val:,.1f}" if k in ("dps","hps","ehps","dtps","crit","direct_pct","overheal") else f"{val:,}"
+    def draw_coach(self,store,button):
+        c=self.canvas;w=self.W;h=self.H
+        button("back",None,12,40,82,63,self.t("back"))
+        self.text(94,51,"Coach",self.WARM,12,True)
+        identities=[]
+        r=self.reader
+        if r.identity_confirmed and r.avatar.local and r.avatar.name:identities.append((r.avatar.local,r.avatar.name))
+        if self.coach_identity:identities.append(self.coach_identity)
+        total,records=store.coach_records(identities)
+        self.text(w-12,51,self.fit(self.t("coach_coverage",n=len(records),total=total),max(16,w-165),8),self.MUTED,8,False,"e")
+        candidates=store.coach_candidates()
+        if self.coach_choose:
+            self.text(12,75,self.fit(self.t("coach_choose"),w-24,9),self.WARM,9,True)
+            step=27;top=88;cap=max(1,(h-31-top)//step)
+            self.history_offset=min(self.history_offset,max(0,len(candidates)-cap))
+            for i,(ident,name,n) in enumerate(candidates[self.history_offset:self.history_offset+cap]):
+                y=top+i*step
+                button("coach_identity",(ident,name),12,y,w-12,y+step-3,f"{name} ({n})")
+            self.draw_scrollbar("history_offset",w-9,top,h-29,len(candidates),cap);return
+        if candidates:button("coach_choose",None,12,65,w-12,85,self.t("coach_character")+(" : "+identities[-1][1] if identities else ""))
+        jobs=sorted({r["summary"]["job"] for r in records})
+        if not jobs:
+            self.text(12,101,self.fit(self.t("coach_choose" if candidates else "coach_empty"),w-24,9),self.MUTED,9);return
+        if self.coach_job not in jobs:
+            current=JOBS.get(self.reader.avatar.job)
+            self.coach_job=current if current in jobs else records[0]["summary"]["job"]
+        j=jobs.index(self.coach_job)
+        button("coach_job",jobs[(j-1)%len(jobs)],12,89,42,109,"<")
+        button("coach_job",jobs[(j+1)%len(jobs)],w-42,89,w-12,109,">")
+        role_id=next(k for k,v in JOBS.items() if v==self.coach_job)
+        self.text(w/2,99,f"{self.coach_job}  ({j+1}/{len(jobs)})",COLORS[role(role_id)],12,True,"center")
+        records,stats=coach_job_stats(records,self.coach_job)
+        rate=lambda v:f"{v:.1f}" if v is not None else self.t("unavailable")
+        self.text(12,120,self.fit(self.t("coach_sessions",n=stats["fights"],safe=stats["without_ko"]),w-24,9,True),self.WARM,9,True)
+        self.text(12,135,self.fit(self.t("coach_rate",rate=rate(stats["rate"]),n=stats["samples"]),w-24,9),self.TEXT,9)
+        self.text(12,150,self.fit(self.t("coach_caution"),w-24,8),self.MUTED,8)
+        top=160;step=39;cap=max(1,(h-31-top)//step)
+        self.history_offset=min(self.history_offset,max(0,len(records)-cap))
+        for i,r in enumerate(records[self.history_offset:self.history_offset+cap]):
+            y=top+i*step;v=r["summary"]
+            c.create_rectangle(12,y,w-12,y+step-3,fill=self.CARD,outline="")
+            self.text(19,y+10,self.fit(self.zone_label(r["zone_id"],r["zone"]),w-94,9,True),self.TEXT,9,True)
+            self.text(w-19,y+10,dt.datetime.fromtimestamp(r["started"]).strftime("%d/%m"),self.MUTED,8,False,"e")
+            if v.get("legacy"):
+                metric="DPS "+rate(v.get("dps")) if role(role_id)=="DPS" else self.t("hits",n=v.get("single") or 0) if role(role_id)=="TANK" else ("eHPS "+rate(v["ehps"]) if v.get("ehps") is not None else "HPS ~"+rate(v.get("hps")))
+                label=self.t("coach_legacy",metric=metric,ko=v["deaths"])
+            else:label=self.t("coach_record",rate=rate(v.get("rate")),gap=rate(v.get("longest")),ko=v["deaths"])
+            self.text(19,y+24,self.fit(label,w-40,8),self.WARM,8)
+            self.history_boxes.append(("coach_battle",(r["id"],r["local_id"]),12,y,w-12,y+step-3))
+        self.draw_scrollbar("history_offset",w-9,top,h-29,len(records),cap)
+
     def draw_history(self,compact):
         c=self.canvas;w=self.W;h=self.H;self.history_boxes=[]
         store=self.reader.history
@@ -2655,8 +3015,11 @@ class Overlay:
             c.create_rectangle(x1,y1,x2,y2,fill=self.CARD,outline="#35302a")
             self.text((x1+x2)/2,(y1+y2)/2,self.fit(label,x2-x1-5,9,True),"#e8d8ba",9,True,"center")
             self.history_boxes.append((action,value,x1,y1,x2,y2))
+        if self.coach_open:
+            self.draw_coach(store,button);return
         if self.history_id is None:
-            self.text(12,48,self.t("history_title"),"#e8d8ba",12,True)
+            self.text(12,48,self.fit(self.t("history_title"),w-112,12,True),"#e8d8ba",12,True)
+            button("coach",None,w-86,38,w-12,63,"Coach")
             n=store.count();step=38;cap=max(1,(h-100)//step)
             self.history_offset=min(self.history_offset,max(0,n-cap))
             rows=store.list(self.history_offset,cap)
@@ -2683,6 +3046,7 @@ class Overlay:
             self.text(12,76,self.fit(self.actor_label(v["name"],v.get("npc_id"))+"  "+v["job"]+"  "+self.t("history_"+v["type"]),w-24,11,True),"#e8d8ba",11,True)
             lines=[(self.t("history_"+k),self.history_metric(v,k)) for k in ("dps","hps","ehps","overheal","damage","heal","taken","dtps","single","received_heal","deaths","crit","direct_pct")]
             if v.get("owner"):lines.insert(0,(self.t("history_companion"),self.actor_label(v["owner"])))
+            if v["id"]==data.get("local_id"):lines=self.personal_rows(data.get("personal"))+lines
             lines.append((self.t("history_actions"),""))
             lines.extend((self.skill_label(x.get("id"),x["name"]) if x.get("id") is not None else self.skill_label(x["name"]),f"{x['damage']:,} / {x['heal']:,}") for x in sorted(v.get("skills",[]),key=lambda x:-x["damage"]-x["heal"]))
             step=22;cap=max(1,(h-124)//step)
@@ -2755,6 +3119,17 @@ class Overlay:
         if self.inline_avatar() and not self.waiting_token and not self.history_open and self.mode!=6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=88,gender=self.avatar_gender)
         self.avatar_frame=None
         if self.preview:self.root.geometry(f"{w}x{h}")
+    def personal_rows(self,summary):
+        if not summary:return []
+        na=self.t("unavailable")
+        return [(self.t("personal_title"),""),
+                (self.t("personal_actions"),f"{summary['rate']:.1f}" if summary["rate"] is not None else na),
+                (self.t("personal_gap"),f"{summary['longest']:.1f} s" if summary["longest"] is not None else na),
+                (self.t("personal_gaps"),str(summary["gaps"]) if summary["gaps"] is not None else na),
+                (self.t("personal_no_ko") if not summary["deaths"] else self.t("personal_ko"),str(summary["deaths"])),
+                (self.t("personal_review"),"") if summary["gaps"] else (self.t("personal_note"),""),
+                (self.t("personal_limit"),"")]
+
     def draw_detail(self,s,ranks,top,compact):
         c=self.canvas;w=self.W;h=self.H
         v=next((v for r in ("DPS","TANK","HEAL") for v in ranks[r] if v.get("key")==self.detail_key),None)
@@ -2767,6 +3142,11 @@ class Overlay:
         stats,crit,hits=s.player_details(self.detail_key)
         fmt=lambda kind:f"{100*crit[kind]/hits[kind]:.1f}%" if hits[kind] else "—"
         lines=[]
+        if self.detail_key==s.local_id:
+            summary=s.personal_summary()
+            for i,(label,right) in enumerate(self.personal_rows(summary)):
+                color=COLORS["HEAL"] if i==4 and not summary["deaths"] else self.WARM if i==0 else self.MUTED if not right else self.TEXT
+                lines.append((label,color,i==0,right) if right else (label,color,i==0))
         if self.display["detail_dps"]:lines.append((self.t("totals_dps",n=v["damage"],rate=v["dps"]),COLORS["DPS"],True))
         if self.display["detail_heal"]:
             lines.append((self.t("totals_heal",n=v["heal"],rate=v["hps"]),COLORS["HEAL"],True))
@@ -2829,6 +3209,8 @@ class Overlay:
             if self.display["show_mvp"] and self.display["auto_mvp"] and not self.settings_open and not self.history_open and self.enabled and abs(time.time()-new.victory)<30:
                 self.detail_key=None;self.detail_session=None;self.mode=5;self.draw()
     def keys(self):
+        if self.recipe_editing:
+            self.hotkeys={a:True for a in self.bindings};return True
         fg=self.u.GetForegroundWindow()
         name=ctypes.create_unicode_buffer(256)
         self.u.GetWindowTextW(fg,name,len(name))
@@ -2942,7 +3324,7 @@ class Overlay:
             frame=("wait",int(now*5)%4)
             if frame!=self.avatar_frame:
                 draw_waiting_sprite(self.canvas,frame[1],*self.wait_sprite_origin);self.avatar_frame=frame
-        elif not self.minimized and not self.settings_open and not self.history_open and self.mode==6 and self.show_avatar:
+        elif not self.minimized and not self.settings_open and not self.history_open and self.mode==6 and not self.recipe_open and self.show_avatar:
             wall=time.time();frame=("farm",self.farm_job,self.farm_compare,self.avatar_gender,farm_pose(wall-self.farm_anim_start,wall))
             if frame!=self.avatar_frame:
                 self.draw_farm_avatar(time.time());self.avatar_frame=frame

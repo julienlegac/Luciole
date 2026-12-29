@@ -10,12 +10,14 @@ Luciole is Ozzlo's independent Windows overlay for Final Fantasy XIV, with a com
 - Live combat statistics by role, companion metrics, raw HPS, player details and local fight history.
 - All players in each metric ranking, plus a global top-four MVP based on role contribution.
 - Farm session totals, NQ/HQ separation, item job sources, indicative Universalis pricing and same-data-center comparisons.
+- Coach in the combat history: personal review by job, observed actions/min, gaps and KOs; older records only use available stats.
+- Farm > Recipes: 13,892 recipes, eight crafting jobs, inline search, level groups, ingredient quantities and average prices; NQ/HQ output and estimated gross margin before fees. NQ ingredients are assumed, missing quotes remain unknown.
 - Adjustable overlay, minimized badge, keyboard shortcuts, animated sprites and a cache panel. The window-arrow button detaches Luciole from FFXIV: drag onto a second monitor and maximize it there, or click again to reattach. Desktop and overlay positions are remembered separately.
 - English on first launch, 100 interface languages and flag selection. Some translations are machine-assisted and not native-speaker reviewed.
 
 ## Download and quick start (Windows x64)
 
-1. Download **Luciole-1.2.1-Windows-x64.zip** from [Releases](https://github.com/julienlegac/Luciole/releases), not the automatically generated source archive.
+1. Download **Luciole-1.3.0-Windows-x64.zip** from [Releases](https://github.com/julienlegac/Luciole/releases), not the automatically generated source archive.
 2. Extract the entire ZIP into its own folder. Install [Python 3.13 x64 with Tkinter](https://www.python.org/downloads/windows/) and [.NET 8 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) if they are missing.
 3. Double-click **Luciole.exe** (blue logo) next to the App folder. On the first run, it offers to open Setup; the manual setup is in `App/Setup.cmd`. Read the warning, then explicitly confirm if you want to retrieve the public game catalog data and the official Deucalion 1.5.1 DLL. The DLL is verified against the pinned SHA-256. No game is launched during setup.
 4. On subsequent runs open **Luciole.exe** directly. Keep the App folder next to it. `App/Luciole.cmd` remains the fallback launcher. You do not need ACT or the .NET SDK for the Windows release.
@@ -73,12 +75,14 @@ Luciole est un overlay Windows indépendant pour Final Fantasy XIV qui réunit u
 - Statistiques de combat par rôle, compagnons, HPS bruts, fiches et historique local.
 - Tous les joueurs dans chaque classement et un top 4 MVP global selon la contribution au rôle.
 - Quantités cumulées, NQ/HQ séparés, métiers possibles, estimations Universalis et comparaison interserveurs dans un centre de données.
+- Coach dans l’historique : bilan personnel par job, cadence d’actions observées, intervalles et K.O. ; données anciennes disponibles uniquement.
+- Farm > Recettes : 13 892 recettes, huit métiers, recherche en direct, tranches de niveaux, quantités et prix moyens des ingrédients, produit NQ/HQ et marge brute estimée avant frais. Ingrédients supposés NQ ; cotations manquantes non estimées.
 - Fenêtre ajustable, miniature, raccourcis, sprites et gestion du cache.
 - Anglais au premier lancement, 100 langues et drapeaux. Certaines traductions automatiques n'ont pas été relues par un locuteur natif.
 
 ### Téléchargement et installation rapide (Windows x64)
 
-1. Télécharger **Luciole-1.2.1-Windows-x64.zip** depuis les [Releases](https://github.com/julienlegac/Luciole/releases), et non l'archive des sources générée automatiquement.
+1. Télécharger **Luciole-1.3.0-Windows-x64.zip** depuis les [Releases](https://github.com/julienlegac/Luciole/releases), et non l'archive des sources générée automatiquement.
 2. Extraire entièrement le ZIP dans un dossier. Installer [Python 3.13 x64 avec Tkinter](https://www.python.org/downloads/windows/) et le [runtime .NET 8 x64](https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0) s'ils manquent.
 3. Double-cliquer sur **Luciole.exe** (logo bleu) à côté du dossier App. Au premier lancement, il propose d'ouvrir Setup ; la configuration manuelle est dans `App/Setup.cmd`. Lire l'avertissement et confirmer explicitement le téléchargement des catalogues publics et de la DLL officielle Deucalion 1.5.1, vérifiée par SHA-256. Aucun jeu n'est lancé durant cette configuration.
 4. Aux lancements suivants, ouvrir directement **Luciole.exe**. Garder le dossier App à côté. `App/Luciole.cmd` reste le lanceur de secours. ACT et le SDK .NET ne sont pas nécessaires pour le ZIP Windows.

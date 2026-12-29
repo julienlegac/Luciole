@@ -22,7 +22,7 @@ class OfflineTests(unittest.TestCase):
 
     def test_complete_locales(self):
         self.assertEqual(len(APP["LANGUAGES"]),100)
-        self.assertEqual(len(APP["I18N"]),182)
+        self.assertEqual(len(APP["I18N"]),220)
         fmt=string.Formatter()
         for lang in APP["LANGUAGES"]:
             country=APP["LOCALE_META"][lang][0]
@@ -30,6 +30,60 @@ class OfflineTests(unittest.TestCase):
             for key,source in APP["I18N"].items():
                 values={n:(100 if spec else "Example") for _,n,spec,_ in fmt.parse(source[1]) if n is not None}
                 self.assertTrue(APP["tr"](lang,key,**values),(lang,key))
+
+    def test_personal_review_uses_only_own_observed_actions(self):
+        Session=APP["Session"];key="10000001";other="10000002"
+        ss=Session("1110","Fixture",100,local_id=key,party={key,other},jobs={key:32,other:24})
+        ss.official=[(100,140),(200,230)]
+        ss.skill_events=[(101,key,123,"damage",100,0),(101,key,123,"damage",200,0),
+                         (103,key,124,"heal",300,0),(111,key,125,"damage",1,0),
+                         (115,key,7,"damage",9,0),(135,other,123,"damage",900,0),
+                         (201,key,123,"damage",100,0),(204,key,124,"heal",100,0)]
+        ss.events=[(112,key,"deaths",1),(113,other,"deaths",1)]
+        v=ss.personal_summary()
+        self.assertEqual(v["count"],5)
+        self.assertAlmostEqual(v["rate"],5*60/70)
+        self.assertEqual(v["longest"],8)
+        self.assertEqual(v["gaps"],1)
+        self.assertEqual(v["deaths"],1)
+        ss.local_id="";self.assertIsNone(ss.personal_summary())
+
+    def test_coach_filters_jobs_and_unavailable_records(self):
+        store=APP["HistoryStore"](offline=True)
+        try:
+            for i,(job,rate,ko) in enumerate((("DRK",20,0),("SAM",60,1),("DRK",None,1),("DRK",30,0))):
+                summary=dict(job=job,rate=rate,longest=8,deaths=ko)
+                data=dict(local_id="10000001",personal=summary,zone_id="1110")
+                store.db.execute("INSERT INTO battles VALUES (?,?,?,?,?,?)",(str(i),i,"Fixture",60,1,json.dumps(data)))
+            store.db.execute("INSERT INTO battles VALUES (?,?,?,?,?,?)",("legacy",10,"Fixture",60,1,"{}"))
+            total,records=store.coach_records();self.assertEqual(total,5);self.assertEqual(len(records),4)
+            rows,stats=APP["coach_job_stats"](records,"DRK")
+            self.assertEqual(len(rows),3);self.assertEqual(stats["without_ko"],2)
+            self.assertEqual(stats["rate"],25);self.assertEqual(stats["samples"],2)
+            self.assertEqual(APP["coach_job_stats"](records,"SAM")[1]["rate"],60)
+        finally:store.close()
+
+    def test_coach_recovers_only_matching_legacy_player(self):
+        store=APP["HistoryStore"](offline=True)
+        try:
+            local=dict(id="10000001",name="Local fixture",job="DRK",type="player",deaths=1,single=8)
+            other=dict(id="10000002",name="Other fixture",job="SAM",type="player",deaths=0)
+            wrong=dict(local,name="Different fixture")
+            for i,actors in enumerate(([local,other],[wrong,other])):
+                store.db.execute("INSERT INTO battles VALUES (?,?,?,?,?,?)",(str(i),i,"Fixture",60,2,json.dumps(dict(actors=actors))))
+            self.assertEqual(len(store.coach_records()[1]),0)
+            self.assertIn(("10000001","Local fixture",1),store.coach_candidates())
+            total,rows=store.coach_records([("10000001","Local fixture")])
+            self.assertEqual(total,2);self.assertEqual(len(rows),1);v=rows[0]["summary"]
+            self.assertEqual(v["job"],"DRK");self.assertEqual(v["deaths"],1);self.assertIsNone(v["rate"]);self.assertTrue(v["legacy"])
+        finally:store.close()
+
+    def test_native_taskbar_icons(self):
+        u=Mock();u.GetSystemMetrics.return_value=32;u.LoadImageW.side_effect=[123,456]
+        icons=APP["load_window_icons"](u,ROOT/"collector"/"Luciole-blue.ico")
+        self.assertEqual(icons,{0:123,1:456})
+        APP["apply_window_icons"](u,99,icons)
+        self.assertEqual([x.args for x in u.SendMessageW.call_args_list],[(99,0x0080,0,123),(99,0x0080,1,456)])
 
     def test_detached_geometry_with_negative_monitor_coordinates(self):
         clamp=APP["clamp_desktop"]

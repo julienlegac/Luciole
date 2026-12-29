@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 - personal Coach and recipe catalog
+
+- Add Coach to local combat history: own character selection, strict job separation, observed action cadence, intra-fight gaps and KOs, with individual fight details.
+- Recover earlier history only from matching confirmed/selected character identities; unavailable historic timing remains unknown. Observed effects are not a rotation score.
+- Add Farm > Recipes: 13,892 named recipes from the pinned public game catalogs, eight crafting jobs, level accordions and inline accent-insensitive live search.
+- Show ingredient quantities, average NQ material prices, recipe output quantity, NQ/HQ output prices and estimated gross margin before fees. Missing prices remain unavailable.
+- Load market quotes on demand for the selected recipe; generate the recipe catalog locally during explicit setup. Existing translations are retained, with new labels in French, English, German and Japanese and English fallback elsewhere.
+- Correct the detached-window taskbar icon. Existing profiles, local history and farm sessions remain in place.
+
 ## 1.2.1 - detached multi-monitor window
 
 - Add a window-arrow button to detach Luciole from FFXIV or reattach it in one click.

@@ -38,12 +38,14 @@ COMBAT
 - DPS, Tank, and Heal rankings include all players. The global MVP shows up to four participants, using normalized role-specific weighting: DPS 100% damage, tank 65% targeted hits and 35% DPS, heal 80% effective healing when confirmed and 20% DPS. All scores penalize KOs; ~ indicates raw-healing fallback. See README.md for the formula.
 - Duty sessions retain the entire run across pulls and internal zoning; only live session identities are retained.
 - Combat history and player details show recorded statistics and abilities.
+- History > Coach: select your character when needed, filter by job, view observed actions/min, gaps and KOs. Old records without timing show only recorded values; this is not a rotation score.
 - Counting starts without changing zones. Player identity, job and territory are confirmed only from current-session events, never from old identity caches. If information is incomplete, change zones to fully initialize it.
 
 FARM
 - The Combat / Farm tabs automatically switch when a relevant class change is confirmed, unless manually selected.
 - Gathering and successful crafting quantities are accumulated across job changes in the same session. Failed and trial syntheses are not counted.
 - One row per item and quality; NQ/HQ are kept separate. The possible jobs come from the gathering and recipe catalogs. A question mark means no job was found in the catalog.
+- Recipes: choose a crafting job, search in the same window and expand level bands. Open a recipe to see NQ ingredient quantities and average prices, NQ/HQ result, estimated gross margin before fees; missing prices are unknown.
 - The native game log is read in batches as a fallback; some receipts may be delayed.
 - Select your World to estimate market value. Universalis provides market data. The weighted average uses up to 50 sales out of 99 recent sales (last 7 days), prioritizing stacks of 10–99 when enough data exists.
 - Click an item to compare Worlds within the same data center (listing price, average sale price and gross price difference to your selected World). Taxes, availability and actual sale volume are not guaranteed.
@@ -125,12 +127,14 @@ COMBAT
 - Les classements DPS, Tank et Heal incluent tous les joueurs. Le MVP global affiche jusqu'à quatre participants avec pondération normalisée par rôle : DPS 100 % dégâts, tank 65 % coups ciblés et 35 % DPS, heal 80 % soins utiles si confirmés et 20 % DPS. Les K.O. pénalisent tous les scores ; ~ indique le recours aux soins bruts. Voir README.md pour la formule.
 - Les sessions en donjon cumulent les combats et transitions internes ; seules les identités de la session en cours sont conservées.
 - L'historique des combats et les fiches des joueurs présentent les statistiques et compétences enregistrées.
+- Historique > Coach : sélectionner son personnage si nécessaire et le job. Cadence d’actions observées, intervalles et K.O. ; anciennes données disponibles uniquement, sans note de rotation.
 - Le comptage commence sans changement de zone. L'identité, le métier et la zone sont confirmés uniquement à partir des événements de la session actuelle, jamais d'anciens caches d'identité. Si les données restent partielles, changer de zone pour terminer l'initialisation.
 
 FARM
 - Les onglets Combat / Farm basculent automatiquement lors d'un changement de métier confirmé, sauf sélection manuelle.
 - Les quantités récoltées et les fabrications réussies sont cumulées même après un changement de métier. Les échecs et essais ne sont pas comptabilisés.
 - Une ligne par objet et qualité ; les NQ/HQ restent distincts. Les métiers possibles proviennent des catalogues de récolte et de recettes. Un point d'interrogation signifie que le métier n'a pas été trouvé dans le catalogue.
+- Recettes : choisir un métier, rechercher dans la fenêtre et déplier les tranches de niveaux. Ouvrir une recette pour voir les quantités, prix moyens des composants NQ, produit NQ/HQ et marge brute avant frais ; prix manquants indisponibles.
 - Le journal natif du jeu est lu par lots en complément : certaines remontées peuvent être différées.
 - Choisir son monde avant d'estimer la valeur marchande. Les prix proviennent d'Universalis. La moyenne pondérée porte sur 50 ventes au maximum, parmi 99 ventes récentes (7 jours), en privilégiant les lots de 10 à 99 lorsque les données le permettent.
 - Cliquer sur un objet pour comparer les mondes du même centre de données (prix des annonces, moyenne de vente et écart brut vers le monde choisi). Taxes, disponibilité et volume réel des ventes ne sont pas garantis.

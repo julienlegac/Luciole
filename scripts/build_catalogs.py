@@ -67,6 +67,35 @@ def build_duties(ref: str, output: Path, territories=None):
     emit(output, "duties", duties)
 
 
+def recipe_data(recipe_rows, levels):
+    out=[]
+    for r in recipe_rows:
+        ident=number(r.get("#"));item=number(r.get("ItemResult"));typ=number(r.get("CraftType"));qty=number(r.get("AmountResult"))
+        if ident<=0 or not 0<item<500000 or not 0<=typ<=7 or qty<=0:continue
+        ingredients=defaultdict(int)
+        for i in range(8):
+            mat=number(r.get(f"Ingredient[{i}]"));n=number(r.get(f"AmountIngredient[{i}]"))
+            if 0<mat<500000 and n>0:ingredients[mat]+=n
+        if ingredients:out.append([ident,typ+8,levels.get(r.get("RecipeLevelTable"),0),item,qty,yes(r.get("CanHq")),list(ingredients.items())])
+    return out
+
+
+def build_recipes(ref: str, output: Path, recipe_rows=None, english_items=None):
+    recipe_rows=recipe_rows if recipe_rows is not None else rows(ref,"en","Recipe")
+    levels={r["#"]:number(r.get("ClassJobLevel")) for r in rows(ref,"en","RecipeLevelTable")}
+    recipes=recipe_data(recipe_rows,levels)
+    ids={r[3] for r in recipes}|{item for r in recipes for item,_ in r[6]}
+    names={};untradeable=[]
+    for lang in LANGS:
+        data=english_items if lang=="en" and english_items is not None else rows(ref,lang,"Item")
+        names[lang]={r["#"]:r["Name"] for r in data if number(r.get("#")) in ids and r.get("Name")}
+        if lang=="en":untradeable=sorted(number(r["#"]) for r in data if number(r.get("#")) in ids and (yes(r.get("IsUntradable")) or yes(r.get("AlwaysCollectable"))))
+        del data
+    recipes=[r for r in recipes if str(r[3]) in names["en"]]
+    if len(recipes)<1000 or not all(names.values()):raise ValueError("Incomplete recipe catalog")
+    emit(output,"recipes",dict(source=ref,recipes=recipes,names=names,untradeable=untradeable))
+
+
 def build(ref: str, output: Path):
     output.mkdir(parents=True, exist_ok=True)
     territories = rows(ref, "en", "TerritoryType")
@@ -114,12 +143,15 @@ def build(ref: str, output: Path):
         for r in rows(ref,"en",sheet):
             item=number(r.get("Item"))
             if 0<item<500000:jobs_by_item[item].add(18)
-    for r in rows(ref,"en","Recipe"):
+    recipe_rows=rows(ref,"en","Recipe")
+    for r in recipe_rows:
         item=number(r.get("ItemResult"));typ=number(r.get("CraftType"))
         if 0<item<500000 and 0<=typ<=7:jobs_by_item[item].add(typ+8)
     emit(output,"item_jobs",{"source":f"https://github.com/xivapi/ffxiv-datamining/tree/{ref}/csv/en","jobs":{str(i):sorted(j) for i,j in sorted(jobs_by_item.items())}})
-    collectable=sorted({number(r["#"]) for r in rows(ref,"en","Item") if number(r.get("#"))>0 and (yes(r.get("IsCollectable")) or yes(r.get("AlwaysCollectable")))})
+    english_items=rows(ref,"en","Item")
+    collectable=sorted({number(r["#"]) for r in english_items if number(r.get("#"))>0 and (yes(r.get("IsCollectable")) or yes(r.get("AlwaysCollectable")))})
     emit(output,"collectable_ids",collectable)
+    build_recipes(ref,output,recipe_rows,english_items)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

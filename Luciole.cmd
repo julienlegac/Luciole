@@ -12,7 +12,7 @@ for %%P in ("%LUCIOLE_PY%") do set "LUCIOLE_PYW=%%~dpPpythonw.exe"
 if not exist "%LUCIOLE_PYW%" goto :python_missing
 if not exist "%~dp0collector\bin\Deucalion.exe" goto :setup_missing
 if not exist "%~dp0collector\bin\deucalion-1.5.1.dll" goto :setup_missing
-for %%F in (item_jobs actions collectable_ids monsters zones duties game_names_en game_names_fr game_names_de game_names_ja) do if not exist "%~dp0engine\%%F.json.gz" goto :setup_missing
+for %%F in (item_jobs actions collectable_ids monsters zones duties recipes game_names_en game_names_fr game_names_de game_names_ja) do if not exist "%~dp0engine\%%F.json.gz" goto :setup_missing
 "%LUCIOLE_PY%" -c "import tkinter" >nul 2>nul
 if errorlevel 1 goto :python_missing
 dotnet --list-runtimes 2>nul | findstr /C:"Microsoft.NETCore.App 8." >nul
