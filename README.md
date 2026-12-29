@@ -8,17 +8,17 @@ Luciole is Ozzlo's independent Windows overlay for Final Fantasy XIV, with a com
 
 ## Features
 - Live combat statistics by role, companion metrics, raw HPS, player details and local fight history.
-- Top four MVP candidates in each role.
+- All players in each metric ranking, plus a global top-four MVP based on role contribution.
 - Farm session totals, NQ/HQ separation, item job sources, indicative Universalis pricing and same-data-center comparisons.
 - Adjustable overlay, minimized badge, keyboard shortcuts, animated sprites and a cache panel.
 - English on first launch, 100 interface languages and flag selection. Some translations are machine-assisted and not native-speaker reviewed.
 
 ## Download and quick start (Windows x64)
 
-1. Download **Luciole-1.1.0-Windows-x64.zip** from [Releases](https://github.com/julienlegac/Luciole/releases), not the automatically generated source archive.
+1. Download **Luciole-1.2.0-Windows-x64.zip** from [Releases](https://github.com/julienlegac/Luciole/releases), not the automatically generated source archive.
 2. Extract the entire ZIP into its own folder. Install [Python 3.13 x64 with Tkinter](https://www.python.org/downloads/windows/) and [.NET 8 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) if they are missing.
-3. Double-click `Setup.cmd` once. Read the warning, then explicitly confirm if you want to retrieve the public game catalog data and the official Deucalion 1.5.1 DLL. The DLL is verified against the pinned SHA-256. No game is launched during setup.
-4. Double-click `Luciole.cmd` to open the app. You do not need ACT or the .NET SDK for the Windows release.
+3. Double-click **Luciole.exe** (blue logo) next to the App folder. On the first run, it offers to open Setup; the manual setup is in `App/Setup.cmd`. Read the warning, then explicitly confirm if you want to retrieve the public game catalog data and the official Deucalion 1.5.1 DLL. The DLL is verified against the pinned SHA-256. No game is launched during setup.
+4. On subsequent runs open **Luciole.exe** directly. Keep the App folder next to it. `App/Luciole.cmd` remains the fallback launcher. You do not need ACT or the .NET SDK for the Windows release.
 
 If a compatible game client is running and no Deucalion stream exists, the Luciole helper `Deucalion.exe` requests standard Windows UAC consent. Only the helper runs elevated. If declined, restart Luciole to try again. No ACT is required when the helper initializes successfully. Do not disable security protections.
 
@@ -41,7 +41,7 @@ Requirements: [Python 3.13 for Windows](https://www.python.org/downloads/windows
    ```
 
    The game version is pinned to the validated profile; unsupported versions are rejected.
-4. To check local prerequisites without starting Luciole, run `Luciole.cmd --check`. To start Luciole, double-click `Luciole.cmd`.
+4. To check local prerequisites without starting Luciole, run `Luciole.cmd --check`. To create the shortcut from source, run `Setup.cmd --shortcut`, then open the Luciole shortcut.
 
 Catalogs are built locally from pinned public reference CSVs; they are not distributed in this source repository or licensed under its GPL. No game process is contacted during setup or testing.
 
@@ -71,17 +71,17 @@ Luciole est un overlay Windows indépendant pour Final Fantasy XIV qui réunit u
 
 ### Fonctionnalités
 - Statistiques de combat par rôle, compagnons, HPS bruts, fiches et historique local.
-- Top 4 MVP dans chaque rôle.
+- Tous les joueurs dans chaque classement et un top 4 MVP global selon la contribution au rôle.
 - Quantités cumulées, NQ/HQ séparés, métiers possibles, estimations Universalis et comparaison interserveurs dans un centre de données.
 - Fenêtre ajustable, miniature, raccourcis, sprites et gestion du cache.
 - Anglais au premier lancement, 100 langues et drapeaux. Certaines traductions automatiques n'ont pas été relues par un locuteur natif.
 
 ### Téléchargement et installation rapide (Windows x64)
 
-1. Télécharger **Luciole-1.1.0-Windows-x64.zip** depuis les [Releases](https://github.com/julienlegac/Luciole/releases), et non l'archive des sources générée automatiquement.
+1. Télécharger **Luciole-1.2.0-Windows-x64.zip** depuis les [Releases](https://github.com/julienlegac/Luciole/releases), et non l'archive des sources générée automatiquement.
 2. Extraire entièrement le ZIP dans un dossier. Installer [Python 3.13 x64 avec Tkinter](https://www.python.org/downloads/windows/) et le [runtime .NET 8 x64](https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0) s'ils manquent.
-3. Double-cliquer sur `Setup.cmd` une fois. Lire l'avertissement et confirmer explicitement le téléchargement des catalogues publics et de la DLL officielle Deucalion 1.5.1, vérifiée par SHA-256. Aucun jeu n'est lancé durant cette configuration.
-4. Double-cliquer sur `Luciole.cmd` pour ouvrir l'application. ACT et le SDK .NET ne sont pas nécessaires pour le ZIP Windows.
+3. Double-cliquer sur **Luciole.exe** (logo bleu) à côté du dossier App. Au premier lancement, il propose d'ouvrir Setup ; la configuration manuelle est dans `App/Setup.cmd`. Lire l'avertissement et confirmer explicitement le téléchargement des catalogues publics et de la DLL officielle Deucalion 1.5.1, vérifiée par SHA-256. Aucun jeu n'est lancé durant cette configuration.
+4. Aux lancements suivants, ouvrir directement **Luciole.exe**. Garder le dossier App à côté. `App/Luciole.cmd` reste le lanceur de secours. ACT et le SDK .NET ne sont pas nécessaires pour le ZIP Windows.
 
 Si un client compatible est ouvert et qu’aucun flux Deucalion n’est déjà actif, le collecteur Luciole `Deucalion.exe` demande l’autorisation UAC de Windows. Seul le collecteur est élevé. En cas de refus, relancer Luciole pour réessayer. ACT n’est pas requis si l’initialisation réussit. Ne pas désactiver les protections de sécurité.
 
@@ -98,7 +98,7 @@ Installer [Python 3.13](https://www.python.org/downloads/windows/) avec Tkinter 
    ```
 
 3. Récupérer Deucalion 1.5.1 séparément depuis sa [publication officielle](https://github.com/ff14wed/deucalion/releases/tag/1.5.1). Vérifier le SHA-256 indiqué dans la section anglaise avant de déposer la DLL dans `collector/bin/deucalion-1.5.1.dll`. La DLL n'est pas redistribuée ; le Setup.cmd du ZIP Windows la télécharge uniquement après confirmation explicite. La version du jeu est vérifiée.
-4. Vérifier les prérequis sans lancer Luciole avec `Luciole.cmd --check`, puis double-cliquer sur `Luciole.cmd` pour ouvrir l'application.
+4. Vérifier les prérequis sans lancer Luciole avec `Luciole.cmd --check`, puis lancer `Setup.cmd --shortcut` pour créer le raccourci Luciole et l’ouvrir.
 
 Les catalogues sont générés localement à partir des CSV de référence ; ils ne sont pas inclus dans le dépôt et ne relèvent pas de sa licence GPL.
 
@@ -125,3 +125,9 @@ Luciole includes original job-inspired artwork for all 42 classes and jobs, incl
 
 ### Avatars animés
 La nouvelle interface comprend 84 avatars originaux, deux variantes pour chacune des 42 classes et métiers, ainsi qu'une mascotte d'attente. Le choix masculin/féminin se fait dans Paramètres > Général et est mémorisé localement. Les sprites sont chargés individuellement pour maintenir la fluidité. La sélection automatique n'est pas encore activée.
+
+### Combat scoring / Calcul du score de combat
+
+DPS, Tank and Heal rank every observed player by DPS, enemy single-target hits received, and HPS respectively. Effective HPS (eHPS) is used only when all relevant direct heals have sufficient matching HP confirmations. When data is incomplete, the ranking explicitly uses raw HPS; overheal remains unavailable, never guessed. The MVP compares each player with their own role's average: each metric is 100 × square root(player value / same-role average), capped at 150. DPS uses damage alone; tanks use 65% targeted enemy hits and 35% DPS; healers use 80% healing and 20% DPS. A single-player support role has a neutral ceiling of 100 adjusted by its share of the team's primary metric. The final score is divided by (1 + 0.1 × KOs). A ~ on a healer score means healing was measured raw, not as confirmed effective healing. It is a relative contribution indicator, not an absolute skill or mitigation rating. The top four are global. Duty sessions accumulate across pulls and internal zoning; leaving the duty closes the session. Only identities observed in the current live duty are retained.
+
+DPS, Tank et Heal classent tous les joueurs observés par DPS, coups ennemis monocibles reçus et HPS. Les HPS utiles (eHPS) ne sont utilisés que si les soins concernés disposent de confirmations de PV suffisantes. Sinon le classement indique les HPS bruts et l'overheal reste indisponible. Le MVP compare chaque joueur à la moyenne de son rôle : chaque métrique vaut 100 × racine carrée(valeur du joueur / moyenne du rôle), plafonnée à 150. Le DPS utilise les dégâts seuls ; le tank 65 % de coups ciblés et 35 % de DPS ; le heal 80 % de soins et 20 % de DPS. Un support seul dans son rôle a un plafond neutre de 100 ajusté selon sa part de la métrique principale du groupe. Le score final est divisé par (1 + 0,1 × K.O.). Un ~ sur un score heal indique des soins bruts plutôt que des soins utiles confirmés. Il mesure une contribution relative et non un niveau absolu ni la mitigation. Le top 4 est global. Le donjon cumule les combats et les transitions internes ; sa sortie clôture la session. Seules les identités observées pendant le donjon en cours sont conservées.

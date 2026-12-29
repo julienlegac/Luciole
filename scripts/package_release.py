@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import tempfile
 from pathlib import Path
 import subprocess
 import zipfile
@@ -11,6 +13,28 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BINARIES = ("Deucalion.exe", "Deucalion.dll",
             "Deucalion.deps.json", "Deucalion.runtimeconfig.json")
+def build_launcher(output: Path, root: Path = ROOT):
+    """Compile the transparent, non-elevated launcher with the embedded logo."""
+    compiler=Path(os.environ.get("WINDIR",r"C:\Windows"))/"Microsoft.NET"/"Framework64"/"v4.0.30319"/"csc.exe"
+    if not compiler.is_file():
+        raise SystemExit("Windows .NET Framework C# compiler required to build the launcher.")
+    subprocess.run([str(compiler),"/nologo","/target:winexe","/platform:x64",
+                    "/reference:System.Windows.Forms.dll",f"/win32icon:{root/'collector'/'Luciole-blue.ico'}",
+                    f"/out:{output}",str(root/"scripts"/"Launcher.cs")],check=True)
+    if not output.read_bytes().startswith(b"MZ"):
+        raise ValueError("Invalid launcher executable")
+
+
+def pack_layout(output: Path, name: str, paths, collector: Path, launcher: Path, root: Path = ROOT):
+    """One visible launcher plus one App folder. No machine-specific .lnk."""
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=8) as archive:
+        archive.write(launcher,f"{name}/Luciole.exe")
+        for path in paths:
+            archive.write(root/path,f"{name}/App/{path}")
+        for filename in BINARIES:
+            archive.write(collector/filename,f"{name}/App/collector/bin/{filename}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collector", type=Path, default=ROOT / "collector" / "bin")
@@ -32,11 +56,10 @@ def main():
             raise SystemExit(f"Collector output missing: {filename}")
     if not (args.collector / BINARIES[0]).read_bytes().startswith(b"MZ"):
         raise SystemExit("Collector is not a Windows executable.")
-    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=8) as archive:
-        for path in paths:
-            archive.write(ROOT/path,f"{name}/{path}")
-        for filename in BINARIES:
-            archive.write(args.collector/filename,f"{name}/collector/bin/{filename}")
+    with tempfile.TemporaryDirectory(prefix="Luciole-launcher-") as tmp:
+        launcher=Path(tmp)/"Luciole.exe"
+        build_launcher(launcher)
+        pack_layout(output,name,paths,args.collector,launcher)
     checksum=hashlib.sha256(output.read_bytes()).hexdigest()
     output.with_suffix(".zip.sha256").write_text(f"{checksum}  {output.name}\n",encoding="ascii")
     print(f"{output}: {output.stat().st_size} bytes, SHA-256 {checksum}")

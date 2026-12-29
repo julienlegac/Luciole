@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 - combat rankings and portable launcher
+
+- Accumulate combat stats and current-session player identities throughout a registered duty, including internal zone transitions; ordinary outdoor encounters remain separate.
+- DPS, Tank and Heal views rank every observed player by the selected metric.
+- Global top-four MVP with role-relative normalization, 65/35 tank and 80/20 healer contribution weights, a capped curve and KO penalty.
+- Show effective healing and overheal only when HP confirmations support the calculation; raw-HPS fallback is explicitly provisional.
+- Keep the completed session's zone in its MVP recap.
+- Windows ZIP now exposes one branded portable launcher and an App folder. First-run setup remains explicit. Source setup can generate the local logo shortcut.
+- No changes to the collector access method, game-version checks, existing settings or saved history.
+
 ## 1.1.0 - visual redesign
 
 - Refreshed anthracite and gold interface, improved spacing and adaptive compact layout.

@@ -11,11 +11,11 @@ Luciole is an external third-party tool. Square Enix does not authorize the use 
 Official notice: https://fr.finalfantasyxiv.com/lodestone/topics/detail/db4c60cfe917201c4cf8c03e82102503ae5d3b34
 
 GETTING STARTED
-- Windows release ZIP: extract all files, install Python and .NET Runtime if needed, run Setup.cmd once, then Luciole.cmd. Setup obtains public catalogs and verifies the official Deucalion DLL after your explicit confirmation. On launch, if no compatible Deucalion stream exists, the Luciole helper Deucalion.exe requests standard Windows UAC consent; accept only if you intend to use the third-party tool. The overlay stays unprivileged.
+- Windows release ZIP: extract all files, install Python and .NET Runtime if needed, double-click Luciole.exe with the blue icon, next to the App folder. It offers Setup on first run; keep App next to the launcher. Setup obtains public catalogs and verifies the official Deucalion DLL after your explicit confirmation. On launch, if no compatible Deucalion stream exists, the Luciole helper Deucalion.exe requests standard Windows UAC consent; accept only if you intend to use the third-party tool. The overlay stays unprivileged.
 - Requires Windows, Python 3.13 and .NET 8.
   Python 3.13 (Windows 64-bit installer): https://www.python.org/downloads/windows/
   .NET 8 Runtime (Windows x64, .NET Runtime section): https://dotnet.microsoft.com/en-us/download/dotnet/8.0
-- Follow the source setup instructions in README.md, then double-click Luciole.cmd. ACT is not required.
+- Follow the source setup instructions in README.md, then run Setup.cmd --shortcut and open the Luciole shortcut. ACT is not required.
 - The portable launcher locates Python 3.13 automatically; use Luciole.cmd --check for a local prerequisite check.
 - The engine folder contains the decoder, game profile and compressed catalogs.
 - The collector folder contains the loader source, icons and third-party licenses. Deucalion 1.5.1 is obtained separately from upstream; binaries are not included in the repository.
@@ -34,7 +34,8 @@ COMBAT
 - DPS: damage per second, total damage, critical/direct hits and KOs.
 - Tank: targeted hits, damage taken, damage taken per second, DPS and KOs.
 - Healer: raw HPS, total healing, DPS and KOs. Overheal is unavailable when reliable HP data is missing.
-- MVP shows up to four participants per role.
+- DPS, Tank, and Heal rankings include all players. The global MVP shows up to four participants, using normalized role-specific weighting: DPS 100% damage, tank 65% targeted hits and 35% DPS, heal 80% effective healing when confirmed and 20% DPS. All scores penalize KOs; ~ indicates raw-healing fallback. See README.md for the formula.
+- Duty sessions retain the entire run across pulls and internal zoning; only live session identities are retained.
 - Combat history and player details show recorded statistics and abilities.
 - Counting starts without changing zones. Player identity, job and territory are confirmed only from current-session events, never from old identity caches. If information is incomplete, change zones to fully initialize it.
 
@@ -96,11 +97,11 @@ Luciole est un outil externe tiers. Square Enix n'autorise pas les outils tiers 
 Avis officiel : https://fr.finalfantasyxiv.com/lodestone/topics/detail/db4c60cfe917201c4cf8c03e82102503ae5d3b34
 
 PRISE EN MAIN
-- ZIP Windows : extraire tous les fichiers, installer Python et le runtime .NET si nécessaire, lancer Setup.cmd une fois puis Luciole.cmd. Setup récupère les catalogues publics et vérifie la DLL officielle Deucalion après confirmation explicite. Au lancement, si aucun flux Deucalion compatible n’existe, le collecteur Luciole Deucalion.exe demande l’autorisation UAC de Windows ; accepter uniquement si vous souhaitez utiliser cet outil tiers. L’overlay reste sans élévation.
+- ZIP Windows : extraire tous les fichiers, installer Python et le runtime .NET si nécessaire, double-cliquer sur Luciole.exe avec son icône bleue à côté du dossier App. Il propose Setup au premier lancement ; garder App à côté du lanceur. Setup récupère les catalogues publics et vérifie la DLL officielle Deucalion après confirmation explicite. Au lancement, si aucun flux Deucalion compatible n’existe, le collecteur Luciole Deucalion.exe demande l’autorisation UAC de Windows ; accepter uniquement si vous souhaitez utiliser cet outil tiers. L’overlay reste sans élévation.
 - Nécessite Windows, Python 3.13 et .NET 8.
   Python 3.13 (installateur Windows 64 bits) : https://www.python.org/downloads/windows/
   .NET 8 Runtime (Windows x64, section .NET Runtime) : https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0
-- Suivre l'installation depuis les sources dans README.md, puis double-cliquer sur Luciole.cmd. ACT n'est pas nécessaire.
+- Suivre l'installation depuis les sources dans README.md, puis lancer Setup.cmd --shortcut et ouvrir le raccourci Luciole. ACT n'est pas nécessaire.
 - Le lanceur portable recherche Python 3.13 automatiquement ; Luciole.cmd --check vérifie les prérequis locaux.
 - Le dossier engine contient le moteur de décodage, le profil du jeu et les catalogues compressés.
 - Le dossier collector contient les sources du chargeur, les icônes et les licences tierces. Deucalion 1.5.1 est récupéré séparément depuis le projet d'origine ; les binaires ne sont pas inclus dans le dépôt.
@@ -119,7 +120,8 @@ COMBAT
 - DPS : dégâts par seconde, dégâts totaux, coups critiques/directs et KO.
 - Tank : coups ciblés, dégâts reçus, dégâts reçus par seconde, DPS et KO.
 - Healer : HPS bruts, soins totaux, DPS et KO. L'overheal est indisponible lorsque les données de PV fiables manquent.
-- Le podium MVP affiche jusqu'à quatre participants par rôle.
+- Les classements DPS, Tank et Heal incluent tous les joueurs. Le MVP global affiche jusqu'à quatre participants avec pondération normalisée par rôle : DPS 100 % dégâts, tank 65 % coups ciblés et 35 % DPS, heal 80 % soins utiles si confirmés et 20 % DPS. Les K.O. pénalisent tous les scores ; ~ indique le recours aux soins bruts. Voir README.md pour la formule.
+- Les sessions en donjon cumulent les combats et transitions internes ; seules les identités de la session en cours sont conservées.
 - L'historique des combats et les fiches des joueurs présentent les statistiques et compétences enregistrées.
 - Le comptage commence sans changement de zone. L'identité, le métier et la zone sont confirmés uniquement à partir des événements de la session actuelle, jamais d'anciens caches d'identité. Si les données restent partielles, changer de zone pour terminer l'initialisation.
 

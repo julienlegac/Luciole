@@ -6,11 +6,13 @@ import json
 import hashlib
 import sys
 import tempfile
+import zipfile
 import unittest
 from unittest.mock import patch, mock_open
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import setup_release as setup
+import package_release as package
 
 class ReleaseSetupTests(unittest.TestCase):
     def test_invalid_catalogs(self):
@@ -24,6 +26,36 @@ class ReleaseSetupTests(unittest.TestCase):
             self.assertTrue(setup.valid_catalogs(root))
             (root/"actions.json.gz").write_bytes(b"bad")
             self.assertFalse(setup.valid_catalogs(root))
+
+    def test_shortcut_uses_local_launcher_and_icon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"Luciole.cmd").touch()
+            (root/"collector").mkdir();(root/"collector"/"Luciole-blue.ico").touch()
+            with patch.object(setup.subprocess,"run") as call:
+                self.assertEqual(setup.create_shortcut(root),root/"Luciole.lnk")
+            args=call.call_args.args[0]
+            self.assertIn("Luciole.cmd",args[-1])
+            self.assertIn("Luciole-blue.ico",args[-1])
+            self.assertIn("$link.Arguments=''",args[-1])
+            self.assertNotIn("RunAs",args[-1])
+            self.assertNotIn("Bypass",args[-1])
+            self.assertEqual(call.call_args.kwargs["env"]["LUCIOLE_SHORTCUT_ROOT"],str(root.resolve()))
+
+    def test_package_has_single_visible_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"Luciole.cmd").touch();(root/"Setup.cmd").touch()
+            collector=root/"collector";collector.mkdir()
+            for filename in package.BINARIES:(collector/filename).touch()
+            launcher=root/"Luciole.exe";launcher.write_bytes(b"MZ fixture")
+            output=root/"preview.zip"
+            package.pack_layout(output,"Release",["Luciole.cmd","Setup.cmd"],collector,launcher,root)
+            with zipfile.ZipFile(output) as archive:
+                names=archive.namelist()
+                self.assertEqual({name.split("/")[1] for name in names},{"App","Luciole.exe"})
+                self.assertIn("Release/App/Luciole.cmd",names)
+                self.assertIn("Release/App/Setup.cmd",names)
+                self.assertIn("Release/App/collector/bin/Deucalion.exe",names)
+                self.assertFalse(any(name.endswith(".lnk") for name in names))
 
     def test_checksum_rejects_bad_download(self):
         with tempfile.TemporaryDirectory() as tmp:

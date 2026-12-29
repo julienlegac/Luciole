@@ -54,9 +54,23 @@ def emit(output: Path, name: str, value):
     temp.replace(path)
     print(f"{name}: {len(value)}", flush=True)
 
+def build_duties(ref: str, output: Path, territories=None):
+    """Public territory -> duty ID catalog; only non-PvP registered content."""
+    territories = territories if territories is not None else rows(ref, "en", "TerritoryType")
+    content = {r["#"]:r for r in rows(ref, "en", "ContentFinderCondition")}
+    duties = {}
+    for r in territories:
+        key = r.get("ContentFinderCondition")
+        duty = content.get(key, {})
+        if number(key)>0 and number(duty.get("ContentType"))>0 and not yes(duty.get("PvP")):
+            duties[r["#"]] = number(key)
+    emit(output, "duties", duties)
+
+
 def build(ref: str, output: Path):
     output.mkdir(parents=True, exist_ok=True)
     territories = rows(ref, "en", "TerritoryType")
+    build_duties(ref, output, territories)
     english_actions = rows(ref, "en", "Action")
     en_action_names = lookup(english_actions, "Name")
     classjobs = rows(ref, "en", "ClassJob")

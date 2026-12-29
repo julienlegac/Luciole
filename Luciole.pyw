@@ -17,6 +17,59 @@ def role(job): return "TANK" if job in TANKS else "HEAL" if job in HEALS else "D
 def hx(x): return int(x or "0",16)
 def player(x): return len(x)==8 and x.startswith("1")
 def timestamp(x): return dt.datetime.fromisoformat(x).timestamp()
+@functools.lru_cache(maxsize=1)
+def duty_catalog():
+    try:
+        with gzip.open(Path(__file__).with_name("engine")/"duties.json.gz","rt",encoding="utf-8") as f:
+            return {int(k):int(v) for k,v in json.load(f).items() if int(v)>0}
+    except (OSError,ValueError,TypeError):return {}
+def all_players(ranks):
+    return [v for r in ("DPS","TANK","HEAL") for v in ranks[r]]
+def heal_metric(rows):
+    # Compare like with like, never compare raw healing with effective healing.
+    return "ehps" if all(v["heal"]==0 or v.get("ehps") is not None for v in rows) else "hps"
+def role_ranking(ranks,category):
+    rows=all_players(ranks)
+    metric={"DPS":"dps","TANK":"single","HEAL":heal_metric(rows)}[category]
+    return sorted(rows,key=lambda v:(-(v.get(metric) or 0),v["deaths"],-v["dps"],v["name"]))
+def mvp_ranking(ranks):
+    rows=[v for v in all_players(ranks) if v.get("job") in JOBS.values() and v["job"]!="?"]
+    metrics={"DPS":"dps","TANK":"single","HEAL":heal_metric(rows)}
+    # Compare each role to its own mean instead of subtracting support
+    # damage from DPS. A square-root curve moderates outliers. The score is
+    # a relative indicator, not an absolute rating of player skill.
+    peers={r:[v for v in rows if v["role"]==r] for r in metrics}
+    def relative(v,key):
+        group=peers[v["role"]]
+        total=sum(x.get(key) or 0 for x in group)
+        return min(1.5,math.sqrt(max(0,(v.get(key) or 0)*len(group)/total))) if total else None
+    out=[]
+    for v in rows:
+        r=v["role"];metric=metrics[r]
+        primary=relative(v,metric);secondary=relative(v,"dps")
+        if primary is None:continue
+        if r=="DPS":combined=primary
+        else:
+            # Off-tanks and healers also contribute damage. Never fabricate
+            # mitigation or effective healing when the data is absent.
+            weight=.65 if r=="TANK" else .80
+            combined=weight*primary+(1-weight)*secondary if secondary is not None else primary
+        if combined<=0:continue
+        # A true solo-role player gets at most the neutral reference, and
+        # is credited only for observed performance.
+        if len(peers[r])==1:
+            role_total=sum(x.get(metric) or 0 for x in peers[r])
+            team_total=sum(x.get(metric) or 0 for x in rows)
+            if r in ("TANK","HEAL") and team_total>0:
+                combined*=math.sqrt(role_total/team_total)
+            combined=min(1.,combined)
+        score=100*combined/(1+.1*v["deaths"])
+        out.append(dict(v,mvp_score=score,mvp_metric=metric))
+    return sorted(out,key=lambda v:(-v["mvp_score"],v["deaths"],v["name"]))[:4]
+def heal_values(s,duration):
+    if s["heal"]<=0:return None,None
+    if s["heal_checked"]!=s["heal"]:return None,None
+    return s["effective_heal"]/duration,100*(s["heal"]-s["effective_heal"])/s["heal"]
 def amount(x):
     v=hx(x)
     return (v>>16)+((v&255)*65536 if v&0x4000 else 0)
@@ -508,6 +561,8 @@ class Session:
     full_start: float=0
     full_last: float=0
     history_dirty: bool=False
+    duty_id: int=0
+    zone_segment: int=0
     @property
     def eligible(self): return bool(self.party and self.hostile)
 
@@ -547,9 +602,9 @@ class Session:
         for key in self.party:
             s=stats[key]
             if key not in self.names:continue
-            j=self.jobs.get(key,0); r=role(j)
+            j=self.jobs.get(key,0); r=role(j);ehps,overheal=heal_values(s,duration)
             result[r].append(dict(key=key,name=self.names[key],job=JOBS.get(j,"?"),role=r,
-                dps=s["damage"]/duration,hps=s["heal"]/duration,ehps=None,overheal=None,
+                dps=s["damage"]/duration,hps=s["heal"]/duration,ehps=ehps,overheal=overheal,
                 dtps=s["taken"]/duration,crit_pct=100*s["crit"]/s["hits"] if s["hits"] else None,
                 direct_pct=100*s["direct"]/s["hits"] if s["hits"] else None,
                 deaths=s["deaths"],taken=s["taken"],single=s["single"],damage=s["damage"],heal=s["heal"],received_heal=s["received_heal"]))
@@ -648,15 +703,16 @@ class HistoryStore:
         self.db.execute("CREATE INDEX IF NOT EXISTS battles_started ON battles(started DESC)");self.db.commit()
     def save(self,session):
         if not session or not session.full_stats or not session.history_dirty:return
-        duration=max(1,session.full_last-session.full_start)
+        duration=session.duration() if session.duty_id else max(1,session.full_last-session.full_start)
         actors=[]
         for key,v in session.full_stats.items():
             meta=session.full_meta.get(key,{"name":key,"type":"npc","job":"","owner":""})
+            ehps,overheal=heal_values(v,duration)
             actors.append(dict(id=key,**meta,dps=v["damage"]/duration,hps=v["heal"]/duration,
                 damage=v["damage"],heal=v["heal"],taken=v["taken"],received_heal=v["received_heal"],
                 deaths=v["deaths"],crit=100*v["crit"]/v["hits"] if v["hits"] else 0,
                 direct_pct=100*v["direct"]/v["hits"] if v["hits"] else None,
-                dtps=v["taken"]/duration,single=v["single"],overheal=None,ehps=None,
+                dtps=v["taken"]/duration,single=v["single"],overheal=overheal,ehps=ehps,
                 skills=[dict(id=label if isinstance(label,int) else None,name=translated_game_name("en","actions",label) if isinstance(label,int) else label,damage=c["damage"],heal=c["heal"],hits=c["hits"]) for label,c in session.full_skills.get(key,{}).items()]))
         data=dict(id=session.history_id,started=session.full_start,zone=session.zone,zone_id=session.zone_id,duration=duration,actors=actors)
         try:
@@ -690,7 +746,7 @@ class Reader:
     def __init__(self,offline=False,standalone=False):
         self.offline=offline;self.standalone=standalone and not offline;self.bootstrap_attempted=False;self.bootstrap=None;self.bootstrap_until=0;self.bootstrap_reported=False;self.collector_log=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"Luciole.collector.log";self.live=None;self.model=None
         self.current=None;self.last_combat=None;self.latest_victory=None;self.avatar=AvatarState();self.history=HistoryStore(offline);self.history_next=0
-        self.zones=LAB.zone_names();self.next_try=0;self.status="connecting"
+        self.zones=LAB.zone_names();self.duties=duty_catalog();self.next_try=0;self.status="connecting"
         self.initialized=False;self.targeted=set();self.targeted_order=collections.deque()
         self.frames=0;self.unknown=0;self.invalid=0
         self.gather_queue=collections.deque(maxlen=4096)
@@ -718,7 +774,7 @@ class Reader:
         self.remember(time.time())
         self.model=LAB.Combat(actions=actions)
         self.current=None;self.latest_victory=None;self.avatar=AvatarState();self.initialized=False;self.targeted.clear();self.targeted_order.clear();self.enemies=set();self.finished=False
-        self.identity_confirmed=False;self.job_confirmed=False;self.pending_zone=None
+        self.identity_confirmed=False;self.job_confirmed=False;self.pending_zone=None;self.pending_heals={};self.hp_dirty=set()
     def confirm_self(self,actor,job,t,name=None):
         key=LAB.actor_id(actor)
         if not 0x10000000<=actor<0x20000000:return
@@ -815,7 +871,7 @@ class Reader:
         old=self.current
         self.remember(t)
         self.current=Session(old.zone_id,old.zone,t,local_id=old.local_id,names=dict(old.names),jobs=dict(old.jobs),owners=dict(old.owners),pet_names=dict(old.pet_names),pet_types=dict(old.pet_types))
-        self.targeted.clear();self.targeted_order.clear();self.enemies.clear();self.finished=False;self.latest_victory=None
+        self.targeted.clear();self.targeted_order.clear();self.enemies.clear();self.finished=False;self.latest_victory=None;self.pending_heals.clear()
     def sync(self,actor):
         if self.current is None:return
         k=LAB.actor_id(actor)
@@ -835,18 +891,22 @@ class Reader:
         if actor in self.model.names:return self.model.names[actor]
         if self.identity_confirmed and actor==self.model.local_actor:return "Vous (nom en attente)"
         return self.model.name(actor)
+    def history_key(self,actor):
+        key=LAB.actor_id(actor)
+        ss=self.current
+        return f"{key}@{ss.zone_segment}" if ss and ss.zone_segment and not player(key) else key
     def history_meta(self,actor):
         ss=self.current
         if not ss:return
-        k=LAB.actor_id(actor)
+        raw=LAB.actor_id(actor);k=self.history_key(actor)
         name=self.live_actor_name(actor)
-        owner=ss.owners.get(k,"")
-        typ="companion" if owner else "player" if player(k) else "monster"
+        owner=ss.owners.get(raw,"")
+        typ="companion" if owner else "player" if player(raw) else "monster"
         ss.full_meta[k]=dict(name=name,type=typ,job=JOBS.get(self.model.job(actor),"") if typ=="player" else "",owner=ss.names.get(owner,owner),npc_id=self.model.npc_ids.get(actor) if typ=="monster" else None)
         if k in ss.full_stats:ss.history_dirty=True
     def history_effect(self,e):
         ss=self.current;t=e.t/1000
-        src=LAB.actor_id(e.source);dst=LAB.actor_id(e.target)
+        src=self.history_key(e.source);dst=self.history_key(e.target)
         if not ss.full_start:ss.full_start=t
         ss.full_last=max(t,ss.full_last);ss.history_dirty=True
         self.history_meta(e.source);self.history_meta(e.target)
@@ -858,8 +918,8 @@ class Reader:
         skill=ss.full_skills[src][e.action]
         skill[e.kind]+=e.amount;skill["hits"]+=1
     def start_live_session(self,t,zone=None):
-        self.current=Session(str(zone) if zone is not None else "unknown",self.zones.get(zone,f"Zone #{zone}") if zone is not None else "Zone inconnue",t)
-        self.initialized=True;self.latest_victory=None;self.targeted.clear();self.targeted_order.clear();self.enemies.clear();self.finished=False
+        self.current=Session(str(zone) if zone is not None else "unknown",self.zones.get(zone,f"Zone #{zone}") if zone is not None else "Zone inconnue",t,duty_id=self.duties.get(zone,0))
+        self.initialized=True;self.latest_victory=None;self.targeted.clear();self.targeted_order.clear();self.enemies.clear();self.finished=False;self.pending_heals.clear();self.hp_dirty.clear()
     def refresh_local(self,actor,job,t,name=None):
         key=LAB.actor_id(actor)
         if self.avatar.local and self.avatar.local!=key:
@@ -868,7 +928,7 @@ class Reader:
             self.avatar=AvatarState()
         elif self.avatar.local==key and self.avatar.job in JOBS and job in JOBS and self.avatar.job!=job and self.current and self.current.hostile:
             # Finalize the prior encounter before applying the new job to its metadata.
-            self.new_combat(t)
+            if not self.current.duty_id:self.new_combat(t)
         self.avatar.local=key
         if name is not None:self.avatar.name=name
         if job in JOBS:self.avatar.job=job
@@ -924,17 +984,55 @@ class Reader:
                 self.pending_zone=None
                 model.zone=e.territory
                 if self.current:
-                    self.current.zone_id=str(e.territory);self.current.zone=self.zones.get(e.territory,f"Zone #{e.territory}")
+                    self.current.zone_id=str(e.territory);self.current.zone=self.zones.get(e.territory,f"Zone #{e.territory}");self.current.duty_id=self.duties.get(e.territory,0)
                 if e.actor and not self.identity_confirmed:self.confirm_self(e.actor,model.actor_jobs.get(e.actor),t)
                 return
             self.pending_zone=(e.territory,t) if e.phase=="prepare" else None
+            ss=self.current
+            same_duty=bool(ss and ss.duty_id and ss.duty_id==self.duties.get(e.territory) and
+                           (not e.actor or not model.local_actor or e.actor==model.local_actor))
+            if same_duty:
+                model.add(e,preserve_players=True)
+                ss.zone_id=str(e.territory);ss.zone=self.zones.get(e.territory,f"Zone #{e.territory}")
+                ss.zone_segment+=1
+                ss.owners.clear();ss.pet_names.clear();ss.pet_types.clear()
+                self.targeted.clear();self.targeted_order.clear();self.enemies.clear()
+                self.pending_heals.clear();self.hp_dirty.clear();self.finished=False
+                return
+            # A matching local actor may retain its fresh identity across a real
+            # transition. Other player identities are re-observed in the new duty.
+            same_local=bool(e.actor and self.identity_confirmed and e.actor==model.local_actor
+                            and e.actor in model.names and e.actor not in model.cached)
+            local_name=model.names.get(e.actor) if same_local else None
+            local_job=model.actor_jobs.get(e.actor) if same_local and self.job_confirmed else None
             self.remember(t);model.add(e)
             self.start_live_session(t,e.territory)
             self.avatar=AvatarState();self.identity_confirmed=False;self.job_confirmed=False
             if e.actor:
-                self.avatar.local=LAB.actor_id(e.actor);self.current.local_id=self.avatar.local
-                self.identity_confirmed=True
+                if local_name:self.confirm_self(e.actor,local_job,t,local_name);self.sync(e.actor)
+                else:
+                    self.avatar.local=LAB.actor_id(e.actor);self.current.local_id=self.avatar.local
+                    self.identity_confirmed=True
             return
+        # A matched result can confirm a single isolated direct heal.
+        if isinstance(e,LAB.State):
+            pending=self.pending_heals.pop(e.actor,None)
+            if pending:
+                ss,heal,before=pending
+                maximum=e.maxhp or before.maxhp
+                if (ss is self.current and e.sequence==heal.sequence and 0<=e.t-heal.t<=2000
+                    and maximum==before.maxhp and e.hp==min(maximum,before.hp+heal.amount)):
+                    useful=e.hp-before.hp
+                    k=LAB.actor_id(heal.source);ht=heal.t/1000
+                    ss.add(ht,k,"heal_checked",heal.amount);ss.add(ht,k,"effective_heal",useful)
+                    ss.full_stats[k]["heal_checked"]+=heal.amount;ss.full_stats[k]["effective_heal"]+=useful
+                    ss.history_dirty=True
+            self.hp_dirty.discard(e.actor)
+        # Any competing effect invalidates attribution; don't guess a prior HP.
+        if isinstance(e,LAB.Effect):
+            prior=model.states.get(e.target)
+            clean=e.target not in self.hp_dirty and e.target not in self.pending_heals
+            self.pending_heals.pop(e.target,None);self.hp_dirty.add(e.target)
         model.add(e)
         # The territory and identity are metadata, not prerequisites for recording effects.
         # Unknown values stay unknown; do not infer a local player from unrelated actors.
@@ -952,7 +1050,7 @@ class Reader:
                     self.sync(e.owner)
                 else:
                     self.current.owners.pop(key,None);self.current.pet_names.pop(key,None);self.current.pet_types.pop(key,None)
-                if key in self.current.full_stats:self.history_meta(e.actor)
+                if self.history_key(e.actor) in self.current.full_stats:self.history_meta(e.actor)
             return
         if isinstance(e,LAB.State):
             if (self.identity_confirmed and LAB.actor_id(e.actor)==self.avatar.local) or e.actor==model.local_actor:
@@ -980,7 +1078,13 @@ class Reader:
             # Do not replace a finished ranking with an out-of-combat heal.
             if ss.hostile and (self.finished or t-ss.last>20):
                 if e.kind!="damage":return
-                self.new_combat(t);ss=self.current
+                if not ss.duty_id:self.new_combat(t);ss=self.current
+                else:
+                    self.finished=False;self.enemies.clear()
+                    if ss.victory:ss.victory=0;self.latest_victory=None
+                    self.targeted.clear();self.targeted_order.clear()
+            if e.kind=="heal" and is_src and clean and prior and prior.maxhp and 0<=e.t-prior.t<=2000:
+                self.pending_heals[e.target]=(ss,e,prior)
             if e.kind=="damage":
                 if is_src or pet_src:
                     if not (is_dst or pet_dst):self.enemies.add(e.target)
@@ -1024,9 +1128,9 @@ class Reader:
             if e.actor in self.enemies:
                 self.enemies.discard(e.actor)
                 if not self.enemies:self.finished=True
-            key=LAB.actor_id(e.actor)
-            if key in ss.full_stats or player(key) and ss.full_stats:
-                self.history_meta(e.actor);ss.full_stats[key]["deaths"]+=1;ss.full_last=max(ss.full_last,t);ss.history_dirty=True
+            key=LAB.actor_id(e.actor);hist_key=self.history_key(e.actor)
+            if hist_key in ss.full_stats or player(key) and ss.full_stats:
+                self.history_meta(e.actor);ss.full_stats[hist_key]["deaths"]+=1;ss.full_last=max(ss.full_last,t);ss.history_dirty=True
             if player(key):
                 ss.party.add(key);self.sync(e.actor);ss.hostile.append(t);ss.add(t,key,"deaths",1)
             if key in ss.owners:
@@ -1980,15 +2084,16 @@ class Overlay:
             return (f"{self.t('stat_damage')} {b(v['damage'])} | {ko}",
                     f"{self.t('stat_crit')} {pct(v.get('crit_pct'))} | {self.t('stat_direct')} {pct(v.get('direct_pct'))}")
         if r=="HEAL":
+            oh=self.t("stat_oh_unknown") if v.get("overheal") is None else f"Overheal {v['overheal']:.0f}%"
             return (f"{self.t('stat_heal')} {b(v['heal'])} | {ko}",
-                    f"{b(v['dps'])} DPS | {self.t('stat_oh_unknown')}")
+                    f"{b(v['dps'])} DPS | {oh}")
         if r=="TANK":
             return (f"{self.t('stat_taken')} {b(v['taken'])} | {b(v.get('dtps'))} DTPS",
                     f"{b(v['dps'])} DPS | {ko}")
         return (f"{self.t('stat_taken')} {b(v['taken'])} | {ko}",self.actor_label(v.get("owner","")))
-    def role_primary(self,r,v):
+    def role_primary(self,r,v,heal_key="hps"):
         if r=="DPS":return f"{self.brief_stat(v['dps'])} DPS"
-        if r=="HEAL":return f"{self.brief_stat(v['hps'])} HPS"
+        if r=="HEAL":return f"{self.brief_stat(v.get(heal_key) or 0)} {'eHPS' if heal_key=='ehps' else 'HPS'}"
         if r=="TANK":return f"{v['single']} {self.t('stat_targets')}"
         return f"{self.brief_stat(v['dps'])} / {self.brief_stat(v['hps'])}"
     def section(self,r,rows,limit,x,y,w,row_h,header_h,compact,offset=None,draw_bar=True):
@@ -2002,18 +2107,19 @@ class Overlay:
         self.text(x+7+icon_offset,y+header_h/2,caption,color,9 if compact else 10,True)
         self.text(x+w-7,y+header_h/2,f"{offset+1}-{min(len(rows),offset+limit)}/{len(rows)}" if limit else f"0/{len(rows)}",self.MUTED,8,False,"e")
         y+=header_h+2;row_top=y
-        metric=lambda v:v["dps"] if r in ("DPS","COMP") else v["single"] if r=="TANK" else v["hps"]
+        heal_key=heal_metric(rows) if r=="HEAL" else "hps"
+        metric=lambda v:v["dps"] if r in ("DPS","COMP") else v["single"] if r=="TANK" else (v.get(heal_key) or 0)
         mx=max([1]+[metric(v) for v in rows])
         for i,v in enumerate(rows[offset:offset+limit],offset+1):
             value=metric(v);c.create_rectangle(x,y+1,x+w,y+row_h-2,fill="#191a20",outline="")
             c.create_rectangle(x,y+row_h-5,x+w*value/mx,y+row_h-3,fill=color,outline="")
             cy=y+10
             self.text(x+5,cy,f"{i:02}",self.MUTED,8,True)
-            if r!="COMP":self.job_badge(v["job"],x+24,y+1,color,18)
+            if r!="COMP":self.job_badge(v["job"],x+24,y+1,COLORS[v["role"]],18)
             else:self.text(x+24,cy,v["job"],color,8,True)
             label_x=x+77 if r=="COMP" else x+47
             from tkinter import font
-            primary=self.role_primary(r,v)
+            primary=self.role_primary(r,v,heal_key)
             size=9 if compact else 10
             pw=font.Font(root=self.root,family="Segoe UI",size=size,weight="bold").measure(primary)
             self.text(label_x,cy,self.fit(self.actor_label(v["name"]),max(18,w-(label_x-x)-pw-16),size,True),size=size,bold=True)
@@ -2326,7 +2432,7 @@ class Overlay:
         reason={1:"wait_damage",2:"wait_tank",3:"wait_heal",4:"wait_companion"}.get(self.mode,"wait_battle")
         if not session or not session.hostile:return reason
         if self.mode==4 and not session.pet_events:return reason
-        if self.mode in (1,2,3) and not session.ranked()[("DPS","TANK","HEAL")[self.mode-1]]:return reason
+        if self.mode in (1,2,3) and not all_players(session.ranked()):return reason
         return None
 
     def display_size(self):
@@ -2435,7 +2541,7 @@ class Overlay:
         else:
             zone_label=self.zone_label(s.zone_id,s.zone)
             current=self.reader.current
-            if current is not None and current is not s and current.zone_id!="unknown" and current.zone_id!=s.zone_id:
+            if mode!="MVP" and current is not None and current is not s and current.zone_id!="unknown" and current.zone_id!=s.zone_id:
                 zone_label=self.zone_label(current.zone_id,current.zone)
             self.text(label_x,102 if compact else 107,self.fit(zone_label,w-label_x-12,11 if compact else 13,True),size=11 if compact else 13,bold=True)
             self.text(label_x,120 if compact else 125,self.fit(self.t("combat",n=len(s.party),time=clock(s.duration()),state=self.t("live" if s is self.reader.current and s.hostile and not self.reader.finished and time.time()-s.last<=20 else "last")),w-label_x-12,8 if compact else 9),self.MUTED,8 if compact else 9)
@@ -2453,8 +2559,9 @@ class Overlay:
                 return
             if mode=="TOP":
                 self.draw_global(ranks,content_top,compact);self.draw_footer(compact);return
-            roles=[r for r in ("DPS","TANK","HEAL") if mode==r and ranks[r]]
-            if mode=="COMP":roles=["COMP"] if ranks["COMP"] else []
+            if mode in ("DPS","TANK","HEAL"):
+                ranks=dict(ranks);ranks[mode]=role_ranking(ranks,mode);roles=[mode] if ranks[mode] else []
+            else:roles=["COMP"] if ranks["COMP"] else []
             if mode=="COMP" and not ranks["COMP"]:
                 self.text(12,content_top+12,self.fit(self.t("no_comp"),w-24,9),self.MUTED,9)
             row_h=56 if compact else 60;header_h=20 if compact else 24
@@ -2598,8 +2705,11 @@ class Overlay:
         if self.display["detail_dps"]:lines.append((self.t("totals_dps",n=v["damage"],rate=v["dps"]),COLORS["DPS"],True))
         if self.display["detail_heal"]:
             lines.append((self.t("totals_heal",n=v["heal"],rate=v["hps"]),COLORS["HEAL"],True))
-            lines.append((self.t("stat_oh_unknown"),self.MUTED,False))
-            lines.append((self.t("stat_oh_explain"),self.MUTED,False))
+            if v.get("overheal") is None:
+                lines.append((self.t("stat_oh_unknown"),self.MUTED,False))
+                lines.append((self.t("stat_oh_explain"),self.MUTED,False))
+            else:
+                lines.append((f"eHPS {v['ehps']:,.1f} | Overheal {v['overheal']:.1f}%",COLORS["HEAL"],True))
             lines.append((self.t("received_heal",n=v["received_heal"]),self.MUTED,False))
         if self.display["detail_crit"]:
             lines.append((self.t("hit_crit")+" : "+fmt("damage")+" / "+fmt("heal"),"#e8c77d",False))
@@ -2631,27 +2741,22 @@ class Overlay:
         self.draw_scrollbar("detail_scroll",w-9,top+28,h-29,len(lines),capacity)
     def draw_mvp(self,s,ranks,top,compact):
         c=self.canvas;w=self.W;h=self.H
-        self.text(12,top+8,self.fit(self.t("victory" if getattr(s,"victory",0) else "provisional")+" | TOP 4",w-24,10,True),"#e8c77d",10,True)
+        self.text(12,top+8,self.fit("MVP | TOP 4"+(" | "+self.t("provisional") if not s.victory else ""),w-24,10,True),"#e8c77d",10,True)
         top+=20;step=56 if compact else 60
-        entries=[]
-        for r in ("DPS","TANK","HEAL"):
-            rows=[v for v in ranks[r] if v.get("damage",0)>0 or v.get("heal",0)>0 or v["single"]>0 or v["taken"]>0][:4]
-            entries.extend((r,i,v) for i,v in enumerate(rows,1))
-            if not rows:entries.append((r,0,None))
+        entries=mvp_ranking(ranks)
         cap=max(1,(h-top-29)//step);self.mvp_scroll=min(self.mvp_scroll,max(0,len(entries)-cap))
         self.draw_scrollbar("mvp_scroll",w-9,top,h-29,len(entries),cap)
-        for i,(r,rank,v) in enumerate(entries[self.mvp_scroll:self.mvp_scroll+cap]):
-            y=top+i*step;color=COLORS[r]
+        for i,v in enumerate(entries[self.mvp_scroll:self.mvp_scroll+cap]):
+            rank=i+self.mvp_scroll+1;r=v["role"];y=top+i*step;color=COLORS[r]
             c.create_rectangle(12,y,w-12,y+step-3,fill=self.CARD,outline="")
             c.create_rectangle(12,y,15,y+step-3,fill=color,outline="")
-            if not v:
-                self.text(19,y+step/2,self.fit(self.t("mode_"+r)+" | "+self.t("mvp_empty"),w-42,9),self.MUTED,9);continue
             x=22
             if self.display["mvp_art"]:
                 self.job_badge(v["job"],19,y+(step-30)/2,color,30);x=57
-            self.text(x,y+9,self.fit(f"{self.t('mode_'+r)} #{rank} | {v['job']} {self.actor_label(v['name'])}",w-x-20,9,True),color,9,True)
-            self.text(x,y+23,self.fit(self.role_primary(r,v)+" | "+self.role_metric_lines(r,v)[0],w-x-20,8,True),"#e8c77d",8,True)
+            self.text(x,y+9,self.fit(f"#{rank} | {v['job']} {self.actor_label(v['name'])}",w-x-20,9,True),color,9,True)
+            self.text(x,y+23,self.fit(("~" if r=="HEAL" and v["mvp_metric"]=="hps" else "")+f"{v['mvp_score']:.1f} pts | "+self.role_primary(r,v,v["mvp_metric"]),w-x-20,8,True),"#e8c77d",8,True)
             self.text(x,y+36,self.fit(self.role_metric_lines(r,v)[1],w-x-20,8),self.MUTED,8)
+            if self.display["show_details"] and s is self.reader.selected:self.row_boxes.append((v["key"],12,y,w-12,y+step))
     def maybe_mvp(self):
         new=getattr(self.reader,"latest_victory",None)
         if new is not None and new is not self.seen_victory:

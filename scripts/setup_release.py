@@ -7,9 +7,11 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import os
+import subprocess
 import urllib.request
 
-from build_catalogs import DATA_REF, build
+from build_catalogs import DATA_REF, build, build_duties
 
 ROOT = Path(__file__).resolve().parents[1]
 COLLECTOR = ROOT / "collector" / "bin"
@@ -17,7 +19,7 @@ DLL = COLLECTOR / "deucalion-1.5.1.dll"
 URL = "https://github.com/ff14wed/deucalion/releases/download/1.5.1/deucalion.dll"
 SHA256 = "4ac5d10790baa319027108cb1aecfa74c4f8d0423464a31642b186fe507ca9b8"
 CATALOGS = ("actions", "item_jobs", "collectable_ids", "zones", "monsters",
-            "game_names_en", "game_names_fr", "game_names_de", "game_names_ja")
+            "game_names_en", "game_names_fr", "game_names_de", "game_names_ja", "duties")
 
 def valid_dll(path: Path = DLL) -> bool:
     try:
@@ -25,9 +27,9 @@ def valid_dll(path: Path = DLL) -> bool:
     except OSError:
         return False
 
-def valid_catalogs(root: Path = ROOT / "engine") -> bool:
+def valid_catalogs(root: Path = ROOT / "engine", names=CATALOGS) -> bool:
     try:
-        for name in CATALOGS:
+        for name in names:
             with gzip.open(root / (name + ".json.gz"), "rt", encoding="utf-8") as handle:
                 value = json.load(handle)
             if not isinstance(value, (dict, list)) or not value:
@@ -51,7 +53,37 @@ def download_dll(path: Path = DLL) -> None:
     temp.write_bytes(data)
     temp.replace(path)
 
+def create_shortcut(root: Path = ROOT) -> Path:
+    """Create on the user's own Windows installation, never bundle a path from another PC."""
+    root=root.resolve()
+    target=root/"Luciole.cmd";icon=root/"collector"/"Luciole-blue.ico"
+    if not target.is_file() or not icon.is_file():
+        raise FileNotFoundError("Luciole launcher or icon missing")
+    env=dict(os.environ,LUCIOLE_SHORTCUT_ROOT=str(root))
+    command=(
+        "$ErrorActionPreference='Stop'; "
+        "$root=$env:LUCIOLE_SHORTCUT_ROOT; "
+        "$shell=New-Object -ComObject WScript.Shell; "
+        "$link=$shell.CreateShortcut((Join-Path $root 'Luciole.lnk')); "
+        "$link.TargetPath=(Join-Path $root 'Luciole.cmd'); "
+        "$link.WorkingDirectory=$root; "
+        "$link.IconLocation=(Join-Path $root 'collector/Luciole-blue.ico')+',0'; "
+        "$link.Description='Luciole - FFXIV Meter'; "
+        "$link.Arguments=''; $link.Save()"
+    )
+    subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",command],
+                   env=env,check=True)
+    return root/"Luciole.lnk"
+
+
 def main() -> int:
+    if "--shortcut" in sys.argv:
+        try:
+            print("Created:",create_shortcut())
+            return 0
+        except (OSError,subprocess.CalledProcessError) as error:
+            print("Shortcut creation failed:",error)
+            return 1
     if "--check" in sys.argv:
         return 0 if valid_dll() and valid_catalogs() and (COLLECTOR / "Deucalion.exe").is_file() else 1
     print(f"LUCIOLE {(ROOT / 'VERSION').read_text().strip()} - One-time setup / Configuration initiale")
@@ -79,7 +111,9 @@ def main() -> int:
     try:
         if not valid_catalogs():
             print("Preparing game catalogs / Preparation des catalogues...")
-            build(DATA_REF, ROOT / "engine")
+            if valid_catalogs(names=tuple(n for n in CATALOGS if n!="duties")):
+                build_duties(DATA_REF, ROOT / "engine")
+            else:build(DATA_REF, ROOT / "engine")
             if not valid_catalogs():
                 raise ValueError("Catalog validation failed")
         if not valid_dll():
@@ -91,8 +125,13 @@ def main() -> int:
         print("Setup failed / Echec :", error)
         return 1
     print()
-    print("Setup complete. Start Luciole.cmd after installing the .NET 8 runtime.")
-    print("Configuration terminee. Lance Luciole.cmd apres avoir installe le runtime .NET 8.")
+    try:
+        create_shortcut()
+        print("Setup complete. Open the Luciole shortcut (with its logo) after installing the .NET 8 runtime.")
+        print("Configuration terminee. Ouvre le raccourci Luciole (avec son logo) apres avoir installe le runtime .NET 8.")
+    except (OSError,subprocess.CalledProcessError) as error:
+        print("Shortcut creation unavailable / Raccourci indisponible:",error)
+        print("Fallback / Alternative : Luciole.cmd")
     return 0
 
 if __name__ == "__main__":

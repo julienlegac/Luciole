@@ -358,7 +358,7 @@ class Combat:
         self.states={};self.statuses={};self.first=None;self.last=None
         self.skills=collections.defaultdict(collections.Counter);self.unique=set()
         self.victories=0
-    def add(self,event):
+    def add(self,event,preserve_players=False):
         if isinstance(event,(Effect,Cast)) and 0x10000000<=event.source<0x20000000:
             job=action_job(event.action)
             if job:self.reference_jobs[event.source]=job
@@ -380,14 +380,18 @@ class Combat:
                 q["received_heal"]+=event.amount;q["received_heals"]+=1
             self.skills[event.source][event.action,event.kind]+=event.amount
         elif isinstance(event,Zone):
-            # A zone transition invalidates every restored identity, even same territory.
-            for actor in self.cached:
-                self.names.pop(actor,None);self.actor_jobs.pop(actor,None);self.npc_ids.pop(actor,None);self.cache_clock.pop(actor,None)
+            # Retain only fresh player identities from the same confirmed live duty.
+            # Never retain restored cache entries, NPC handles, or HP across zoning.
+            fresh={actor for actor in self.names if preserve_players and
+                   0x10000000<=actor<0x20000000 and actor not in self.cached}
+            names={actor:self.names[actor] for actor in fresh}
+            jobs={actor:self.actor_jobs[actor] for actor in fresh if actor in self.actor_jobs}
+            local=self.local_actor
             self.cached.clear();self.reference_jobs.clear();self.zone_cached=False;self.cache_dirty=True
-            if self.zone!=event.territory:
-                self.stats.clear();self.states.clear();self.statuses.clear();self.skills.clear();self.first=None;self.last=None
-            self.names.clear();self.actor_jobs.clear();self.npc_ids.clear();self.cache_clock.clear()
-            self.zone=event.territory;self.zone_pending=True;self.local_actor=event.actor or None;self.events.append(event)
+            self.stats.clear();self.states.clear();self.statuses.clear();self.skills.clear();self.first=None;self.last=None
+            self.names=names;self.actor_jobs=jobs;self.npc_ids.clear();self.cache_clock.clear()
+            self.zone=event.territory;self.zone_pending=True
+            self.local_actor=event.actor or (local if preserve_players else None);self.events.append(event)
         elif isinstance(event,NpcIdentity):
             self.cached.discard(event.actor);self.cache_clock[event.actor]=time.time();self.cache_dirty=True
             self.npc_ids[event.actor]=event.name_id

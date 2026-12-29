@@ -53,6 +53,128 @@ class OfflineTests(unittest.TestCase):
         finally:
             reader.history.close()
 
+    def test_dungeon_keeps_session_and_fresh_names(self):
+        reader=APP["Reader"](offline=True)
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        # Aetherochemical Research Facility, paired prepare/init and internal same-duty transitions.
+        reader.duties={1110:38,1111:38,510:101}
+        try:
+            reader.feed(LAB.Zone(100000,a,1110))
+            reader.feed(LAB.Zone(100100,a,1110,"init"))
+            reader.feed(LAB.Identity(100200,a,"Local fixture",34,True))
+            reader.feed(LAB.Identity(100300,b,"Tank fixture",32))
+            reader.feed(LAB.NpcIdentity(100400,npc,123))
+            reader.feed(LAB.Effect(101000,a,npc,7,1,"damage",500))
+            reader.feed(LAB.Effect(105000,b,npc,7,2,"damage",250))
+            reader.feed(LAB.Death(105100,npc))
+            original=reader.current
+            reader.model.names[0x10000003]="Restored fixture"
+            reader.model.cached.add(0x10000003)
+            reader.feed(LAB.Zone(135000,a,1110))
+            reader.feed(LAB.Zone(135100,a,1110,"init"))
+            self.assertIs(reader.current,original)
+            self.assertEqual(reader.model.names[a],"Local fixture")
+            self.assertEqual(reader.model.names[b],"Tank fixture")
+            self.assertNotIn(npc,reader.model.names)
+            self.assertNotIn(0x10000003,reader.model.names)
+            reader.feed(LAB.Effect(136000,a,npc,7,1,"damage",750))
+            reader.feed(LAB.Effect(137000,b,npc,7,2,"damage",350))
+            reader.feed(LAB.Death(137100,npc))
+            reader.feed(LAB.Effect(170000,a,npc,7,3,"damage",250))
+            self.assertIs(reader.current,original)
+            reader.feed(LAB.Zone(180000,a,1111))
+            reader.feed(LAB.Zone(180100,a,1111,"init"))
+            self.assertIs(reader.current,original)
+            self.assertEqual(original.ranked()["DPS"][0]["damage"],1500)
+            self.assertEqual(original.ranked()["TANK"][0]["damage"],600)
+            self.assertEqual(original.ranked()["DPS"][0]["name"],"Local fixture")
+            reader.feed(LAB.Zone(190000,a,507))
+            self.assertIsNot(reader.current,original)
+            self.assertEqual(reader.current.duty_id,0)
+            self.assertNotIn(b,reader.model.names)
+            self.assertEqual(reader.history.count(),1)
+            reader.feed(LAB.Identity(190100,a,"Local fixture",34,True))
+            reader.feed(LAB.Effect(191000,a,npc,7,1,"damage",90))
+            outdoor=reader.current
+            reader.feed(LAB.Death(192000,npc))
+            reader.feed(LAB.Effect(225000,a,npc,7,2,"damage",100))
+            self.assertIsNot(reader.current,outdoor)
+            self.assertEqual(reader.current.ranked()["DPS"][0]["damage"],100)
+        finally:reader.history.close()
+
+    def test_role_rankings_and_global_mvp(self):
+        rows=[dict(key=str(i),name=n,job=j,role=r,dps=d,hps=h,heal=h,ehps=e,single=t,deaths=k)
+              for i,(n,j,r,d,h,e,t,k) in enumerate((
+              ("DPS A","SAM","DPS",100,0,None,0,0),
+              ("DPS B","RDM","DPS",50,15,12,0,1),
+              ("Tank","DRK","TANK",25,0,None,20,0),
+              ("Heal","WHM","HEAL",20,200,40,0,0)))]
+        ranks={r:[v for v in rows if v["role"]==r] for r in ("DPS","TANK","HEAL")}
+        ranks["COMP"]=[]
+        for r,first in (("DPS","DPS A"),("TANK","Tank"),("HEAL","Heal")):
+            result=APP["role_ranking"](ranks,r)
+            self.assertEqual(len(result),4)
+            self.assertEqual(result[0]["name"],first)
+        self.assertEqual(APP["heal_metric"](rows),"ehps")
+        top=APP["mvp_ranking"](ranks)
+        self.assertLessEqual(len(top),4)
+        self.assertEqual(top[0]["name"],"DPS A")
+        self.assertAlmostEqual(top[0]["mvp_score"],100*(4/3)**.5)
+        self.assertEqual(top[1]["role"],"TANK")
+        self.assertTrue(all(v["mvp_score"]>0 for v in top))
+        rows[-1]["ehps"]=None
+        self.assertEqual(APP["heal_metric"](rows),"hps")
+
+    def test_mvp_role_baselines_and_support_damage(self):
+        def row(name,job,role,dps,hps,single,deaths=0):
+            return dict(name=name,job=job,role=role,dps=dps,hps=hps,heal=hps,ehps=None,single=single,deaths=deaths)
+        # 2 tanks (main/off), 2 healers and four DPS with comparable output.
+        ranks={"TANK":[row("Main","DRK","TANK",270,70,15),row("Off","PLD","TANK",500,150,1)],
+               "HEAL":[row("Heal A","WHM","HEAL",275,780,2),row("Heal B","AST","HEAL",150,325,2)],
+               "DPS":[row("DPS A","VPR","DPS",750,30,2),row("DPS B","SAM","DPS",640,0,2),
+                      row("DPS C","MCH","DPS",615,0,2),row("DPS D","DRG","DPS",540,8,0)],"COMP":[]}
+        result=APP["mvp_ranking"](ranks)
+        by_name={v["name"]:v["mvp_score"] for v in result}
+        self.assertIn("DPS A",by_name)
+        self.assertLess(max(by_name.values())-by_name["DPS A"],20)
+        self.assertGreater(by_name["DPS A"],100)
+        self.assertTrue(all(0<v<=150 for v in by_name.values()))
+        # Identical role DPS should remain 100 no matter how much damage the
+        # support jobs contribute. Death penalty applies to all roles.
+        ranks["DPS"]=[row("Equal A","SAM","DPS",500,0,0),row("Equal B","VPR","DPS",500,0,0,1)]
+        ranks["TANK"]=[row("Tank","DRK","TANK",9999,0,10)]
+        ranks["HEAL"]=[row("Heal","WHM","HEAL",9999,500,0)]
+        result=APP["mvp_ranking"](ranks);by_name={v["name"]:v["mvp_score"] for v in result}
+        self.assertAlmostEqual(by_name["Equal A"],100)
+        self.assertAlmostEqual(by_name["Equal B"],100/1.1)
+
+    def test_heal_result_only_when_unambiguous(self):
+        reader=APP["Reader"](offline=True)
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        try:
+            reader.feed(LAB.Identity(100000,a,"Healer fixture",24,True))
+            reader.feed(LAB.Identity(100000,b,"Tank fixture",32))
+            reader.feed(LAB.Effect(100000,b,npc,7,1,"damage",200))
+            # 300 missing HP, raw 500 heal: useful 300, 40% overheal.
+            reader.feed(LAB.State(101000,b,700,1000,None,None))
+            reader.feed(LAB.Effect(101100,a,b,123,2,"heal",500))
+            reader.feed(LAB.State(101200,b,1000,1000,None,None,sequence=2))
+            row=reader.current.ranked()["HEAL"][0]
+            self.assertAlmostEqual(row["overheal"],40)
+            self.assertAlmostEqual(row["ehps"],300/reader.current.duration())
+            # At full HP, a confirmed heal is 100% overheal.
+            reader.feed(LAB.Effect(101300,a,b,123,3,"heal",500))
+            reader.feed(LAB.State(101400,b,1000,1000,None,None,sequence=3))
+            self.assertAlmostEqual(reader.current.ranked()["HEAL"][0]["overheal"],70)
+            # Competing damage before the result means calculation is unknown.
+            reader.feed(LAB.Effect(101500,a,b,123,4,"heal",500))
+            reader.feed(LAB.Effect(101550,npc,b,7,5,"damage",100))
+            reader.feed(LAB.State(101600,b,1000,1000,None,None,sequence=4))
+            row=reader.current.ranked()["HEAL"][0]
+            self.assertIsNone(row["overheal"])
+            self.assertIsNone(row["ehps"])
+        finally:reader.history.close()
+
     def test_farm_quality_and_jobs(self):
         ledger=GATHER.GatheringLedger(enabled=False)
         ledger.add(GATHER.Gather(999,"NQ","Fixture",4),16)

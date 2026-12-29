@@ -11,6 +11,7 @@ if not exist "%LUCIOLE_PY%" goto :python_missing
  "%LUCIOLE_PY%" -c "import tkinter" >nul 2>nul
 if errorlevel 1 goto :python_missing
 if /i "%~1"=="--check" goto :check
+if /i "%~1"=="--shortcut" goto :shortcut
 "%LUCIOLE_PY%" "%~dp0scripts\setup_release.py"
 if errorlevel 1 goto :failed
 echo.
@@ -26,4 +27,8 @@ exit /b 1
 
 :check
 "%LUCIOLE_PY%" "%~dp0scripts\setup_release.py" --check
+exit /b %errorlevel%
+
+:shortcut
+"%LUCIOLE_PY%" "%~dp0scripts\setup_release.py" --shortcut
 exit /b %errorlevel%
