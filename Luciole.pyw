@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string, base64, math
 from engine.icons import IconCache
+from engine.game_version import running_client, version_matches
 from engine.recipes import Catalog as RecipeCatalog, ResourceCatalog, value as recipe_value, level_groups, accordion_rows
 from engine.avatars import sprite as avatar_sprite, combat_pose, farm_pose, waiting_sprite
 from pathlib import Path
@@ -870,8 +871,11 @@ class Reader:
     def connect(self):
         try:
             profile=LAB.profile_path();version,opcodes=LAB.load_profile(profile)
-            path=Path(r"C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game\ffxivgame.ver")
-            if not path.is_file() or path.read_text().strip()!=version:
+            client=running_client()
+            if client is None:
+                self.status="connecting";return
+            pid,executable=client
+            if not version_matches(executable,version):
                 self.status="version";return
             try:pipe=LAB.find_live_pipe()
             except OSError:

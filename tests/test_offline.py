@@ -269,6 +269,39 @@ class OfflineTests(unittest.TestCase):
         rows={(r.item,r.quality):r.quantity for r in ledger.resource_rows()}
         self.assertEqual(rows,{(999,"NQ"):10,(999,"HQ"):2})
 
+    def test_game_version_uses_running_installation(self):
+        check=APP["version_matches"]
+        expected="2026.11.25.0000.0000"
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for install in (root/"Steam Library"/"steamapps"/"common"/"FFXIV"/"game",
+                            root/"Custom Install"/"game"):
+                install.mkdir(parents=True)
+                exe=install/"ffxiv_dx11.exe"
+                exe.touch()
+                self.assertFalse(check(exe,expected))
+                ver=install/"ffxivgame.ver"
+                ver.write_text(expected+"\n",encoding="utf-8-sig")
+                self.assertTrue(check(exe,expected))
+                self.assertFalse(check(install/"other.exe",expected))
+                ver.write_text("other-version",encoding="utf-8")
+                self.assertFalse(check(exe,expected))
+
+    def test_reader_refuses_unverified_running_game(self):
+        reader=APP["Reader"](offline=True)
+        globals_=reader.connect.__globals__
+        try:
+            with patch.dict(globals_,{"running_client":lambda:None}):
+                reader.connect()
+                self.assertEqual(reader.status,"connecting")
+            with patch.dict(globals_,{"running_client":lambda:(1,Path("bad/ffxiv_dx11.exe")),
+                                     "version_matches":lambda path,version:False}):
+                with patch.object(LAB,"find_live_pipe") as pipe:
+                    reader.connect()
+                    self.assertEqual(reader.status,"version")
+                    pipe.assert_not_called()
+        finally:reader.history.close()
+
     def test_collector_launch_is_limited_and_explicit(self):
         with tempfile.TemporaryDirectory() as tmp:
             exe=Path(tmp)/"Deucalion.exe"
@@ -283,7 +316,7 @@ class OfflineTests(unittest.TestCase):
             self.assertNotIn("Bypass",args[-1])
 
     def test_python_syntax(self):
-        for p in (ROOT/"Luciole.pyw",ROOT/"engine/decoder.py",ROOT/"engine/gathering.py",ROOT/"scripts/build_catalogs.py"):
+        for p in (ROOT/"Luciole.pyw",ROOT/"engine/decoder.py",ROOT/"engine/game_version.py",ROOT/"engine/gathering.py",ROOT/"scripts/build_catalogs.py"):
             ast.parse(p.read_text(encoding="utf-8"))
 
 if __name__=="__main__":

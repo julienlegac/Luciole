@@ -2,6 +2,7 @@
 
 ## 1.4.0 - gathering catalog and market demand
 
+- Hotfix (revised Windows ZIP): locate the running DX11 client's installation directory through Windows process metadata. Validate its adjacent version file, including Steam or a custom installation path; unsupported versions still fail closed.
 - Add 4,347 gatherable resources across Miner, Botanist and Fisher with actual levels and localized names, inline search and expandable level groups.
 - Give Recipes and Resources distinct navigation tabs; add persistent local favorites with one-click stars on list rows and detail cards.
 - Show historical sales volume and a regular-demand badge for the selected World: at least 50 units and 5 transactions per day on at least 10 of the past 14 rolling days. Stale data does not qualify; incomplete history may limit results.
