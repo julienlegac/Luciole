@@ -50,6 +50,13 @@ def mvp_ranking(ranks):
         r=v["role"];metric=metrics[r]
         primary=relative(v,metric);secondary=relative(v,"dps")
         if primary is None:continue
+        # A sole tank/healer has no same-role peer. Use observed share of
+        # their role's metric against a common 75% reference, with a modest
+        # ceiling, instead of automatically penalizing and capping at 100.
+        if len(peers[r])==1 and r in ("TANK","HEAL"):
+            total=sum(x.get(metric) or 0 for x in rows)
+            share=(v.get(metric) or 0)/total if total else 0
+            primary=min(1.25,math.sqrt(share/.75))
         if r=="DPS":combined=primary
         else:
             # Off-tanks and healers also contribute damage. Never fabricate
@@ -57,14 +64,6 @@ def mvp_ranking(ranks):
             weight=.65 if r=="TANK" else .80
             combined=weight*primary+(1-weight)*secondary if secondary is not None else primary
         if combined<=0:continue
-        # A true solo-role player gets at most the neutral reference, and
-        # is credited only for observed performance.
-        if len(peers[r])==1:
-            role_total=sum(x.get(metric) or 0 for x in peers[r])
-            team_total=sum(x.get(metric) or 0 for x in rows)
-            if r in ("TANK","HEAL") and team_total>0:
-                combined*=math.sqrt(role_total/team_total)
-            combined=min(1.,combined)
         score=100*combined/(1+.1*v["deaths"])
         out.append(dict(v,mvp_score=score,mvp_metric=metric))
     return sorted(out,key=lambda v:(-v["mvp_score"],v["deaths"],v["name"]))[:4]
@@ -549,6 +548,7 @@ class Session:
     pet_names: dict=field(default_factory=dict)
     pet_types: dict=field(default_factory=dict)
     pet_events: list=field(default_factory=list)
+    pet_skill_events: list=field(default_factory=list)
     skill_events: list=field(default_factory=list)
     victory: float=0
     events: list=field(default_factory=list)
@@ -570,6 +570,11 @@ class Session:
 
     def add(self,t,key,stat,value):
         self.events.append((t,key,stat,value))
+
+    def credited_source(self,actor):
+        # Chocobos stay separate; all confirmed job summons contribute to
+        # their owner's outgoing metrics, not their incoming damage or KOs.
+        return self.owners.get(actor,actor) if self.pet_types.get(actor)=="PET" else actor
 
     def pet_add(self,t,actor,stat,value):
         owner=self.owners.get(actor)
@@ -642,7 +647,7 @@ class Session:
         spans=self.windows()
         stats=collections.defaultdict(collections.Counter)
         crit=collections.Counter();hits=collections.Counter()
-        for t,who,skill,kind,n,critical in self.skill_events:
+        for t,who,skill,kind,n,critical in (*self.skill_events,*self.pet_skill_events):
             if who!=key or not any(a-.001<=t<=b+.001 for a,b in spans):continue
             stats[skill][kind]+=n
             if critical is not None:
@@ -984,10 +989,13 @@ class Reader:
         if k in ss.full_stats:ss.history_dirty=True
     def history_effect(self,e):
         ss=self.current;t=e.t/1000
-        src=self.history_key(e.source);dst=self.history_key(e.target)
+        raw=LAB.actor_id(e.source)
+        credited=ss.credited_source(raw)
+        source=int(credited,16)
+        src=self.history_key(source);dst=self.history_key(e.target)
         if not ss.full_start:ss.full_start=t
         ss.full_last=max(t,ss.full_last);ss.history_dirty=True
-        self.history_meta(e.source);self.history_meta(e.target)
+        self.history_meta(source);self.history_meta(e.target)
         if e.kind=="damage":
             ss.full_stats[src]["damage"]+=e.amount;ss.full_stats[src]["hits"]+=1;ss.full_stats[src]["crit"]+=int(e.critical);ss.full_stats[src]["direct"]+=int(e.direct)
             ss.full_stats[dst]["taken"]+=e.amount
@@ -1096,14 +1104,14 @@ class Reader:
         if isinstance(e,LAB.State):
             pending=self.pending_heals.pop(e.actor,None)
             if pending:
-                ss,heal,before=pending
+                ss,heal,before,credit=pending
                 maximum=e.maxhp or before.maxhp
                 if (ss is self.current and e.sequence==heal.sequence and 0<=e.t-heal.t<=2000
                     and maximum==before.maxhp and e.hp==min(maximum,before.hp+heal.amount)):
                     useful=e.hp-before.hp
-                    k=LAB.actor_id(heal.source);ht=heal.t/1000
-                    ss.add(ht,k,"heal_checked",heal.amount);ss.add(ht,k,"effective_heal",useful)
-                    ss.full_stats[k]["heal_checked"]+=heal.amount;ss.full_stats[k]["effective_heal"]+=useful
+                    ht=heal.t/1000
+                    ss.add(ht,credit,"heal_checked",heal.amount);ss.add(ht,credit,"effective_heal",useful)
+                    ss.full_stats[credit]["heal_checked"]+=heal.amount;ss.full_stats[credit]["effective_heal"]+=useful
                     ss.history_dirty=True
             self.hp_dirty.discard(e.actor)
         # Any competing effect invalidates attribution; don't guess a prior HP.
@@ -1122,9 +1130,13 @@ class Reader:
         if isinstance(e,LAB.NpcIdentity):
             if self.current:
                 key=LAB.actor_id(e.actor)
-                if e.base_id==952 and e.owner:
+                if 0x10000000<=e.owner<0x20000000:
                     owner=LAB.actor_id(e.owner)
-                    self.current.owners[key]=owner;self.current.pet_names[key]=e.custom_name or "Chocobo";self.current.pet_types[key]="CHOCO"
+                    kind="CHOCO" if e.base_id==952 and e.name_id==0 else "PET"
+                    self.current.owners[key]=owner
+                    self.current.pet_names[key]=e.custom_name or ("Chocobo" if kind=="CHOCO" else self.live_actor_name(e.actor))
+                    self.current.pet_types[key]=kind
+                    self.enemies.discard(e.actor)
                     self.sync(e.owner)
                 else:
                     self.current.owners.pop(key,None);self.current.pet_names.pop(key,None);self.current.pet_types.pop(key,None)
@@ -1161,8 +1173,10 @@ class Reader:
                     self.finished=False;self.enemies.clear()
                     if ss.victory:ss.victory=0;self.latest_victory=None
                     self.targeted.clear();self.targeted_order.clear()
-            if e.kind=="heal" and is_src and clean and prior and prior.maxhp and 0<=e.t-prior.t<=2000:
-                self.pending_heals[e.target]=(ss,e,prior)
+            credit=ss.credited_source(src)
+            credited_player=player(credit)
+            if e.kind=="heal" and credited_player and clean and prior and prior.maxhp and 0<=e.t-prior.t<=2000:
+                self.pending_heals[e.target]=(ss,e,prior,credit)
             if e.kind=="damage":
                 if is_src or pet_src:
                     if not (is_dst or pet_dst):self.enemies.add(e.target)
@@ -1172,7 +1186,10 @@ class Reader:
                 if pet:
                     owner=ss.owners[k];ss.active.add(owner)
                     self.sync(int(owner,16))
-            if pet_src:ss.pet_add(t,src,e.kind,e.amount)
+            if pet_src:
+                ss.pet_add(t,src,e.kind,e.amount)
+                if credited_player:
+                    ss.party.add(credit);ss.active.add(credit)
             if pet_dst:
                 ss.pet_add(t,dst,"taken" if e.kind=="damage" else "received_heal",e.amount)
                 if e.kind=="damage" and not is_src and not pet_src and e.target_count==1 and e.amount>0:ss.pet_add(t,dst,"single",1)
@@ -1182,10 +1199,10 @@ class Reader:
             ss.hostile.append(t);ss.last=t
             # The network action effect is a raw amount. No guessed effective healing.
             if e.kind=="damage":
-                if is_src:
-                    ss.add(t,src,"damage",e.amount);ss.add(t,src,"hits",1);ss.add(t,src,"crit",int(e.critical));ss.add(t,src,"direct",int(e.direct))
-                    ss.skill_events.append((t,src,e.action,"damage",e.amount,int(e.critical)))
-                    ss.activity[src].append(t)
+                if credited_player:
+                    ss.add(t,credit,"damage",e.amount);ss.add(t,credit,"hits",1);ss.add(t,credit,"crit",int(e.critical));ss.add(t,credit,"direct",int(e.direct))
+                    (ss.skill_events if is_src else ss.pet_skill_events).append((t,credit,e.action,"damage",e.amount,int(e.critical)))
+                    if is_src:ss.activity[src].append(t)
                 if is_dst:
                     ss.add(t,dst,"taken",e.amount)
                     if not is_src and not pet_src and e.target_count==1 and e.amount>0:
@@ -1198,8 +1215,9 @@ class Reader:
                     self.avatar.react("heavy" if big else "hit",t,e.amount)
                 elif src==self.avatar.local and e.amount>0:self.avatar.react("attack",t,e.amount)
             elif e.kind=="heal":
-                if is_src:
-                    ss.add(t,src,"heal",e.amount);ss.skill_events.append((t,src,e.action,"heal",e.amount,int(e.critical)))
+                if credited_player:
+                    ss.add(t,credit,"heal",e.amount)
+                    (ss.skill_events if is_src else ss.pet_skill_events).append((t,credit,e.action,"heal",e.amount,int(e.critical)))
                 if is_dst:ss.add(t,dst,"received_heal",e.amount)
                 if dst==self.avatar.local and e.amount>0:self.avatar.react("heal",t,e.amount)
         elif isinstance(e,LAB.Death):
@@ -2672,10 +2690,11 @@ class Overlay:
                 demand=None if r.result in catalog.untradeable else self.market.demand(self.farm_world,r.result)
                 self.text(x,y+9,self.fit(label,w-x-111,9,True),self.TEXT,9,True)
                 detail=self.t("recipe_level",n=r.level)
-                if self.recipe_category=="gather":
-                    q=None if r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
-                    price=self.farm_num(q.mean)+" G/u" if q and q.mean is not None else self.t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
-                    detail+=" | "+price
+                # Fetch only visible rows; the shared market cache deduplicates quotes.
+                q=None if r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
+                price=self.farm_num(q.mean)+" G/u" if q and q.mean is not None else self.t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
+                if self.recipe_category=="craft" and r.hq and q and q.mean is not None:price="NQ "+price
+                detail+=" | "+price
                 self.text(x,y+23,self.fit(detail,w-x-111,8),self.MUTED,8)
                 if demand and demand.high:
                     c.create_rectangle(w-106,y+7,w-42,y+25,fill="#253d33",outline="#73ddae")
@@ -2685,7 +2704,7 @@ class Overlay:
                 self.text(w-25.5,y+16,"★" if fav else "☆",self.GOLD if fav else self.MUTED,13,True,"center")
                 self.farm_boxes.append(("recipe_favorite",r.id,w-37,y+3,w-12,y+29))
                 self.farm_boxes.append(("recipe_detail",r.id,12,y,w-38,y+step-2))
-                self.farm_name_boxes.append((label+(" | "+self.demand_label(demand) if demand else ""),12,y,w-12,y+step-2))
+                self.farm_name_boxes.append((label+" | "+detail+(" | "+self.demand_label(demand) if demand else ""),12,y,w-12,y+step-2))
             if not rows:
                 label=self.t("recipe_no_results")
                 if progress is not None and not self.farm_world:label=self.t("farm_pick_world")

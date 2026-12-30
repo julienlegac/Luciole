@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1 - combat attribution and market pricing
+
+- Credit observed job summon damage and healing to its confirmed player owner, keeping companion details separate. Chocobos remain separate; ambiguous ownership is not inferred. Pet KOs and actions do not penalize the owner's Coach metrics.
+- Improve the global MVP baseline for a sole tank or healer using observed role contribution; the existing role weights and KO penalty remain.
+- Display the NQ average unit price directly on visible recipe catalog rows, matching the resource catalog.
+- Estimate unit prices from up to 50 latest available sales of the selected quality within seven days, weighted by quantity, without a stack-size bias.
+- Add a bilingual personal-use and anti-harassment warning to both README files. The existing game-version validation and third-party tool warning remain unchanged.
+
 ## 1.4.0 - gathering catalog and market demand
 
 - Hotfix (revised Windows ZIP): locate the running DX11 client's installation directory through Windows process metadata. Validate its adjacent version file, including Steam or a custom installation path; unsupported versions still fail closed.

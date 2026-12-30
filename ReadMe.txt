@@ -10,6 +10,8 @@ IMPORTANT WARNING
 Luciole is an external third-party tool. Square Enix does not authorize the use of third-party tools in FFXIV. Using Luciole may result in account penalties. Read-only operation does not guarantee authorization or safety. For offline testing, use fictional data only.
 Official notice: https://fr.finalfantasyxiv.com/lodestone/topics/detail/db4c60cfe917201c4cf8c03e82102503ae5d3b34
 
+Luciole is intended for informational and personal use only, to help you understand your performance and improve at your own pace. Never use its statistics or rankings to shame, harass, belittle or exclude other players. The figures are indicative and do not reflect every aspect of a player's contribution. Keep your analyses private and respect other players.
+
 GETTING STARTED
 - Windows release ZIP: extract all files, install Python and .NET Runtime if needed, double-click Luciole.exe with the blue icon, next to the App folder. It offers Setup on first run; keep App next to the launcher. Setup obtains public catalogs and verifies the official Deucalion DLL after your explicit confirmation. On launch, if no compatible Deucalion stream exists, the Luciole helper Deucalion.exe requests standard Windows UAC consent; accept only if you intend to use the third-party tool. The overlay stays unprivileged.
 - Requires Windows, Python 3.13 and .NET 8.
@@ -38,6 +40,7 @@ COMBAT
 - DPS, Tank, and Heal rankings include all players. The global MVP shows up to four participants, using normalized role-specific weighting: DPS 100% damage, tank 65% targeted hits and 35% DPS, heal 80% effective healing when confirmed and 20% DPS. All scores penalize KOs; ~ indicates raw-healing fallback. See README.md for the formula.
 - Duty sessions retain the entire run across pulls and internal zoning; only live session identities are retained.
 - Combat history and player details show recorded statistics and abilities.
+- Confirmed job summons contribute outgoing damage and healing to their player owner, never their own KOs or action cadence. Chocobos remain separate; unresolved ownership is not inferred.
 - History > Coach: select your character when needed, filter by job, view observed actions/min, gaps and KOs. Old records without timing show only recorded values; this is not a rotation score.
 - Counting starts without changing zones. Player identity, job and territory are confirmed only from current-session events, never from old identity caches. If information is incomplete, change zones to fully initialize it.
 
@@ -48,7 +51,7 @@ FARM
 - Recipes: choose a crafting job, search in the same window and expand level bands. Open a recipe to see NQ ingredient quantities and average prices, NQ/HQ result, estimated gross margin before fees; missing prices are unknown.
 - Resources: browse gathering jobs by level and search for items. Click row stars to save/remove favorites. Demand uses observed 14-day histories on the selected World: at least 50 units and 5 transactions per day on at least 10 days. Filter by favorites and/or confirmed demand; verification is progressive, not a guarantee of sales.
 - The native game log is read in batches as a fallback; some receipts may be delayed.
-- Select your World to estimate market value. Universalis provides market data. The weighted average uses up to 50 sales out of 99 recent sales (last 7 days), prioritizing stacks of 10–99 when enough data exists.
+- Select your World to estimate market value. Universalis provides market data. The weighted unit-price average uses the latest 50 available sales of the selected quality (within the last 7 days), regardless of stack size.
 - Click an item to compare Worlds within the same data center (listing price, average sale price and gross price difference to your selected World). Taxes, availability and actual sale volume are not guaranteed.
 - Item and game catalogs: https://github.com/xivapi/ffxiv-datamining
 - Market API: https://docs.universalis.app/
@@ -100,6 +103,8 @@ AVERTISSEMENT IMPORTANT
 Luciole est un outil externe tiers. Square Enix n'autorise pas les outils tiers dans FFXIV. L'utilisation de Luciole peut exposer le compte à des sanctions. Aucun fonctionnement en lecture seule ne garantit une autorisation ou une absence de risque. Pour tester hors du jeu, utiliser exclusivement des données fictives.
 Avis officiel : https://fr.finalfantasyxiv.com/lodestone/topics/detail/db4c60cfe917201c4cf8c03e82102503ae5d3b34
 
+Luciole est destiné à un usage strictement informatif et personnel, pour comprendre ses performances et progresser à son rythme. Les statistiques et classements ne doivent en aucun cas servir à dénigrer, humilier, harceler ou exclure d'autres joueurs. Les chiffres sont indicatifs et ne reflètent pas tous les aspects de la contribution d'un joueur. Gardez vos analyses privées et respectez les autres joueurs.
+
 PRISE EN MAIN
 - ZIP Windows : extraire tous les fichiers, installer Python et le runtime .NET si nécessaire, double-cliquer sur Luciole.exe avec son icône bleue à côté du dossier App. Il propose Setup au premier lancement ; garder App à côté du lanceur. Setup récupère les catalogues publics et vérifie la DLL officielle Deucalion après confirmation explicite. Au lancement, si aucun flux Deucalion compatible n’existe, le collecteur Luciole Deucalion.exe demande l’autorisation UAC de Windows ; accepter uniquement si vous souhaitez utiliser cet outil tiers. L’overlay reste sans élévation.
 - Nécessite Windows, Python 3.13 et .NET 8.
@@ -126,6 +131,7 @@ COMBAT
 - Tank : coups ciblés, dégâts reçus, dégâts reçus par seconde, DPS et KO.
 - Healer : HPS bruts, soins totaux, DPS et KO. L'overheal est indisponible lorsque les données de PV fiables manquent.
 - Les classements DPS, Tank et Heal incluent tous les joueurs. Le MVP global affiche jusqu'à quatre participants avec pondération normalisée par rôle : DPS 100 % dégâts, tank 65 % coups ciblés et 35 % DPS, heal 80 % soins utiles si confirmés et 20 % DPS. Les K.O. pénalisent tous les scores ; ~ indique le recours aux soins bruts. Voir README.md pour la formule.
+- Les invocations de job identifiées contribuent aux dégâts et soins de leur propriétaire, sans lui compter leurs K.O. ni leurs actions dans Coach. Les chocobos restent séparés ; aucun lien ambigu n'est déduit.
 - Les sessions en donjon cumulent les combats et transitions internes ; seules les identités de la session en cours sont conservées.
 - L'historique des combats et les fiches des joueurs présentent les statistiques et compétences enregistrées.
 - Historique > Coach : sélectionner son personnage si nécessaire et le job. Cadence d’actions observées, intervalles et K.O. ; anciennes données disponibles uniquement, sans note de rotation.
@@ -138,7 +144,7 @@ FARM
 - Recettes : choisir un métier, rechercher dans la fenêtre et déplier les tranches de niveaux. Ouvrir une recette pour voir les quantités, prix moyens des composants NQ, produit NQ/HQ et marge brute avant frais ; prix manquants indisponibles.
 - Ressources : parcourir les métiers de récolte par niveau et rechercher un objet. Les étoiles des lignes ajoutent ou retirent des favoris. Demande : au moins 50 unités et 5 transactions par jour sur au moins 10 des 14 derniers jours glissants, sur le monde choisi. Filtres cumulables, vérification progressive, sans garantie de vente.
 - Le journal natif du jeu est lu par lots en complément : certaines remontées peuvent être différées.
-- Choisir son monde avant d'estimer la valeur marchande. Les prix proviennent d'Universalis. La moyenne pondérée porte sur 50 ventes au maximum, parmi 99 ventes récentes (7 jours), en privilégiant les lots de 10 à 99 lorsque les données le permettent.
+- Choisir son monde avant d'estimer la valeur marchande. Les prix proviennent d'Universalis. Le prix moyen unitaire est pondéré par quantité sur les 50 dernières ventes disponibles de la qualité choisie (7 derniers jours), sans filtre de taille des lots.
 - Cliquer sur un objet pour comparer les mondes du même centre de données (prix des annonces, moyenne de vente et écart brut vers le monde choisi). Taxes, disponibilité et volume réel des ventes ne sont pas garantis.
 - Catalogues d'objets et du jeu : https://github.com/xivapi/ffxiv-datamining
 - API de marché : https://docs.universalis.app/

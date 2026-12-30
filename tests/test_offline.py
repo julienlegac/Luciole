@@ -17,6 +17,33 @@ LAB=APP["LAB"]
 GATHER=APP["GATHER"]
 
 class OfflineTests(unittest.TestCase):
+    def test_visible_catalog_rows_show_unit_price(self):
+        from engine.recipes import Recipe
+        from types import SimpleNamespace
+        o=object.__new__(APP["Overlay"])
+        o.canvas=Mock();o.W=400;o.H=330;o.language="en"
+        o.recipe_job=9;o.recipe_id=None;o.recipe_query="";o.recipe_favorites_only=False
+        o.recipe_high_only=False;o.recipe_expanded={41};o.recipe_auto_groups={41}
+        o.farm_world="Moogle";o.recipe_group_query=("",False,False,"Moogle",9)
+        o.farm_scroll=0;o.recipe_favorites=set();o.farm_boxes=[];o.farm_name_boxes=[]
+        o.render_recipe_search=Mock();o.draw_scrollbar=Mock();o.image_icon=Mock(return_value=True)
+        o.text=Mock();o.fit=lambda label,*args:label
+        rows=[Recipe(i,9,42,100+i,3,True,()) for i in range(1,5)]
+        catalog=Mock();catalog.recipes={r.id:r for r in rows};catalog.find.return_value=rows
+        catalog.untradeable={103};catalog.name.side_effect=lambda item,lang:f"Item {item}"
+        o.recipe_catalog=o.resource_catalog=catalog
+        o.market=Mock();o.market.demand.return_value=None;o.market.demand_pending=set()
+        o.market.request.side_effect=lambda world,item,quality:SimpleNamespace(mean=1234) if item==101 else None
+        o.market.status.return_value="..."
+        for category in ("craft","gather"):
+            o.recipe_category=category;o.market.request.reset_mock();o.text.reset_mock()
+            o.draw_recipes(Mock())
+            labels=[c.args[2] for c in o.text.call_args_list]
+            self.assertIn("Lv. 42 | "+("NQ " if category=="craft" else "")+"1 234 G/u",labels)
+            self.assertIn("Lv. 42 | ...",labels)
+            self.assertIn("Lv. 42 | Untradeable",labels)
+            self.assertEqual([c.args for c in o.market.request.call_args_list],
+                             [("Moogle",101,"NQ"),("Moogle",102,"NQ")])
     def test_synthetic_decoder(self):
         LAB.self_test()
 
@@ -268,6 +295,88 @@ class OfflineTests(unittest.TestCase):
         ledger.add(GATHER.Gather(999,"HQ","Fixture",2),8)
         rows={(r.item,r.quality):r.quantity for r in ledger.resource_rows()}
         self.assertEqual(rows,{(999,"NQ"):10,(999,"HQ"):2})
+
+    def test_pet_spawn_uses_typed_unique_player_link(self):
+        import struct
+        d=LAB.Decoder({0x12c:("spawn_npc",0)})
+        a,b,pet=0x10000001,0x10000002,0x40000001
+        def spawn(subtype,spawner,parent,nid=1398):
+            body=bytearray(656)
+            struct.pack_into("<II",body,64,1000,nid)
+            struct.pack_into("<II",body,84,spawner,parent)
+            body[122]=subtype
+            return d.decode(LAB.Packet(pet,a,100000,0x12c,bytes(body)))[0]
+        self.assertEqual(spawn(2,a,0).owner,a)
+        self.assertEqual(spawn(2,0,a).owner,a)
+        self.assertEqual(spawn(2,a,a).owner,a)
+        self.assertEqual(spawn(2,a,b).owner,0)
+        self.assertEqual(spawn(5,0,a).owner,0)
+        self.assertEqual(spawn(2,0,0x40000002).owner,0)
+        self.assertEqual(spawn(2,a,0,0).owner,a)
+        self.assertEqual(spawn(5,0,0,0).owner,0)
+
+    def test_job_summon_totals_and_effective_heal(self):
+        reader=APP["Reader"](offline=True)
+        a,b,c,m,shadow,npc,fairy,chocobo=0x10000001,0x10000002,0x10000003,0x10000004,0x10000005,0x40000001,0x40000002,0x40000003
+        smnpet,mchpet,drkpet=0x40000004,0x40000005,0x40000006
+        try:
+            for actor,job in ((a,28),(b,19),(c,27),(m,31),(shadow,32)):
+                reader.feed(LAB.Identity(100000,actor,"Fixture"+str(actor),job,actor==a))
+            reader.feed(LAB.NpcIdentity(100000,fairy,1398,1000,a,"Fairy"))
+            reader.feed(LAB.NpcIdentity(100000,chocobo,0,952,b,"Chocobo"))
+            for pet,owner,nid in ((smnpet,c,6566),(mchpet,m,8230),(drkpet,shadow,8229)):
+                reader.feed(LAB.NpcIdentity(100000,pet,nid,1000,owner,"Summon"))
+            reader.feed(LAB.Effect(100000,b,npc,7,1,"damage",500))
+            reader.feed(LAB.State(101000,b,700,1000,None,None))
+            reader.feed(LAB.Effect(101100,fairy,b,123,2,"heal",500))
+            reader.feed(LAB.State(101200,b,1000,1000,None,None,sequence=2))
+            reader.feed(LAB.State(102000,b,800,1000,None,None))
+            reader.feed(LAB.Effect(102100,a,b,124,3,"heal",200))
+            reader.feed(LAB.State(102200,b,1000,1000,None,None,sequence=3))
+            for pet,seq,n in ((smnpet,4,1500),(mchpet,5,800),(drkpet,6,900),(chocobo,7,400)):
+                reader.feed(LAB.Effect(103000,pet,npc,125,seq,"damage",n))
+            reader.feed(LAB.Effect(104000,c,npc,126,8,"damage",200))
+            reader.feed(LAB.Death(105000,smnpet))
+            ss=reader.current
+            rows={v["key"]:v for v in APP["all_players"](ss.ranked())}
+            self.assertEqual(rows[LAB.actor_id(a)]["heal"],700)
+            self.assertAlmostEqual(rows[LAB.actor_id(a)]["overheal"],100*200/700)
+            self.assertEqual(rows[LAB.actor_id(c)]["damage"],1700)
+            self.assertEqual(rows[LAB.actor_id(m)]["damage"],800)
+            self.assertEqual(rows[LAB.actor_id(shadow)]["damage"],900)
+            self.assertEqual(rows[LAB.actor_id(b)]["damage"],500)
+            self.assertEqual(rows[LAB.actor_id(c)]["deaths"],0)
+            self.assertEqual(ss.personal_summary()["count"],1)
+            details,_,_=ss.player_details(LAB.actor_id(a))
+            self.assertEqual(details[123]["heal"],500)
+            self.assertEqual(ss.full_stats[LAB.actor_id(a)]["heal"],700)
+            self.assertEqual(ss.full_stats[LAB.actor_id(c)]["damage"],1700)
+            self.assertEqual(ss.full_stats[LAB.actor_id(smnpet)]["damage"],0)
+            self.assertEqual(sum(r["damage"] for r in ss.ranked()["COMP"]),3600)
+            # An ambiguous/unowned reused handle must not credit the old owner.
+            reader.feed(LAB.NpcIdentity(106000,smnpet,999,1000,0,"Monster"))
+            self.assertNotIn(LAB.actor_id(smnpet),ss.owners)
+            reader.feed(LAB.Effect(107000,smnpet,b,7,9,"damage",100))
+            row=next(v for v in ss.ranked()["DPS"] if v["key"]==LAB.actor_id(c))
+            self.assertEqual(row["damage"],1700)
+            # New summon can use the recycled handle, but not inherit old statistics.
+            reader.feed(LAB.NpcIdentity(108000,smnpet,8230,1000,m,"Queen"))
+            reader.feed(LAB.Effect(109000,smnpet,npc,126,10,"damage",300))
+            rows={v["key"]:v for v in APP["all_players"](ss.ranked())}
+            self.assertEqual(rows[LAB.actor_id(m)]["damage"],1100)
+            self.assertEqual(rows[LAB.actor_id(c)]["damage"],1700)
+        finally:reader.history.close()
+
+    def test_solo_healer_mvp_not_artificially_capped(self):
+        def row(name,job,role,dps,hps,single,deaths=0):
+            return dict(name=name,job=job,role=role,dps=dps,hps=hps,heal=hps,ehps=None,single=single,deaths=deaths)
+        ranks={"TANK":[row("Tank","PLD","TANK",500,100,98)],
+               "HEAL":[row("Healer","SCH","HEAL",200,1100,0)],
+               "DPS":[row("DPS A","SAM","DPS",1000,0,0),row("DPS B","VPR","DPS",950,0,0)]}
+        scores={r["name"]:r["mvp_score"] for r in APP["mvp_ranking"](ranks)}
+        self.assertGreater(scores["Healer"],100)
+        self.assertGreater(scores["Healer"],scores["DPS A"])
+        self.assertGreater(scores["Tank"],100)
 
     def test_game_version_uses_running_installation(self):
         check=APP["version_matches"]

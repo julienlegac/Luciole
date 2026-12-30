@@ -4,9 +4,23 @@ from pathlib import Path
 from engine.recipes import Catalog,Recipe,value,level_groups,accordion_rows
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from build_catalogs import recipe_data,gatherable_data
-from engine.gathering import observed_demand,Market,Demand,recent_velocity
+from engine.gathering import observed_demand,Market,Demand,recent_velocity,estimate
 import time
 class RecipeTests(unittest.TestCase):
+    def test_market_uses_latest_50_sales_without_lot_bias(self):
+        now=2000000
+        recent=[dict(timestamp=now-i,pricePerUnit=99 if i<3 else 58,
+                     quantity=99 if i<3 else 1000,hq=False) for i in range(50)]
+        history=recent+[dict(timestamp=now-80,pricePerUnit=500,quantity=99,hq=False),
+                        dict(timestamp=now-1,pricePerUnit=1000,quantity=1,hq=True),
+                        dict(timestamp=now-8*86400,pricePerUnit=900,quantity=1,hq=False),
+                        dict(timestamp=now+1,pricePerUnit=0,quantity=5,hq=False)]
+        q=estimate({"recentHistory":list(reversed(history))},now=now)
+        self.assertEqual(q.sample,50)
+        self.assertEqual(q.units,3*99+47*1000)
+        self.assertAlmostEqual(q.mean,(3*99*99+47*1000*58)/q.units)
+        self.assertEqual(estimate({"recentHistory":history},hq=True,now=now).mean,1000)
+        self.assertIsNone(estimate({"recentHistory":[]},now=now).mean)
     def test_gatherable_levels_and_jobs(self):
         items=[{"#":"1","Item":"42","GatheringItemLevel":"205"}]
         points=[{"GatheringType":"0","Item[0]":"1","GatheringLevel":"80"},{"GatheringType":"2","Item[0]":"1","GatheringLevel":"80"}]

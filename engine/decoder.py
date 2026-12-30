@@ -247,8 +247,17 @@ class Decoder:
                     name=raw.decode("utf-8","replace")
                     if not name or any(ord(c)<32 for c in name):name="Chocobo"
                     return [NpcIdentity(p.timestamp,p.source,0,base,owner,name)]
-                if not 0<nid<100000:return []
-                return [NpcIdentity(p.timestamp,p.source,nid,base)]
+                # A BattleNpc of subtype Pet (2) is a job summon. The
+                # public Teamcraft NpcSpawn layout describes spawner/parent
+                # fields at 84/88 and subtype at 122. Ordinary NPCs can
+                # have a player parent (e.g. encounter mechanics), so only
+                # use the link for pets. Conflicting player links are ambiguous.
+                # https://github.com/ffxiv-teamcraft/pcap-ffxiv/blob/main/src/packet-processors/processors/npcSpawn.ts
+                # https://github.com/aers/FFXIVClientStructs/blob/main/FFXIVClientStructs/FFXIV/Client/Game/Object/GameObject.cs
+                possible={n for n in (num32(p.body,84),num32(p.body,88)) if 0x10000000<=n<0x20000000}
+                owner=next(iter(possible)) if p.body[122]==2 and len(possible)==1 else 0
+                # Even an unnamed spawn clears any previous owner for a recycled handle.
+                return [NpcIdentity(p.timestamp,p.source,nid if 0<nid<100000 else 0,base,owner)]
             if kind=="spawn_player":
                 # Observed and cross-checked against the client's own PlayerSpawn
                 # of the pinned Global build, 2026.11.25.

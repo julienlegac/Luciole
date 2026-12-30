@@ -264,7 +264,6 @@ class Price:
     ask:int|None
     sample:int
     units:int
-    lot_filter:bool
     sale_time:int
     upload_time:int
 
@@ -276,9 +275,9 @@ def estimate(data,hq=False,now=None):
             p,q,t=int(row["pricePerUnit"]),int(row["quantity"]),int(row["timestamp"])
             if bool(row.get("hq",False))==hq and p>0 and q>0 and now-7*86400<=t<=now+120:sales.append((t,p,q))
         except (ValueError,TypeError,KeyError):continue
-    sales.sort(reverse=True)
-    lots=[x for x in sales if 10<=x[2]<=99]
-    chosen=(lots if len(lots)>=3 else sales)[:50]
+    sales.sort(key=lambda x:x[0],reverse=True)
+    # Use the latest valid sales regardless of stack size.
+    chosen=sales[:50]
     units=sum(q for _,_,q in chosen)
     mean=sum(p*q for _,p,q in chosen)/units if units else None
     asks=[]
@@ -286,7 +285,7 @@ def estimate(data,hq=False,now=None):
         try:
             if bool(row.get("hq",False))==hq and int(row["pricePerUnit"])>0:asks.append(int(row["pricePerUnit"]))
         except (ValueError,TypeError,KeyError):continue
-    return Price(mean,min(asks,default=None),len(chosen),units,len(lots)>=3,max((t for t,_,_ in chosen),default=0),int(data.get("lastUploadTime",0) or 0))
+    return Price(mean,min(asks,default=None),len(chosen),units,max((t for t,_,_ in chosen),default=0),int(data.get("lastUploadTime",0) or 0))
 
 def api_get(path):
     url="https://universalis.app/api/v2/"+path
