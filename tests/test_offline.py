@@ -47,9 +47,32 @@ class OfflineTests(unittest.TestCase):
     def test_synthetic_decoder(self):
         LAB.self_test()
 
+    def test_luciole_version_status_independent_of_deucalion(self):
+        checker=APP["ReleaseCheck"]("1.4.1",APP["LUCIOLE_RELEASE_API"])
+        with patch("urllib.request.urlopen",mock_open(read_data=b'{"tag_name":"v1.5.0","draft":false,"prerelease":false}')) as call:
+            checker.check()
+        self.assertEqual(checker.state,"newer")
+        self.assertEqual(checker.latest,"1.5.0")
+        self.assertEqual(call.call_args.args[0].full_url,APP["LUCIOLE_RELEASE_API"])
+        self.assertEqual(APP["ReleaseCheck"]().installed,APP["DEUCALION_INSTALLED"])
+
+    def test_update_panel_fits_minimum_window(self):
+        o=object.__new__(APP["Overlay"])
+        o.canvas=Mock();o.W=300;o.H=250;o.language="fr";o.settings_tab="updates"
+        o.text=Mock();o.fit=lambda label,*args:label
+        o.release=APP["ReleaseCheck"]();o.release.latest="1.5.1";o.release.state="current"
+        o.luciole_release=APP["ReleaseCheck"]("1.4.1",APP["LUCIOLE_RELEASE_API"])
+        o.luciole_release.latest="1.5.0";o.luciole_release.state="newer"
+        o.draw_settings()
+        labels=[x.args[2] for x in o.text.call_args_list]
+        self.assertIn("LUCIOLE",labels);self.assertIn("DEUCALION",labels)
+        self.assertTrue(any("1.5.0" in str(x) for x in labels))
+        self.assertTrue(any("Luciole.exe" in str(x) for x in labels))
+        self.assertLess(max(x.args[1] for x in o.text.call_args_list),o.H)
+
     def test_complete_locales(self):
         self.assertEqual(len(APP["LANGUAGES"]),100)
-        self.assertEqual(len(APP["I18N"]),236)
+        self.assertEqual(len(APP["I18N"]),239)
         fmt=string.Formatter()
         for lang in APP["LANGUAGES"]:
             country=APP["LOCALE_META"][lang][0]
@@ -286,7 +309,87 @@ class OfflineTests(unittest.TestCase):
             row=reader.current.ranked()["HEAL"][0]
             self.assertIsNone(row["overheal"])
             self.assertIsNone(row["ehps"])
+            self.assertAlmostEqual(row["overheal_sample"],70)
+            self.assertAlmostEqual(row["heal_coverage"],100*1000/1500)
+            reader.history.save(reader.current)
+            saved=reader.history.db.execute("SELECT data FROM battles").fetchone()
+            actor=next(v for v in json.loads(saved[0])["actors"] if v["id"]==LAB.actor_id(a))
+            self.assertAlmostEqual(actor["overheal_sample"],70)
+            self.assertIsNone(actor["ehps"])
         finally:reader.history.close()
+
+    def test_matched_full_result_below_cap_without_prior_snapshot(self):
+        reader=APP["Reader"](offline=True)
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        try:
+            reader.feed(LAB.Identity(100000,a,"Fixture healer",24,True))
+            reader.feed(LAB.Identity(100000,b,"Fixture tank",32))
+            reader.feed(LAB.Effect(100000,b,npc,7,1,"damage",200))
+            reader.feed(LAB.Effect(101000,a,b,123,2,"heal",200))
+            reader.feed(LAB.State(101100,b,800,1000,None,None,sequence=2))
+            row=reader.current.ranked()["HEAL"][0]
+            self.assertEqual(row["overheal"],0)
+            # If no recent before-HP and the result is capped, overheal
+            # stays unknown for that effect instead of guessing.
+            reader.feed(LAB.Effect(104000,a,b,123,3,"heal",300))
+            reader.feed(LAB.State(104100,b,1000,1000,None,None,sequence=3))
+            row=reader.current.ranked()["HEAL"][0]
+            self.assertIsNone(row["overheal"]);self.assertEqual(row["heal_coverage"],40)
+            self.assertEqual(row["overheal_sample"],0)
+        finally:reader.history.close()
+
+    def test_intermediate_hp_snapshot_preserves_heal_confirmation(self):
+        reader=APP["Reader"](offline=True)
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        try:
+            reader.feed(LAB.Identity(100000,a,"Fixture healer",24,True))
+            reader.feed(LAB.Identity(100000,b,"Fixture tank",32))
+            reader.feed(LAB.Effect(100000,b,npc,7,1,"damage",200))
+            reader.feed(LAB.State(101000,b,700,1000,None,None))
+            reader.feed(LAB.Effect(101100,a,b,123,2,"heal",500))
+            reader.feed(LAB.State(101150,b,1000,1000,None,None))
+            reader.feed(LAB.State(101200,b,1000,1000,None,None,sequence=2))
+            row=reader.current.ranked()["HEAL"][0]
+            self.assertAlmostEqual(row["overheal"],40)
+            self.assertEqual(row["heal_coverage"],100)
+            # A different snapshot cannot prove an isolated heal.
+            reader.feed(LAB.Effect(101300,a,b,123,3,"heal",500))
+            reader.feed(LAB.State(101350,b,800,1000,None,None))
+            reader.feed(LAB.State(101400,b,1000,1000,None,None,sequence=3))
+            row=reader.current.ranked()["HEAL"][0]
+            self.assertIsNone(row["overheal"]);self.assertEqual(row["heal_coverage"],50)
+        finally:reader.history.close()
+
+    def test_farm_tab_switches_back_for_log_combat_sentinel(self):
+        from types import SimpleNamespace
+        o=object.__new__(APP["Overlay"])
+        o.reader=SimpleNamespace(avatar=SimpleNamespace(job=32))
+        o.farm=SimpleNamespace(last_job=(0,0),cutoff=10)
+        o.farm_last_avatar=0;o.farm_live_seen=0;o.farm_job=0
+        o.mode=3;o.farm_previous_mode=0;o.tab_manual=False
+        o.display={"show_mvp":True};o.detail_key=o.detail_session=None
+        with patch("time.time",return_value=100):
+            o.update_job_tab()
+            self.assertEqual(o.mode,3)
+        o.farm.last_job=(101,16)
+        with patch("time.time",return_value=102):
+            o.update_job_tab()
+            self.assertEqual(o.mode,6)
+        o.tab_manual=True;o.recipe_open=True;o.farm_compare=123
+        o.farm.last_job=(103,GATHER.COMBAT_JOB)
+        with patch("time.time",return_value=104):
+            o.update_job_tab(new_harvest=True)
+            self.assertEqual(o.mode,3)
+            self.assertFalse(o.tab_manual)
+        # A fresh confirmed live switch beats older log state.
+        o.reader.avatar.job=8
+        with patch("time.time",return_value=105):
+            o.update_job_tab()
+            self.assertEqual(o.mode,6)
+        o.reader.avatar.job=34
+        with patch("time.time",return_value=106):
+            o.update_job_tab()
+            self.assertEqual(o.mode,3)
 
     def test_farm_quality_and_jobs(self):
         ledger=GATHER.GatheringLedger(enabled=False)

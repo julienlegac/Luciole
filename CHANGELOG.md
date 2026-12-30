@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0 - update management and usability
+
+- Detect missing Python 3.13 x64 with Tkinter and .NET 8 x64 Runtime independently. Offer official download pages; no silent prerequisite installation.
+- The portable launcher checks the latest stable Luciole GitHub release. Download the matching Windows ZIP and verify both asset SHA-256 digests, the checksum file and archive layout. Ask before starting a new version. Retain the previous installation and local settings, history and favorites; offline launch remains available.
+- Settings > Updates shows Luciole and Deucalion versions separately, with an on-demand check. Existing releases prior to 1.5.0 require a one-time manual download to enable the updater.
+- Confirm isolated direct heals with matching HP results, including intermediate consistent snapshots. Show an explicitly partial overheal percentage and confirmed healing coverage if only some heals can be verified; effective HPS is not extrapolated. No data remains N/A.
+- Switch automatically between Farm and Combat in both directions, including log events that identify a combat job without its exact class. Delayed receipts cannot undo a confirmed transition.
+
 ## 1.4.1 - combat attribution and market pricing
 
 - Credit observed job summon damage and healing to its confirmed player owner, keeping companion details separate. Chocobos remain separate; ambiguous ownership is not inferred. Pet KOs and actions do not penalize the owner's Coach metrics.

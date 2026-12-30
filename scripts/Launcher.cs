@@ -30,6 +30,17 @@ internal static class Launcher
         }
     }
 
+    private static void OfferDownload(string component, string instructions, string url)
+    {
+        if (MessageBox.Show(component+" is required. "+instructions+"\n\n"
+            +"Prerequis manquant : "+component+". Ouvrir le site officiel de telechargement ? "
+            +"Installez-le puis relancez Luciole.",
+            "Luciole", MessageBoxButtons.YesNo, MessageBoxIcon.Information)==DialogResult.Yes)
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -40,8 +51,27 @@ internal static class Launcher
             if (!File.Exists(Path.Combine(app, "Luciole.cmd")) ||
                 !File.Exists(Path.Combine(app, "Setup.cmd")))
                 throw new IOException("Extract all files / Extrayez tous les fichiers.");
+            if (checkOnly) return Run(app, "Luciole.cmd --check", false, true);
+            bool python = Run(app, "Luciole.cmd --python-check", false, true)==0;
+            bool runtime = Run(app, "Luciole.cmd --runtime-check", false, true)==0;
+            if (!python || !runtime)
+            {
+                if (!python) OfferDownload("Python 3.13 x64 + Tkinter",
+                    "Download the Windows 64-bit installer for Python 3.13, include Tcl/Tk, then reopen Luciole.",
+                    "https://www.python.org/downloads/windows/");
+                if (!runtime) OfferDownload(".NET 8 Runtime x64",
+                    "Download .NET Runtime 8 for Windows x64 (not the SDK), then reopen Luciole.",
+                    "https://dotnet.microsoft.com/en-us/download/dotnet/8.0");
+                return 1;
+            }
+            // Only the packaged launcher checks public releases. --check is
+            // offline and the newly accepted launcher skips the check once.
+            if (!(args.Length==1 && args[0]=="--skip-update"))
+            {
+                int update = Run(app,"Luciole.cmd --update",false,true);
+                if (update==10) return 0;
+            }
             int ready = Run(app, "Luciole.cmd --check", false, true);
-            if (checkOnly) return ready;
             if (ready != 0)
             {
                 var response = MessageBox.Show(

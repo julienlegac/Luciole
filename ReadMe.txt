@@ -17,6 +17,7 @@ GETTING STARTED
 - Requires Windows, Python 3.13 and .NET 8.
   Python 3.13 (Windows 64-bit installer): https://www.python.org/downloads/windows/
   .NET 8 Runtime (Windows x64, .NET Runtime section): https://dotnet.microsoft.com/en-us/download/dotnet/8.0
+- The Windows launcher offers official download pages for missing Python/.NET prerequisites, then checks GitHub for a stable update. The ZIP is downloaded and verified automatically; starting the new version requires consent. The previous installation, settings, history and favorites remain intact. The main tab follows combat/farm job category changes in both directions.
 - Follow the source setup instructions in README.md, then run Setup.cmd --shortcut and open the Luciole shortcut. ACT is not required.
 - The portable launcher locates Python 3.13 automatically; use Luciole.cmd --check for a local prerequisite check.
 - The engine folder contains the decoder, game profile and compressed catalogs.
@@ -36,7 +37,7 @@ INTERFACE AND CONTROLS
 COMBAT
 - DPS: damage per second, total damage, critical/direct hits and KOs.
 - Tank: targeted hits, damage taken, damage taken per second, DPS and KOs.
-- Healer: raw HPS, total healing, DPS and KOs. Overheal is unavailable when reliable HP data is missing.
+- Healer: raw HPS, total healing, DPS and KOs. Overheal is exact only with all healing confirmed; a partial sample shows its actual percentage and coverage. N/A means no confirmed heal. Effective HPS stays unavailable on incomplete data.
 - DPS, Tank, and Heal rankings include all players. The global MVP shows up to four participants, using normalized role-specific weighting: DPS 100% damage, tank 65% targeted hits and 35% DPS, heal 80% effective healing when confirmed and 20% DPS. All scores penalize KOs; ~ indicates raw-healing fallback. See README.md for the formula.
 - Duty sessions retain the entire run across pulls and internal zoning; only live session identities are retained.
 - Combat history and player details show recorded statistics and abilities.
@@ -110,6 +111,7 @@ PRISE EN MAIN
 - Nécessite Windows, Python 3.13 et .NET 8.
   Python 3.13 (installateur Windows 64 bits) : https://www.python.org/downloads/windows/
   .NET 8 Runtime (Windows x64, section .NET Runtime) : https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0
+- Le lanceur Windows propose les sites officiels si Python/.NET manquent, puis vérifie les versions stables sur GitHub. Le ZIP est téléchargé et vérifié automatiquement ; le lancement de la nouvelle version demande votre accord. L'ancienne installation, les réglages, l'historique et les favoris sont conservés. Les onglets suivent automatiquement les changements de catégorie de job Combat/Farm dans les deux sens.
 - Suivre l'installation depuis les sources dans README.md, puis lancer Setup.cmd --shortcut et ouvrir le raccourci Luciole. ACT n'est pas nécessaire.
 - Le lanceur portable recherche Python 3.13 automatiquement ; Luciole.cmd --check vérifie les prérequis locaux.
 - Le dossier engine contient le moteur de décodage, le profil du jeu et les catalogues compressés.
@@ -129,7 +131,7 @@ INTERFACE ET COMMANDES
 COMBAT
 - DPS : dégâts par seconde, dégâts totaux, coups critiques/directs et KO.
 - Tank : coups ciblés, dégâts reçus, dégâts reçus par seconde, DPS et KO.
-- Healer : HPS bruts, soins totaux, DPS et KO. L'overheal est indisponible lorsque les données de PV fiables manquent.
+- Healer : HPS bruts, soins totaux, DPS et KO. L'overheal est exact lorsque tous les soins sont confirmés ; un échantillon partiel indique son pourcentage et sa couverture. N/D signifie aucun soin confirmé. Les HPS utiles restent indisponibles si les données sont incomplètes.
 - Les classements DPS, Tank et Heal incluent tous les joueurs. Le MVP global affiche jusqu'à quatre participants avec pondération normalisée par rôle : DPS 100 % dégâts, tank 65 % coups ciblés et 35 % DPS, heal 80 % soins utiles si confirmés et 20 % DPS. Les K.O. pénalisent tous les scores ; ~ indique le recours aux soins bruts. Voir README.md pour la formule.
 - Les invocations de job identifiées contribuent aux dégâts et soins de leur propriétaire, sans lui compter leurs K.O. ni leurs actions dans Coach. Les chocobos restent séparés ; aucun lien ambigu n'est déduit.
 - Les sessions en donjon cumulent les combats et transitions internes ; seules les identités de la session en cours sont conservées.

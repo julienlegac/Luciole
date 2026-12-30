@@ -71,6 +71,12 @@ def heal_values(s,duration):
     if s["heal"]<=0:return None,None
     if s["heal_checked"]!=s["heal"]:return None,None
     return s["effective_heal"]/duration,100*(s["heal"]-s["effective_heal"])/s["heal"]
+def heal_sample(s):
+    """Confirmed portion only, never extrapolate it into total effective HPS."""
+    raw,checked,useful=s["heal"],s["heal_checked"],s["effective_heal"]
+    if not 0<checked<=raw or not 0<=useful<=checked:return None,None
+    return 100*(checked-useful)/checked,100*checked/raw
+
 def amount(x):
     v=hx(x)
     return (v>>16)+((v&255)*65536 if v&0x4000 else 0)
@@ -609,9 +615,9 @@ class Session:
         for key in self.party:
             s=stats[key]
             if key not in self.names:continue
-            j=self.jobs.get(key,0); r=role(j);ehps,overheal=heal_values(s,duration)
+            j=self.jobs.get(key,0); r=role(j);ehps,overheal=heal_values(s,duration);oh_sample,oh_coverage=heal_sample(s)
             result[r].append(dict(key=key,name=self.names[key],job=JOBS.get(j,"?"),role=r,
-                dps=s["damage"]/duration,hps=s["heal"]/duration,ehps=ehps,overheal=overheal,
+                dps=s["damage"]/duration,hps=s["heal"]/duration,ehps=ehps,overheal=overheal,overheal_sample=oh_sample,heal_coverage=oh_coverage,
                 dtps=s["taken"]/duration,crit_pct=100*s["crit"]/s["hits"] if s["hits"] else None,
                 direct_pct=100*s["direct"]/s["hits"] if s["hits"] else None,
                 deaths=s["deaths"],taken=s["taken"],single=s["single"],damage=s["damage"],heal=s["heal"],received_heal=s["received_heal"]))
@@ -695,13 +701,16 @@ DEVELOPER_NAME="Ozzlo"
 DEVELOPER_GITHUB="https://github.com/julienlegac"
 DEVELOPER_LINKS=(("GitHub",DEVELOPER_GITHUB),("X","https://x.com/Ozzlo_"),("Instagram","https://www.instagram.com/ozzlo/"))
 DEUCALION_INSTALLED="1.5.1"
+LUCIOLE_INSTALLED=Path(__file__).with_name("VERSION").read_text(encoding="ascii").strip()
+LUCIOLE_RELEASE_API="https://api.github.com/repos/julienlegac/Luciole/releases/latest"
 DEUCALION_RELEASE_API="https://api.github.com/repos/ff14wed/deucalion/releases/latest"
 def version_tuple(tag):
     m=re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)",tag.strip(),flags=re.I)
     if not m:raise ValueError("Invalid version tag")
     return tuple(map(int,m.groups()))
 class ReleaseCheck:
-    def __init__(self):
+    def __init__(self,installed=DEUCALION_INSTALLED,api=DEUCALION_RELEASE_API):
+        self.installed=installed;self.api=api
         self.state="idle";self.latest=None;self.checked=None;self.worker=None
     def refresh(self):
         if self.worker and self.worker.is_alive():return
@@ -709,12 +718,13 @@ class ReleaseCheck:
         self.worker=threading.Thread(target=self.check,daemon=True);self.worker.start()
     def check(self):
         try:
-            request=urllib.request.Request(DEUCALION_RELEASE_API,headers={"Accept":"application/vnd.github+json","User-Agent":"Dotty-Raid-Meter-release-check"})
+            request=urllib.request.Request(self.api,headers={"Accept":"application/vnd.github+json","User-Agent":"Dotty-Raid-Meter-release-check"})
             with urllib.request.urlopen(request,timeout=6) as response:
                 raw=response.read(256001)
             if len(raw)>256000:raise ValueError("Release response too large")
             data=json.loads(raw);tag=data["tag_name"]
-            installed=version_tuple(DEUCALION_INSTALLED);latest=version_tuple(tag)
+            if data.get("draft") or data.get("prerelease"):raise ValueError("Not a stable release")
+            installed=version_tuple(self.installed);latest=version_tuple(tag)
             self.latest=".".join(map(str,latest));self.checked=dt.datetime.now()
             self.state="newer" if latest>installed else "current" if latest==installed else "older"
         except (OSError,ValueError,TypeError,KeyError):
@@ -743,12 +753,12 @@ class HistoryStore:
         actors=[]
         for key,v in session.full_stats.items():
             meta=session.full_meta.get(key,{"name":key,"type":"npc","job":"","owner":""})
-            ehps,overheal=heal_values(v,duration)
+            ehps,overheal=heal_values(v,duration);oh_sample,oh_coverage=heal_sample(v)
             actors.append(dict(id=key,**meta,dps=v["damage"]/duration,hps=v["heal"]/duration,
                 damage=v["damage"],heal=v["heal"],taken=v["taken"],received_heal=v["received_heal"],
                 deaths=v["deaths"],crit=100*v["crit"]/v["hits"] if v["hits"] else 0,
                 direct_pct=100*v["direct"]/v["hits"] if v["hits"] else None,
-                dtps=v["taken"]/duration,single=v["single"],overheal=overheal,ehps=ehps,
+                dtps=v["taken"]/duration,single=v["single"],overheal=overheal,ehps=ehps,overheal_sample=oh_sample,heal_coverage=oh_coverage,
                 skills=[dict(id=label if isinstance(label,int) else None,name=translated_game_name("en","actions",label) if isinstance(label,int) else label,damage=c["damage"],heal=c["heal"],hits=c["hits"]) for label,c in session.full_skills.get(key,{}).items()]))
         data=dict(id=session.history_id,started=session.full_start,zone=session.zone,zone_id=session.zone_id,duration=duration,actors=actors,local_id=session.local_id,personal=session.personal_summary())
         try:
@@ -1100,20 +1110,36 @@ class Reader:
                     self.avatar.local=LAB.actor_id(e.actor);self.current.local_id=self.avatar.local
                     self.identity_confirmed=True
             return
-        # A matched result can confirm a single isolated direct heal.
+        # An ordinary HP snapshot may precede the matching action result.
+        # Keep an isolated pending heal only while snapshots are consistent;
+        # never assign an unrelated action result or guess the missing HP.
         if isinstance(e,LAB.State):
-            pending=self.pending_heals.pop(e.actor,None)
+            pending=self.pending_heals.get(e.actor)
             if pending:
                 ss,heal,before,credit=pending
-                maximum=e.maxhp or before.maxhp
-                if (ss is self.current and e.sequence==heal.sequence and 0<=e.t-heal.t<=2000
-                    and maximum==before.maxhp and e.hp==min(maximum,before.hp+heal.amount)):
-                    useful=e.hp-before.hp
+                maximum=e.maxhp or (before.maxhp if before else None)
+                expected=min(before.maxhp,before.hp+heal.amount) if before else None
+                valid=ss is self.current and 0<=e.t-heal.t<=2000 and (before is None or maximum==before.maxhp)
+                useful=None
+                if valid and e.sequence==heal.sequence:
+                    if before is not None and e.hp==expected:
+                        useful=e.hp-before.hp
+                    elif before is None and e.maxhp and heal.amount<=e.hp<e.maxhp:
+                        # An isolated, matched full result below the HP cap
+                        # confirms the whole direct heal fit. At the cap it
+                        # cannot reveal how much was wasted without prior HP.
+                        useful=heal.amount
+                if useful is not None:
                     ht=heal.t/1000
                     ss.add(ht,credit,"heal_checked",heal.amount);ss.add(ht,credit,"effective_heal",useful)
                     ss.full_stats[credit]["heal_checked"]+=heal.amount;ss.full_stats[credit]["effective_heal"]+=useful
                     ss.history_dirty=True
+                    self.pending_heals.pop(e.actor,None)
+                elif not (valid and e.sequence is None and before is not None and e.hp in (before.hp,expected)):
+                    self.pending_heals.pop(e.actor,None)
             self.hp_dirty.discard(e.actor)
+        if isinstance(e,LAB.Death):
+            self.pending_heals.pop(e.actor,None);self.hp_dirty.add(e.actor)
         # Any competing effect invalidates attribution; don't guess a prior HP.
         if isinstance(e,LAB.Effect):
             prior=model.states.get(e.target)
@@ -1175,8 +1201,9 @@ class Reader:
                     self.targeted.clear();self.targeted_order.clear()
             credit=ss.credited_source(src)
             credited_player=player(credit)
-            if e.kind=="heal" and credited_player and clean and prior and prior.maxhp and 0<=e.t-prior.t<=2000:
-                self.pending_heals[e.target]=(ss,e,prior,credit)
+            if e.kind=="heal" and credited_player and clean and e.amount>0:
+                before=prior if prior and prior.maxhp and 0<=prior.hp<=prior.maxhp and 0<=e.t-prior.t<=2000 else None
+                self.pending_heals[e.target]=(ss,e,before,credit)
             if e.kind=="damage":
                 if is_src or pet_src:
                     if not (is_dst or pet_dst):self.enemies.add(e.target)
@@ -1415,6 +1442,9 @@ def load_locales():
 LOCALE_META,LOCALE_CATALOGS=load_locales()
 # New optional strings fall back to English in the existing translated catalogs.
 I18N.update({
+    "stat_oh_sample":("v\u00e9rifi\u00e9s","checked","gepr\u00fcft","\u78ba\u8a8d\u6e08\u307f"),
+    "luciole_update_current":("\u00c0 jour","Up to date","Aktuell","\u6700\u65b0"),
+    "luciole_update_newer":("Relancer Luciole.exe pour la mise \u00e0 jour","Reopen Luciole.exe to update","Luciole.exe zum Update neu starten","Luciole.exe\u3092\u518d\u8d77\u52d5\u3057\u3066\u66f4\u65b0"),
     "personal_title":("BILAN PERSONNEL","PERSONAL REVIEW","PERSÖNLICHE AUSWERTUNG","個人レポート"),
     "personal_actions":("Actions observées / min","Observed actions/min","Beobachtete Aktionen/min","観測アクション/分"),
     "personal_gap":("Plus long intervalle observé","Longest observed gap","Längste beobachtete Pause","最長の観測間隔"),
@@ -1582,12 +1612,13 @@ class Overlay:
         self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_col=0
         self.history_sort="dps";self.history_desc=True;self.history_boxes=[];self.coach_open=False;self.coach_return=False;self.coach_job=None;self.coach_choose=False;self.coach_identity=None
         self.release=ReleaseCheck()
+        self.luciole_release=ReleaseCheck(LUCIOLE_INSTALLED,LUCIOLE_RELEASE_API)
         self.farm=GATHER.GatheringLedger(enabled=not preview and not smoke)
         self.market=GATHER.Market(enabled=not preview and not smoke)
         self.farm_world="";self.farm_boxes=[];self.farm_name_boxes=[];self.farm_hover_pos=None;self.farm_scroll=0;self.farm_compare=None;self.farm_reset_until=0
         self.recipe_open=False;self.recipe_catalog=None;self.resource_catalog=None;self.recipe_category="craft";self.recipe_favorites=set();self.recipe_favorites_only=False;self.recipe_high_only=False;self.recipe_auto_groups=set();self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_quality="NQ";self.recipe_expanded=set();self.recipe_group_query=None;self.recipe_editing=False;self.recipe_entry=None;self.recipe_var=None;self.recipe_entry_sync=False;self.recipe_search_timer=None
         self.farm_previous_mode=0;self.farm_job=0;self.farm_last_avatar=0;self.farm_live_seen=0;self.main_tab_boxes=[];self.tab_manual=False
-        if not preview and not smoke:self.release.refresh()
+        if not preview and not smoke:self.release.refresh();self.luciole_release.refresh()
         if not preview and not smoke:
             try:
                 cfg=json.loads((self.SETTINGS if self.SETTINGS.is_file() else self.SETTINGS.with_name("DottyRaidMeter.settings.json")).read_text(encoding="utf-8"))
@@ -1782,7 +1813,8 @@ class Overlay:
                 else:
                     c.create_line(cx-1,cy+1,cx+7,cy-7,fill=color,width=2,arrow="last")
             elif action=="settings":
-                self.text(cx,cy,"!" if self.release.state=="newer" else "\u2699","#e8c77d" if self.release.state=="newer" else color,12,True,"center")
+                newer=self.release.state=="newer" or self.luciole_release.state=="newer"
+                self.text(cx,cy,"!" if newer else "\u2699","#e8c77d" if newer else color,12,True,"center")
             else:
                 for dy in (-4,0,4):c.create_line(cx-5,cy+dy,cx+5,cy+dy,fill=color,width=1)
             self.window_boxes.append((action,x1,y1,x2,y2))
@@ -1935,15 +1967,17 @@ class Overlay:
         elif self.settings_tab=="cache_tab":
             self.draw_cache_settings()
         elif self.settings_tab=="updates":
-            self.text(12,82,"DEUCALION", "#e8d8ba",10,True)
-            self.text(12,103,self.t("version_installed",v=DEUCALION_INSTALLED),size=10)
-            self.text(12,123,self.t("version_latest",v=self.release.latest or "—"),size=10)
-            state=self.release.state
-            self.text(12,145,self.fit(self.t("update_"+state),w-24,9,True),"#73ddae" if state=="current" else "#e8c77d",9,True)
-            c.create_rectangle(12,158,w-12,185,fill=self.CARD,outline="#c7aa72")
-            self.text(w/2,171,self.t("update_refresh"),"#e8d8ba",10,True,"center")
-            self.text(12,197,self.fit(self.t("update_no_auto"),w-24,8),self.MUTED,8)
-            if self.release.checked:self.text(12,214,self.t("update_checked",t=self.release.checked.strftime("%H:%M")),self.MUTED,8)
+            for y,title,check in ((75,"LUCIOLE",self.luciole_release),(135,"DEUCALION",self.release)):
+                self.text(12,y,title,self.WARM,10,True)
+                half=(w-30)/2
+                self.text(12,y+17,self.fit(self.t("version_installed",v=check.installed),half,8),self.TEXT,8)
+                self.text(w/2,y+17,self.fit(self.t("version_latest",v=check.latest or "-"),half,8),self.TEXT,8)
+                state=check.state
+                token="luciole_update_"+state if title=="LUCIOLE" and state in ("current","newer") else "update_"+state
+                self.text(12,y+34,self.fit(self.t(token),w-24,9,True),"#73ddae" if state=="current" else "#e8c77d",9,True)
+            c.create_rectangle(12,181,w-12,207,fill=self.CARD,outline="#c7aa72")
+            self.text(w/2,194,self.t("update_refresh"),"#e8d8ba",10,True,"center")
+            self.text(12,h-27,self.fit(self.t("autosave"),w-24,8),self.MUTED,8)
         elif self.settings_tab=="stats_tab":
             self.display_boxes=[]
             step=min(42,max(23,(h-107)//5))
@@ -2051,8 +2085,8 @@ class Overlay:
             elif self.settings_tab=="cache_tab":
                 if 134<=e.y<=166 and 12<=e.x<=self.W-12:self.clear_cache();return
             elif self.settings_tab=="updates":
-                if 158<=e.y<=185 and 12<=e.x<=self.W-12:
-                    self.release.refresh();self.draw();return
+                if 181<=e.y<=207 and 12<=e.x<=self.W-12:
+                    self.release.refresh();self.luciole_release.refresh();self.draw();return
             elif self.settings_tab=="stats_tab":
                 for key,x1,y1,x2,y2 in self.display_boxes:
                     if x1<=e.x<=x2 and y1<=e.y<=y2:
@@ -2355,13 +2389,18 @@ class Overlay:
             return (f"{self.t('stat_damage')} {b(v['damage'])} | {ko}",
                     f"{self.t('stat_crit')} {pct(v.get('crit_pct'))} | {self.t('stat_direct')} {pct(v.get('direct_pct'))}")
         if r=="HEAL":
-            oh=self.t("stat_oh_unknown") if v.get("overheal") is None else f"Overheal {v['overheal']:.0f}%"
+            oh=self.overheal_label(v)
             return (f"{self.t('stat_heal')} {b(v['heal'])} | {ko}",
                     f"{b(v['dps'])} DPS | {oh}")
         if r=="TANK":
             return (f"{self.t('stat_taken')} {b(v['taken'])} | {b(v.get('dtps'))} DTPS",
                     f"{b(v['dps'])} DPS | {ko}")
         return (f"{self.t('stat_taken')} {b(v['taken'])} | {ko}",self.actor_label(v.get("owner","")))
+    def overheal_label(self,v):
+        if v.get("overheal") is not None:return f"Overheal {v['overheal']:.0f}%"
+        if v.get("overheal_sample") is not None:
+            return f"Overheal ~{v['overheal_sample']:.0f}% ({v['heal_coverage']:.0f}% {self.t('stat_oh_sample')})"
+        return self.t("stat_oh_unknown")
     def role_primary(self,r,v,heal_key="hps"):
         if r=="DPS":return f"{self.brief_stat(v['dps'])} DPS"
         if r=="HEAL":return f"{self.brief_stat(v.get(heal_key) or 0)} {'eHPS' if heal_key=='ehps' else 'HPS'}"
@@ -2438,26 +2477,40 @@ class Overlay:
                 name=self.market.item_name(row.item,"fr")
                 if name:row.name=name;self.farm.dirty=True
         self.farm.save()
+        self.update_job_tab(new_harvest)
+        if self.mode==6:self.market.catalog()
+
+    def update_job_tab(self,new_harvest=False):
         avatar_job=self.reader.avatar.job
         if avatar_job in JOBS and avatar_job!=self.farm_last_avatar:
             self.farm_last_avatar=avatar_job;self.farm_live_seen=time.time()
         logged_ts,logged_job=self.farm.last_job
-        # A fresh logged class-change can supplement a stale combat feed.
+        # Native log may report COMBAT_JOB (-1), meaning a combat job without
+        # the exact class ID. Treat it as combat, not unknown.
         job=logged_job if logged_ts>=self.farm.cutoff and logged_ts>=self.farm_live_seen else avatar_job
+        def group(j):
+            return "farm" if j in GATHER.JOB_CODES else "combat" if j==GATHER.COMBAT_JOB or j in JOBS else None
+        before=group(self.farm_job);after=group(job)
         if job!=self.farm_job:
-            before=self.farm_job;self.farm_job=job
-            if before in JOBS and job in JOBS and (before in GATHER.JOB_CODES)!=(job in GATHER.JOB_CODES):
-                self.tab_manual=False
-            if not self.tab_manual and job in GATHER.JOB_CODES and before not in GATHER.JOB_CODES and not self.settings_open and not self.history_open:
-                if self.mode!=6:self.farm_previous_mode=self.mode
-                self.detail_key=None;self.detail_session=None;self.mode=6
-            elif not self.tab_manual and before in GATHER.JOB_CODES and job in JOBS and job not in GATHER.JOB_CODES and self.mode==6 and self.farm_compare is None and not self.recipe_open:
-                self.mode=self.farm_previous_mode if self.farm_previous_mode in range(6) else 0
-            self.nextdraw=0
+            self.farm_job=job;self.nextdraw=0
+        # Maintain the last known category through temporary unknown job events.
+        previous=getattr(self,"last_job_category",None) or before
+        if after:self.last_job_category=after
+        changed=bool(after and after!=previous)
+        if changed:
+            if previous:self.tab_manual=False
+            if not self.tab_manual:
+                self.detail_key=None;self.detail_session=None
+                if after=="farm" and self.mode!=6:
+                    self.farm_previous_mode=self.mode;self.mode=6
+                elif after=="combat" and previous=="farm" and self.mode==6:
+                    modes=range(6 if self.display["show_mvp"] else 5)
+                    self.mode=self.farm_previous_mode if self.farm_previous_mode in modes else 0
+                self.nextdraw=0
         if new_harvest:self.farm_anim_start=time.time()
-        if new_harvest and self.mode!=6 and not self.tab_manual and not self.settings_open and not self.history_open:
+        # Delayed log receipts must not undo an observed switch back to combat.
+        if new_harvest and after!="combat" and self.mode!=6 and not self.tab_manual:
             self.farm_previous_mode=self.mode;self.detail_key=None;self.detail_session=None;self.mode=6;self.nextdraw=0
-        if self.mode==6:self.market.catalog()
     def choose_farm_world(self):
         from tkinter import ttk
         if getattr(self,"farm_world_window",None) and self.farm_world_window.winfo_exists():
@@ -3073,6 +3126,8 @@ class Overlay:
         self.draw_footer(compact)
     def history_metric(self,v,k):
         val=v.get(k)
+        if k=="overheal" and val is None and v.get("overheal_sample") is not None:
+            return f"~{v['overheal_sample']:.1f}% ({v['heal_coverage']:.0f}% {self.t('stat_oh_sample')})"
         if val is None:return self.t("unavailable")
         if k=="type":return self.t("history_"+val)
         if k=="job":return str(val)
@@ -3272,7 +3327,7 @@ class Overlay:
         if self.display["detail_heal"]:
             lines.append((self.t("totals_heal",n=v["heal"],rate=v["hps"]),COLORS["HEAL"],True))
             if v.get("overheal") is None:
-                lines.append((self.t("stat_oh_unknown"),self.MUTED,False))
+                lines.append((self.overheal_label(v),self.MUTED,False))
                 lines.append((self.t("stat_oh_explain"),self.MUTED,False))
             else:
                 lines.append((f"eHPS {v['ehps']:,.1f} | Overheal {v['overheal']:.1f}%",COLORS["HEAL"],True))
