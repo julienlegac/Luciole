@@ -44,6 +44,92 @@ class OfflineTests(unittest.TestCase):
             self.assertIn("Lv. 42 | Untradeable",labels)
             self.assertEqual([c.args for c in o.market.request.call_args_list],
                              [("Moogle",101,"NQ"),("Moogle",102,"NQ")])
+    def test_role_tab_order_and_preference_recovery(self):
+        normalize=APP["normalize_role_tabs"];reorder=APP["reordered_role_tabs"]
+        default=[0,2,1,3,4,5]
+        self.assertEqual(normalize(None),default)
+        self.assertEqual(normalize([5,True,5,"2",-1,3]),[5,3,0,2,1,4])
+        self.assertEqual(reorder(default,1,0),[1,0,2,3,4,5])
+        self.assertEqual(reorder(default,0,5),[2,1,3,4,5,0])
+        self.assertEqual(reorder(default,0,None),default)
+        self.assertEqual(reorder([0,5,2,1,3,4],4,0,False),[4,5,0,2,1,3])
+        self.assertEqual(reorder(default,5,0,False),default)
+
+    def test_role_tab_click_drag_cancel_and_keyboard(self):
+        from types import SimpleNamespace
+        o=object.__new__(APP["Overlay"])
+        o.canvas=Mock();o.W=400;o.mode=0;o.role_drag=None;o.role_tab_order=[0,2,1,3,4,5]
+        o.display=dict(APP["DISPLAY_DEFAULTS"]);o.display["show_mvp"]=True
+        o.edit=True;o.recipe_editing=False;o.minimized=False;o.settings_open=False;o.history_open=False
+        o.window_boxes=[];o.main_tab_boxes=[];o.scrollbars=[];o.credit_boxes=[]
+        o.detail_key="old";o.detail_session=object();o.farm_previous_mode=0
+        o.language="en";o.text=Mock();o.fit=lambda label,*args:label;o.rule=Mock();o.save=Mock()
+        o.draw=o.draw_role_tabs
+        o.draw()
+        def point(i,y=78):
+            box=o.role_tab_boxes[i]
+            return SimpleNamespace(x=(box[1]+box[3])/2,y=y)
+        o.mouse_down(point(2));o.mouse_up(point(2))
+        self.assertEqual(o.mode,1);self.assertIsNone(o.detail_key);o.save.assert_not_called()
+        o.mouse_down(point(5));o.mouse_move(point(0))
+        self.assertEqual([box[0] for box in o.role_tab_boxes],[5,0,2,1,3,4])
+        self.assertEqual(o.role_tab_order,[0,2,1,3,4,5])
+        o.mouse_up(point(0))
+        self.assertEqual(o.mode,1);self.assertEqual(o.role_tab_order,[5,0,2,1,3,4]);o.save.assert_called_once()
+        o.mouse_down(point(0));o.mouse_move(point(4));o.mouse_up(point(4,170))
+        self.assertEqual(o.role_tab_order,[5,0,2,1,3,4]);o.save.assert_called_once()
+        o.cycle(1);self.assertEqual(o.mode,3)
+        o.cycle(-1);self.assertEqual(o.mode,1)
+        o.display["show_mvp"]=False;o.draw()
+        self.assertEqual([box[0] for box in o.role_tab_boxes],[0,2,1,3,4])
+        o.mouse_down(point(4));o.mouse_move(point(0));o.mouse_up(point(0))
+        self.assertEqual(o.role_tab_order,[5,4,0,2,1,3])
+        o.display["show_mvp"]=True;o.draw()
+        self.assertEqual([box[0] for box in o.role_tab_boxes],o.role_tab_order)
+
+    def test_rank_highlight_identity_and_rendering(self):
+        from types import SimpleNamespace
+        Session=APP["Session"]
+        own="10000001";other="10000002"
+        ss=Session("1","Zone",100,local_id=own,names={own:"Same name",other:"Same name"},jobs={own:32,other:34},party={own,other})
+        ss.hostile=[100,110];ss.events=[(101,own,"damage",500),(102,own,"single",1),(103,other,"damage",700)]
+        rows=ss.ranked()
+        self.assertEqual([v["key"] for v in APP["all_players"](rows) if v["is_local"]],[own])
+        for kind in ("DPS","TANK","HEAL"):
+            self.assertEqual([v["key"] for v in APP["role_ranking"](rows,kind) if v["is_local"]],[own])
+        self.assertEqual([v["key"] for v in APP["mvp_ranking"](rows) if v["is_local"]],[own])
+        ss.local_id=""
+        self.assertFalse(any(v["is_local"] for v in APP["all_players"](ss.ranked())))
+        ss.local_id=own
+        o=object.__new__(APP["Overlay"])
+        o.canvas=Mock();o.W=400;o.H=600;o.language="en";o.reader=SimpleNamespace(selected=ss)
+        o.display=dict(APP["DISPLAY_DEFAULTS"]);o.rank_scroll={};o.mvp_scroll=0;o.rank_regions=[];o.global_sort_boxes=[];o.row_boxes=[]
+        o.global_sort="dps";o.global_desc=True;o.job_badge=Mock();o.text=Mock();o.fit=lambda label,*args:label
+        o.draw_scrollbar=Mock();o.rule=Mock();o.root=None
+        has_highlight=lambda:sum(call.kwargs.get("fill")==o.OWN_BG for call in o.canvas.create_rectangle.call_args_list)
+        o.draw_global(rows,145,False);self.assertEqual(has_highlight(),1)
+        o.canvas.reset_mock();o.draw_mvp(ss,rows,145,False);self.assertEqual(has_highlight(),1)
+        # Each role leaderboard uses the exact same local actor marker.
+        with patch("tkinter.font.Font") as font:
+            font.return_value.measure.return_value=50
+            for kind in ("DPS","TANK","HEAL"):
+                o.canvas.reset_mock()
+                o.section(kind,APP["role_ranking"](rows,kind),2,12,145,376,60,24,False)
+                self.assertEqual(has_highlight(),1)
+
+    def test_role_tab_persistence(self):
+        from types import SimpleNamespace
+        o=object.__new__(APP["Overlay"])
+        o.preview=False;o.smoke=False;o.maximized=False;o.W=400;o.H=600
+        o.offset=None;o.detached=False;o.desktop_pos=None;o.bindings=dict(APP["DEFAULT_KEYS"])
+        o.opacity=.94;o.language="fr";o.show_avatar=True;o.avatar_gender="m";o.display=dict(APP["DISPLAY_DEFAULTS"])
+        o.farm_world="Moogle";o.coach_identity=None;o.recipe_favorites=set();o.role_tab_order=[5,1,0,2,3,4]
+        with tempfile.TemporaryDirectory() as d:
+            o.SETTINGS=Path(d)/"settings.json";o.save()
+            settings=json.loads(o.SETTINGS.read_text(encoding="utf-8"))
+            self.assertEqual(APP["normalize_role_tabs"](settings["role_tab_order"]),o.role_tab_order)
+            self.assertEqual(settings["farm_world"],"Moogle")
+
     def test_synthetic_decoder(self):
         LAB.self_test()
 

@@ -26,6 +26,7 @@ GETTING STARTED
 - Settings, local fight history and Farm session data are stored in AppData\Local.
 
 INTERFACE AND CONTROLS
+- Your confirmed character is highlighted in gold in combat rankings and saved combat history. Drag and drop ranking tabs to reorder them; Luciole remembers the order.
 - Insert: minimize/restore to the small Luciole badge at the bottom left.
 - The window-arrow button detaches or reattaches Luciole. In detached mode, drag Luciole to any monitor, then maximize it on that monitor; it remains visible independently of FFXIV.
 - End: exit. Page Up / Page Down: switch combat categories.
@@ -120,6 +121,7 @@ PRISE EN MAIN
 - Les réglages, l'historique local des combats et la session Farm sont conservés dans AppData\Local.
 
 INTERFACE ET COMMANDES
+- Votre personnage identifié est surligné en doré dans les classements et l'historique des combats. Glissez les onglets pour les réorganiser ; Luciole mémorise leur ordre.
 - Inser : réduire/restaurer via la miniature Luciole en bas à gauche.
 - Fin : quitter. Page haut / Page bas : changer de catégorie de combat.
 - Les onglets Combat et Farm restent accessibles pendant l'attente de données.

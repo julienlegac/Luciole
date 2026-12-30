@@ -15,6 +15,22 @@ JOBS = {1:"GLA",2:"PGL",3:"MRD",4:"LNC",5:"ARC",6:"CNJ",7:"THM",19:"PLD",20:"MNK
 TANKS = {1,3,19,21,32,37}
 HEALS = {6,24,28,33,40}
 COLORS={"DPS":"#ee727d","TANK":"#6daffb","HEAL":"#73ddae","COMP":"#edc66c"}
+ROLE_TAB_ORDER=(0,2,1,3,4,5)
+def normalize_role_tabs(value):
+    order=[]
+    if isinstance(value,(list,tuple)):
+        for mode in value:
+            if type(mode) is int and mode in ROLE_TAB_ORDER and mode not in order:order.append(mode)
+    return order+[mode for mode in ROLE_TAB_ORDER if mode not in order]
+def reordered_role_tabs(order,source,index,show_mvp=True):
+    order=normalize_role_tabs(order)
+    visible=[mode for mode in order if mode!=5 or show_mvp]
+    if source not in visible or index is None or not 0<=index<len(visible):return order
+    visible.remove(source);visible.insert(index,source)
+    it=iter(visible)
+    return [mode if mode==5 and not show_mvp else next(it) for mode in order]
+def own_player(actor_id,local_id):
+    return bool(local_id and actor_id==local_id)
 def role(job): return "TANK" if job in TANKS else "HEAL" if job in HEALS else "DPS"
 def hx(x): return int(x or "0",16)
 def player(x): return len(x)==8 and x.startswith("1")
@@ -616,7 +632,7 @@ class Session:
             s=stats[key]
             if key not in self.names:continue
             j=self.jobs.get(key,0); r=role(j);ehps,overheal=heal_values(s,duration);oh_sample,oh_coverage=heal_sample(s)
-            result[r].append(dict(key=key,name=self.names[key],job=JOBS.get(j,"?"),role=r,
+            result[r].append(dict(key=key,name=self.names[key],job=JOBS.get(j,"?"),role=r,is_local=own_player(key,self.local_id),
                 dps=s["damage"]/duration,hps=s["heal"]/duration,ehps=ehps,overheal=overheal,overheal_sample=oh_sample,heal_coverage=oh_coverage,
                 dtps=s["taken"]/duration,crit_pct=100*s["crit"]/s["hits"] if s["hits"] else None,
                 direct_pct=100*s["direct"]/s["hits"] if s["hits"] else None,
@@ -1594,7 +1610,7 @@ def clamp_desktop(x,y,w,h,bounds):
 class Overlay:
     W=400
     BG="#13141a"; CARD="#202127"; MUTED="#a7a29a"; TEXT="#f2ebdd"
-    GOLD="#c7aa72"; LINE="#49433a"; WARM="#e8d8ba"
+    GOLD="#c7aa72"; LINE="#49433a"; WARM="#e8d8ba"; OWN_BG="#393024"; OWN_BORDER="#e5be73"
     SETTINGS=Path(os.environ.get("LOCALAPPDATA",os.environ["APPDATA"]))/"DottyRaidMeterDirect.settings.json"
     def __init__(self,reader,preview=False,smoke=False):
         self.reader=reader;self.preview=preview;self.smoke=smoke;self.mode=0;self.enabled=True
@@ -1605,6 +1621,7 @@ class Overlay:
         self.bindings=dict(DEFAULT_KEYS);self.settings_open=False;self.capture=None;self.capture_prev=None;self.settings_notice=""
         self.opacity=0.94;self.opacity_drag=False;self.opacity_track=(12,0,100)
         self.language="en";self.show_avatar=True;self.avatar_gender="m";self.farm_anim_start=0;self.settings_tab="general";self.cache_clear_until=0;self.cache_notice=""
+        self.role_tab_order=normalize_role_tabs(None);self.role_drag=None
         self.role_tab_boxes=[];self.global_sort_boxes=[];self.global_sort="dps";self.global_desc=True
         self.icons=IconCache(enabled=not preview and not smoke);self.icon_images=collections.OrderedDict()
         self.display=dict(DISPLAY_DEFAULTS);self.detail_key=None;self.detail_session=None;self.detail_scroll=0;self.row_boxes=[];self.detail_back=None
@@ -1639,6 +1656,7 @@ class Overlay:
                 favorites=cfg.get("catalog_favorites",[])
                 if isinstance(favorites,list):self.recipe_favorites={v for v in favorites[:10000] if type(v) is int and v>0}
                 self.farm_world=str(cfg.get("farm_world",""))[:45]
+                self.role_tab_order=normalize_role_tabs(cfg.get("role_tab_order"))
                 custom=cfg.get("display",{})
                 if isinstance(custom,dict):self.display.update({k:v for k,v in custom.items() if k in DISPLAY_DEFAULTS and isinstance(v,bool)})
                 candidate=cfg.get("keybinds",{})
@@ -1698,7 +1716,7 @@ class Overlay:
     def save(self):
         if self.preview or self.smoke:return
         nw,nh,no=self.normal_layout if self.maximized and self.normal_layout else (self.W,self.H,self.offset)
-        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world,"coach_identity":self.coach_identity,"catalog_favorites":sorted(self.recipe_favorites)}),encoding="utf-8")
+        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world,"coach_identity":self.coach_identity,"catalog_favorites":sorted(self.recipe_favorites),"role_tab_order":self.role_tab_order}),encoding="utf-8")
         except OSError:pass
     def nofocus(self):
         # Only the overlay's Windows styles are changed, not the game.
@@ -2058,7 +2076,7 @@ class Overlay:
             if x1<=e.x<=x2 and y1<=e.y<=y2:self.select_tab(target);return
         for target,x1,y1,x2,y2 in self.role_tab_boxes:
             if x1<=e.x<=x2 and y1<=e.y<=y2:
-                self.mode=target;self.farm_previous_mode=target;self.detail_key=None;self.detail_session=None;self.draw();return
+                self.role_drag={"mode":target,"x":e.x,"y":e.y,"active":False,"index":None};return
         for target,x1,y1,x2,y2 in self.global_sort_boxes:
             if x1<=e.x<=x2 and y1<=e.y<=y2:
                 self.global_desc=not self.global_desc if self.global_sort==target else target!="name"
@@ -2151,7 +2169,38 @@ class Overlay:
         off=self.desktop_pos or (self.last_geom[:2] if self.last_geom else (50,50)) if self.detached else (self.offset or (0,0))
         if self.preview:off=(self.root.winfo_x(),self.root.winfo_y())
         self.drag=(kind,e.x_root,e.y_root,self.W,self.H,off)
+    def visible_role_tabs(self,order=None):
+        return [mode for mode in (self.role_tab_order if order is None else order) if mode!=5 or self.display["show_mvp"]]
+    def role_drop_index(self,x,y):
+        if not self.role_tab_boxes:return None
+        first,last=self.role_tab_boxes[0],self.role_tab_boxes[-1]
+        if not (first[1]<=x<=last[3] and first[2]-5<=y<=first[4]+5):return None
+        return min(range(len(self.role_tab_boxes)),key=lambda i:abs(x-(self.role_tab_boxes[i][1]+self.role_tab_boxes[i][3])/2))
+    def move_role_drag(self,e):
+        drag=self.role_drag
+        if not self.edit:return
+        if not drag["active"] and max(abs(e.x-drag["x"]),abs(e.y-drag["y"]))<5:return
+        drag["active"]=True
+        index=self.role_drop_index(e.x,e.y)
+        if index!=drag["index"] or not drag.get("shown"):
+            drag["index"]=index;drag["shown"]=True
+            self.canvas.configure(cursor="fleur")
+            self.draw()
+    def finish_role_drag(self,e):
+        drag=self.role_drag;self.role_drag=None
+        if not self.edit or self.mode==6 or self.history_open or self.settings_open or self.minimized or not self.role_tab_boxes:
+            self.canvas.configure(cursor="");self.draw();return
+        index=self.role_drop_index(e.x,e.y)
+        moved=drag["active"] or max(abs(e.x-drag["x"]),abs(e.y-drag["y"]))>=5
+        if moved:
+            order=reordered_role_tabs(self.role_tab_order,drag["mode"],index,self.display["show_mvp"])
+            if order!=self.role_tab_order:self.role_tab_order=order;self.save()
+        elif index is not None and self.visible_role_tabs()[index]==drag["mode"]:
+            self.mode=drag["mode"];self.farm_previous_mode=self.mode;self.detail_key=None;self.detail_session=None
+        self.canvas.configure(cursor="hand2" if index is not None else "")
+        self.draw()
     def mouse_move(self,e):
+        if self.role_drag:self.move_role_drag(e);return
         if self.scroll_drag:self.move_scroll(e.y);return
         if self.opacity_drag:self.set_opacity(e.x);return
         if not self.edit or not self.drag or self.maximized or self.minimized:return
@@ -2174,6 +2223,7 @@ class Overlay:
             if self.preview:self.root.geometry(f"{self.W}x{self.H}")
         if not self.preview:self.position()
     def mouse_up(self,e):
+        if self.role_drag:self.finish_role_drag(e);return
         if self.scroll_drag:self.scroll_drag=None;return
         if self.opacity_drag:
             self.opacity_drag=False;self.save();return
@@ -2195,8 +2245,8 @@ class Overlay:
         self.history_open=False;self.detail_key=None;self.detail_session=None
         if self.mode==6:
             self.select_tab("combat");return
-        modes=[0,1,2,3,4,5] if self.display["show_mvp"] else [0,1,2,3,4]
-        self.mode=modes[(modes.index(self.mode if self.mode in modes else 0)+step)%len(modes)]
+        modes=self.visible_role_tabs()
+        self.mode=modes[(modes.index(self.mode if self.mode in modes else modes[0])+step)%len(modes)]
         self.farm_previous_mode=self.mode;self.draw()
     def scroll_value(self,key):
         return self.rank_scroll.get(key[5:],0) if key.startswith("rank:") else getattr(self,key,0)
@@ -2276,15 +2326,22 @@ class Overlay:
     def inline_avatar(self):return self.show_avatar and self.H>=350
     def draw_role_tabs(self):
         self.role_tab_boxes=[];w=self.W;c=self.canvas
-        modes=[0,2,1,3,4]+([5] if self.display["show_mvp"] else [])
+        drag=self.role_drag
+        moving=drag and drag["active"]
+        order=reordered_role_tabs(self.role_tab_order,drag["mode"],drag["index"],self.display["show_mvp"]) if moving else self.role_tab_order
+        modes=self.visible_role_tabs(order)
         names={0:self.t("mode_TOP"),1:self.t("mode_DPS"),2:self.t("mode_TANK"),3:self.t("mode_HEAL"),4:self.t("mode_COMP"),5:self.t("mode_MVP")}
         cell=(w-24)/len(modes)
         for i,mode in enumerate(modes):
             x1=12+i*cell;x2=x1+cell-2;active=self.mode==mode
-            if active:c.create_rectangle(x1,68,x2,88,fill="#35302a",outline=self.GOLD)
-            self.text((x1+x2)/2,78,self.fit(names[mode],cell-6,8,active),self.WARM if active else self.MUTED,8,active,"center")
+            dragged=moving and mode==drag["mode"]
+            if active or dragged:c.create_rectangle(x1,68,x2,88,fill="#35302a",outline=self.OWN_BORDER if dragged else self.GOLD,dash=(3,2) if dragged else ())
+            self.text((x1+x2)/2,78,self.fit(names[mode],cell-6,8,active or dragged),self.WARM if active or dragged else self.MUTED,8,active or dragged,"center")
             self.role_tab_boxes.append((mode,x1,66,x2,90))
         self.rule(93)
+    def rank_background(self,x1,y1,x2,y2,background,local=False):
+        self.canvas.create_rectangle(x1,y1,x2,y2,fill=self.OWN_BG if local else background,outline=self.OWN_BORDER if local else "")
+        if local:self.canvas.create_rectangle(x1+1,y1+1,x1+3,y2-1,fill=self.OWN_BORDER,outline="")
     def draw_global(self,ranks,top,compact):
         c=self.canvas;w=self.W;h=self.H;rows=[v for r in ("DPS","TANK","HEAL") for v in ranks[r]]
         key="rank:GLOBAL";cols=[("name",12,(w-24)*.46),("dps",12+(w-24)*.46,(w-24)*.21),("hps",12+(w-24)*.67,(w-24)*.21),("deaths",12+(w-24)*.88,(w-24)*.12)]
@@ -2302,11 +2359,11 @@ class Overlay:
         mx={k:max([1]+[v[k] for v in rows]) for k in ("dps","hps")}
         for i,v in enumerate(rows[offset:offset+cap]):
             y=top+i*step;color=COLORS[v["role"]]
-            c.create_rectangle(12,y,w-12,y+step-1,fill=self.BG if i%2 else "#191a20",outline="")
+            self.rank_background(12,y,w-12,y+step-1,self.BG if i%2 else "#191a20",v.get("is_local",False))
             c.create_line(16,y+step-1,w-16,y+step-1,fill=self.LINE)
             self.job_badge(v["job"],16,y+(step-26)/2,color,26)
             name_x=49;name_w=cols[0][2]-(name_x-12)-8
-            self.text(name_x,y+11,self.fit(self.actor_label(v["name"]),max(8,name_w),9,True),self.TEXT,9,True)
+            self.text(name_x,y+11,self.fit(self.actor_label(v["name"]),max(8,name_w),9,True),self.OWN_BORDER if v.get("is_local") else self.TEXT,9,True)
             self.text(name_x,y+26,v["job"],self.MUTED,8)
             for k,x,cw in cols[1:]:
                 text=self.brief_stat(v[k]) if k!="deaths" else str(v[k]);self.text(x+cw/2,y+11,self.fit(text,cw-5,9,True),self.TEXT,9,True,"center")
@@ -2421,7 +2478,7 @@ class Overlay:
         metric=lambda v:v["dps"] if r in ("DPS","COMP") else v["single"] if r=="TANK" else (v.get(heal_key) or 0)
         mx=max([1]+[metric(v) for v in rows])
         for i,v in enumerate(rows[offset:offset+limit],offset+1):
-            value=metric(v);c.create_rectangle(x,y+1,x+w,y+row_h-2,fill="#191a20",outline="")
+            value=metric(v);self.rank_background(x,y+1,x+w,y+row_h-2,"#191a20",v.get("is_local",False))
             c.create_rectangle(x,y+row_h-5,x+w*value/mx,y+row_h-3,fill=color,outline="")
             cy=y+10
             self.text(x+5,cy,f"{i:02}",self.MUTED,8,True)
@@ -2432,7 +2489,7 @@ class Overlay:
             primary=self.role_primary(r,v,heal_key)
             size=9 if compact else 10
             pw=font.Font(root=self.root,family="Segoe UI",size=size,weight="bold").measure(primary)
-            self.text(label_x,cy,self.fit(self.actor_label(v["name"]),max(18,w-(label_x-x)-pw-16),size,True),size=size,bold=True)
+            self.text(label_x,cy,self.fit(self.actor_label(v["name"]),max(18,w-(label_x-x)-pw-16),size,True),self.OWN_BORDER if v.get("is_local") else self.TEXT,size=size,bold=True)
             self.text(x+w-7,cy,primary,color,size,True,"e")
             for j,line in enumerate(self.role_metric_lines(r,v)):
                 self.text(x+8,y+24+j*12,self.fit(line,w-16,8),self.MUTED,8)
@@ -3254,8 +3311,9 @@ class Overlay:
         self.history_offset=min(self.history_offset,max(0,len(rows)-cap))
         colors={"player":"#e8d8ba","monster":"#ee727d","companion":"#e8c77d"}
         for i,v in enumerate(rows[self.history_offset:self.history_offset+cap]):
-            y=123+i*step;c.create_rectangle(12,y,w-12,y+step-2,fill=self.CARD,outline="")
-            self.text(19,y+9,self.fit(self.actor_label(v["name"],v.get("npc_id")),name_w-15,9,True),colors[v["type"]],9,True)
+            y=123+i*step;local=v["type"]=="player" and own_player(v["id"],data.get("local_id"))
+            self.rank_background(12,y,w-12,y+step-2,self.CARD,local)
+            self.text(19,y+9,self.fit(self.actor_label(v["name"],v.get("npc_id")),name_w-15,9,True),self.OWN_BORDER if local else colors[v["type"]],9,True)
             sub=self.t("history_"+v["type"])+(f" • {v['job']}" if v["job"] else "")
             self.text(19,y+step-10,self.fit(sub,name_w-15,8),self.MUTED,8)
             for k,x,width in cols[1:]:
@@ -3369,12 +3427,12 @@ class Overlay:
         self.draw_scrollbar("mvp_scroll",w-9,top,h-29,len(entries),cap)
         for i,v in enumerate(entries[self.mvp_scroll:self.mvp_scroll+cap]):
             rank=i+self.mvp_scroll+1;r=v["role"];y=top+i*step;color=COLORS[r]
-            c.create_rectangle(12,y,w-12,y+step-3,fill=self.CARD,outline="")
+            self.rank_background(12,y,w-12,y+step-3,self.CARD,v.get("is_local",False))
             c.create_rectangle(12,y,15,y+step-3,fill=color,outline="")
             x=22
             if self.display["mvp_art"]:
                 self.job_badge(v["job"],19,y+(step-30)/2,color,30);x=57
-            self.text(x,y+9,self.fit(f"#{rank} | {v['job']} {self.actor_label(v['name'])}",w-x-20,9,True),color,9,True)
+            self.text(x,y+9,self.fit(f"#{rank} | {v['job']} {self.actor_label(v['name'])}",w-x-20,9,True),self.OWN_BORDER if v.get("is_local") else color,9,True)
             self.text(x,y+23,self.fit(("~" if r=="HEAL" and v["mvp_metric"]=="hps" else "")+f"{v['mvp_score']:.1f} pts | "+self.role_primary(r,v,v["mvp_metric"]),w-x-20,8,True),"#e8c77d",8,True)
             self.text(x,y+36,self.fit(self.role_metric_lines(r,v)[1],w-x-20,8),self.MUTED,8)
             if self.display["show_details"] and s is self.reader.selected:self.row_boxes.append((v["key"],12,y,w-12,y+step))
@@ -3492,7 +3550,7 @@ class Overlay:
             if self.mode!=6:self.maybe_mvp()
             if self.waiting_token and self.waiting_reason()!=self.waiting_token:self.nextdraw=0
             self.nextread=now+.25
-        if now>=self.nextdraw and not self.drag and not self.opacity_drag and not self.scroll_drag:
+        if now>=self.nextdraw and not self.drag and not self.opacity_drag and not self.scroll_drag and not self.role_drag:
             try:self.draw()
             except (OSError,ValueError):pass
             self.nextdraw=now+1.0

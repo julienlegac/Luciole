@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.2 - customizable combat rankings
+
+- Highlight the confirmed local player in combat rankings and saved combat history, independent of sorting and score.
+- Reorder combat ranking tabs by drag and drop; persist the order locally and follow it with previous/next shortcuts. A hidden MVP tab retains its place.
+
 ## 1.5.1 - prerequisite compatibility
 
 - Use compatible installed Python 3.13, 3.14 or 3.15 x64 with required standard-library modules and Tkinter. Probe without automatic installation; share the same selection between the launcher and setup.
