@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1 - prerequisite compatibility
+
+- Use compatible installed Python 3.13, 3.14 or 3.15 x64 with required standard-library modules and Tkinter. Probe without automatic installation; share the same selection between the launcher and setup.
+- Allow the net8.0 collector to roll forward to the latest installed stable .NET major runtime (8 or later). Test the actual apphost without game access; recommend supported .NET 10 LTS for new installs instead of unsupported .NET 8/9.
+- Offer optional WinGet installation of only missing prerequisites using exact official package IDs; normal approvals remain active, with official website fallback.
+- Add an offline prerequisite diagnostic and test against Python 3.13-3.15 and .NET 8-11. Existing data and access rules are unchanged.
+
 ## 1.5.0 - update management and usability
 
 - Detect missing Python 3.13 x64 with Tkinter and .NET 8 x64 Runtime independently. Offer official download pages; no silent prerequisite installation.

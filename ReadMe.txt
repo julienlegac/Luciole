@@ -14,12 +14,12 @@ Luciole is intended for informational and personal use only, to help you underst
 
 GETTING STARTED
 - Windows release ZIP: extract all files, install Python and .NET Runtime if needed, double-click Luciole.exe with the blue icon, next to the App folder. It offers Setup on first run; keep App next to the launcher. Setup obtains public catalogs and verifies the official Deucalion DLL after your explicit confirmation. On launch, if no compatible Deucalion stream exists, the Luciole helper Deucalion.exe requests standard Windows UAC consent; accept only if you intend to use the third-party tool. The overlay stays unprivileged.
-- Requires Windows, Python 3.13 and .NET 8.
-  Python 3.13 (Windows 64-bit installer): https://www.python.org/downloads/windows/
-  .NET 8 Runtime (Windows x64, .NET Runtime section): https://dotnet.microsoft.com/en-us/download/dotnet/8.0
-- The Windows launcher offers official download pages for missing Python/.NET prerequisites, then checks GitHub for a stable update. The ZIP is downloaded and verified automatically; starting the new version requires consent. The previous installation, settings, history and favorites remain intact. The main tab follows combat/farm job category changes in both directions.
+- Requires Windows, Python 3.13-3.15 x64 with Tkinter, and .NET Runtime x64 8 or later (10 LTS recommended for new installs).
+  Python 3.13-3.15 (Windows 64-bit installer): https://www.python.org/downloads/windows/
+  .NET 10 LTS Runtime (Windows x64, .NET Runtime section): https://dotnet.microsoft.com/en-us/download/dotnet/10.0
+- The Windows launcher offers explicit WinGet installation for missing Python/.NET prerequisites (official download pages if unavailable), then checks GitHub for a stable update. The ZIP is downloaded and verified automatically; starting the new version requires consent. The previous installation, settings, history and favorites remain intact. The main tab follows combat/farm job category changes in both directions.
 - Follow the source setup instructions in README.md, then run Setup.cmd --shortcut and open the Luciole shortcut. ACT is not required.
-- The portable launcher locates Python 3.13 automatically; use Luciole.cmd --check for a local prerequisite check.
+- The portable launcher locates Python 3.13-3.15 automatically; use Luciole.cmd --diagnose to show the actual Python and .NET runtime, without game access.
 - The engine folder contains the decoder, game profile and compressed catalogs.
 - The collector folder contains the loader source, icons and third-party licenses. Deucalion 1.5.1 is obtained separately from upstream; binaries are not included in the repository.
 - Do not replace Deucalion without checking compatibility with the current game version.
@@ -63,7 +63,7 @@ Settings > Cache displays disk cache size and estimated market cache RAM usage. 
 TECHNOLOGIES, APIs AND CREDITS
 
 Runtime and local storage:
-- Python 3.13 (application and data processing): https://www.python.org/
+- Python 3.13-3.15 (application and data processing): https://www.python.org/
 - Tkinter / Tcl-Tk (desktop interface): https://docs.python.org/3.13/library/tkinter.html
 - Python ctypes and Windows Win32 API (window positioning and hotkeys): https://docs.python.org/3.13/library/ctypes.html
   https://learn.microsoft.com/en-us/windows/win32/
@@ -108,12 +108,12 @@ Luciole est destiné à un usage strictement informatif et personnel, pour compr
 
 PRISE EN MAIN
 - ZIP Windows : extraire tous les fichiers, installer Python et le runtime .NET si nécessaire, double-cliquer sur Luciole.exe avec son icône bleue à côté du dossier App. Il propose Setup au premier lancement ; garder App à côté du lanceur. Setup récupère les catalogues publics et vérifie la DLL officielle Deucalion après confirmation explicite. Au lancement, si aucun flux Deucalion compatible n’existe, le collecteur Luciole Deucalion.exe demande l’autorisation UAC de Windows ; accepter uniquement si vous souhaitez utiliser cet outil tiers. L’overlay reste sans élévation.
-- Nécessite Windows, Python 3.13 et .NET 8.
-  Python 3.13 (installateur Windows 64 bits) : https://www.python.org/downloads/windows/
-  .NET 8 Runtime (Windows x64, section .NET Runtime) : https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0
-- Le lanceur Windows propose les sites officiels si Python/.NET manquent, puis vérifie les versions stables sur GitHub. Le ZIP est téléchargé et vérifié automatiquement ; le lancement de la nouvelle version demande votre accord. L'ancienne installation, les réglages, l'historique et les favoris sont conservés. Les onglets suivent automatiquement les changements de catégorie de job Combat/Farm dans les deux sens.
+- Nécessite Windows, Python 3.13-3.15 x64 avec Tkinter et un runtime .NET x64 8 ou ultérieur (10 LTS recommandé pour une nouvelle installation).
+  Python 3.13-3.15 (installateur Windows 64 bits) : https://www.python.org/downloads/windows/
+  .NET 10 LTS Runtime (Windows x64, section .NET Runtime) : https://dotnet.microsoft.com/fr-fr/download/dotnet/10.0
+- Le lanceur Windows propose l'installation via WinGet si Python/.NET manquent, avec accord explicite et sites officiels en secours, puis vérifie les versions stables sur GitHub. Le ZIP est téléchargé et vérifié automatiquement ; le lancement de la nouvelle version demande votre accord. L'ancienne installation, les réglages, l'historique et les favoris sont conservés. Les onglets suivent automatiquement les changements de catégorie de job Combat/Farm dans les deux sens.
 - Suivre l'installation depuis les sources dans README.md, puis lancer Setup.cmd --shortcut et ouvrir le raccourci Luciole. ACT n'est pas nécessaire.
-- Le lanceur portable recherche Python 3.13 automatiquement ; Luciole.cmd --check vérifie les prérequis locaux.
+- Le lanceur portable recherche Python 3.13-3.15 automatiquement ; Luciole.cmd --diagnose affiche les versions Python et .NET utilisées, sans accès au jeu.
 - Le dossier engine contient le moteur de décodage, le profil du jeu et les catalogues compressés.
 - Le dossier collector contient les sources du chargeur, les icônes et les licences tierces. Deucalion 1.5.1 est récupéré séparément depuis le projet d'origine ; les binaires ne sont pas inclus dans le dépôt.
 - Ne pas remplacer Deucalion sans vérifier sa compatibilité avec la version actuelle du jeu.
@@ -157,7 +157,7 @@ Paramètres > Cache affiche l'espace disque occupé et une estimation de la mém
 TECHNOLOGIES, API ET CRÉDITS
 
 Exécution et stockage local :
-- Python 3.13 (application et traitement des données) : https://www.python.org/
+- Python 3.13-3.15 (application et traitement des données) : https://www.python.org/
 - Tkinter / Tcl-Tk (interface de bureau) : https://docs.python.org/3.13/library/tkinter.html
 - Python ctypes et API Windows Win32 (positionnement de la fenêtre et raccourcis) : https://docs.python.org/3.13/library/ctypes.html
   https://learn.microsoft.com/en-us/windows/win32/

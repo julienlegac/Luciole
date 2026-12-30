@@ -13,8 +13,33 @@ from unittest.mock import patch, mock_open
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import setup_release as setup
 import package_release as package
+import check_python
+import subprocess
 
 class ReleaseSetupTests(unittest.TestCase):
+    def test_compatible_python_probe(self):
+        from collections import namedtuple
+        Info=namedtuple("Info","major minor micro releaselevel serial")
+        for minor in (13,14,15):
+            self.assertTrue(check_python.supported(Info(3,minor,0,"final",0),64))
+            self.assertFalse(check_python.supported(Info(3,minor,0,"final",0),32))
+            self.assertFalse(check_python.supported(Info(3,minor,0,"beta",1),64))
+        self.assertFalse(check_python.supported(Info(3,12,0,"final",0),64))
+        script=Path(__file__).resolve().parents[1]/"scripts"/"check_python.py"
+        result=subprocess.run([sys.executable,"-I","-B",str(script)],capture_output=True,text=True,check=True)
+        self.assertEqual(Path(result.stdout.strip()).resolve(),Path(sys.executable).resolve())
+
+    def test_prerequisite_installer_opt_in_contract(self):
+        launcher=(Path(__file__).resolve().parents[1]/"scripts"/"Launcher.cs").read_text(encoding="utf-8")
+        self.assertIn("install --id Python.Python.3.15 --exact --source winget --architecture x64 --scope user --installer-type burn --no-upgrade",launcher)
+        self.assertIn("install --id Microsoft.DotNet.Runtime.10 --exact --source winget --architecture x64 --installer-type burn --no-upgrade",launcher)
+        self.assertIn("MessageBoxButtons.YesNoCancel",launcher)
+        self.assertIn("if (choice==DialogResult.Yes)",launcher)
+        self.assertNotIn("--ignore-security-hash",launcher)
+        self.assertNotIn("--accept-package-agreements",launcher)
+        self.assertLess(launcher.index("if (checkOnly) return"),launcher.index("if (!python) OfferInstall"))
+        self.assertIn("python = Run(app,\"Luciole.cmd --python-check\"",launcher)
+
     def test_invalid_catalogs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

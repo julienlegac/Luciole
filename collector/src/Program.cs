@@ -15,6 +15,13 @@ internal static class Program {
 
         try {
 
+            // Prerequisite probe: no game process, no library, no elevation.
+            if(args.Length==1 && args[0]=="--runtime-check") {
+                if(!Environment.Is64BitProcess || Environment.Version.Major<8)return 2;
+                Console.WriteLine(System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription+" (x64)");
+                return 0;
+            }
+
             string root=AppContext.BaseDirectory;
 
             DeucalionInjector.DeucalionPath=root;

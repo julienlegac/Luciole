@@ -20,24 +20,26 @@ Luciole is Ozzlo's independent Windows overlay for Final Fantasy XIV, with a com
 
 ## Download and quick start (Windows x64)
 
-1. Download **Luciole-1.5.0-Windows-x64.zip** from [Releases](https://github.com/julienlegac/Luciole/releases), not the automatically generated source archive.
-2. Extract the entire ZIP into its own folder. Install [Python 3.13 x64 with Tkinter](https://www.python.org/downloads/windows/) and [.NET 8 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) if they are missing.
-3. Double-click **Luciole.exe** (blue logo) next to the App folder. If Python or .NET is missing, it offers the official download page for each missing prerequisite. On the first run, it offers to open Setup; the manual setup is in `App/Setup.cmd`. Read the warning, then explicitly confirm if you want to retrieve the public game catalog data and the official Deucalion 1.5.1 DLL. The DLL is verified against the pinned SHA-256. No game is launched during setup.
+1. Download **Luciole-1.5.1-Windows-x64.zip** from [Releases](https://github.com/julienlegac/Luciole/releases), not the automatically generated source archive.
+2. Extract the entire ZIP into its own folder. Install [Python 3.13-3.15 x64 with Tkinter](https://www.python.org/downloads/windows/) and [.NET Runtime x64, 10 LTS recommended](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) if they are missing.
+3. Double-click **Luciole.exe** (blue logo) next to the App folder. If Python or .NET is missing, the launcher offers installation through WinGet, with explicit confirmation and normal Windows prompts. Official download pages remain available as a fallback. On the first run, it offers to open Setup; the manual setup is in `App/Setup.cmd`. Read the warning, then explicitly confirm if you want to retrieve the public game catalog data and the official Deucalion 1.5.1 DLL. The DLL is verified against the pinned SHA-256. No game is launched during setup.
 4. On subsequent runs open **Luciole.exe** directly. It checks GitHub for a newer stable Windows release, downloads the exact ZIP and verifies both GitHub asset digests and the supplied SHA-256. Accept the prompt to launch the new version; the original installation and local data remain intact. If GitHub is unavailable, the current or previously accepted version remains usable. Keep the App folder next to it. `App/Luciole.cmd` remains the fallback launcher. You do not need ACT or the .NET SDK for the Windows release.
 
 If a compatible game client is running and no Deucalion stream exists, the Luciole helper `Deucalion.exe` requests standard Windows UAC consent. Only the helper runs elevated. If declined, restart Luciole to try again. No ACT is required when the helper initializes successfully. Do not disable security protections.
+
+Use App/Luciole.cmd --diagnose to show the selected Python and actual .NET runtime without launching the game.
 
 The main tab follows confirmed changes between crafting/gathering and combat. Manual tab changes remain valid until the next category change.
 
 ## Setup from source (Windows x64)
 
-Requirements: [Python 3.13 for Windows](https://www.python.org/downloads/windows/) with Tkinter, and the [.NET 8 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) for building the collector. Install from their official sites. The .NET 8 runtime is required to run an already-built collector.
+Requirements: [Python 3.13-3.15 for Windows](https://www.python.org/downloads/windows/) with Tkinter, and the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) for building the collector. Install from their official sites. The collector targets net8.0 for backward compatibility and rolls forward to the latest installed stable major version (8 or later). New installations should use supported .NET 10 LTS; .NET 8/9 are no longer supported by Microsoft.
 
 1. Clone or download this source repository into a folder.
 2. Open a terminal in the folder and run:
 
    ```powershell
-   py -3.13 scripts/build_catalogs.py
+   py scripts/build_catalogs.py
    dotnet build collector/src/Collector.csproj --configuration Release --output collector/bin
    ```
 
@@ -55,7 +57,7 @@ Catalogs are built locally from pinned public reference CSVs; they are not distr
 ## Offline tests
 
 ```powershell
-py -3.13 -m unittest discover -s tests -v
+py -m unittest discover -s tests -v
 ```
 
 This does not require game access, Deucalion or a running game. Never upload real player logs, account data or captures.
@@ -91,24 +93,26 @@ Luciole est un overlay Windows indépendant pour Final Fantasy XIV qui réunit u
 
 ### Téléchargement et installation rapide (Windows x64)
 
-1. Télécharger **Luciole-1.5.0-Windows-x64.zip** depuis les [Releases](https://github.com/julienlegac/Luciole/releases), et non l'archive des sources générée automatiquement.
-2. Extraire entièrement le ZIP dans un dossier. Installer [Python 3.13 x64 avec Tkinter](https://www.python.org/downloads/windows/) et le [runtime .NET 8 x64](https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0) s'ils manquent.
-3. Double-cliquer sur **Luciole.exe** (logo bleu) à côté du dossier App. Si Python ou .NET manque, il propose le site officiel de téléchargement du prérequis. Au premier lancement, il propose d'ouvrir Setup ; la configuration manuelle est dans `App/Setup.cmd`. Lire l'avertissement et confirmer explicitement le téléchargement des catalogues publics et de la DLL officielle Deucalion 1.5.1, vérifiée par SHA-256. Aucun jeu n'est lancé durant cette configuration.
+1. Télécharger **Luciole-1.5.1-Windows-x64.zip** depuis les [Releases](https://github.com/julienlegac/Luciole/releases), et non l'archive des sources générée automatiquement.
+2. Extraire entièrement le ZIP dans un dossier. Installer [Python 3.13-3.15 x64 avec Tkinter](https://www.python.org/downloads/windows/) et le [runtime .NET x64, 10 LTS recommandé](https://dotnet.microsoft.com/fr-fr/download/dotnet/10.0) s'ils manquent.
+3. Double-cliquer sur **Luciole.exe** (logo bleu) à côté du dossier App. Si Python ou .NET manque, le lanceur propose l'installation via WinGet après votre accord. Les pages officielles restent disponibles en secours ; les demandes Windows restent actives. Au premier lancement, il propose d'ouvrir Setup ; la configuration manuelle est dans `App/Setup.cmd`. Lire l'avertissement et confirmer explicitement le téléchargement des catalogues publics et de la DLL officielle Deucalion 1.5.1, vérifiée par SHA-256. Aucun jeu n'est lancé durant cette configuration.
 4. Aux lancements suivants, ouvrir directement **Luciole.exe**. Il vérifie les versions stables sur GitHub, télécharge et vérifie le ZIP Windows et son SHA-256 ; le lancement de la nouvelle version demande votre accord. L'original, les favoris, l'historique et les réglages sont conservés. Une indisponibilité de GitHub n'empêche pas de lancer la version installée. Garder le dossier App à côté. `App/Luciole.cmd` reste le lanceur de secours. ACT et le SDK .NET ne sont pas nécessaires pour le ZIP Windows.
 
 Si un client compatible est ouvert et qu’aucun flux Deucalion n’est déjà actif, le collecteur Luciole `Deucalion.exe` demande l’autorisation UAC de Windows. Seul le collecteur est élevé. En cas de refus, relancer Luciole pour réessayer. ACT n’est pas requis si l’initialisation réussit. Ne pas désactiver les protections de sécurité.
+
+Utiliser App/Luciole.cmd --diagnose pour afficher la version Python sélectionnée et le runtime .NET effectivement utilisé sans lancer le jeu.
 
 Les onglets Combat/Farm suivent automatiquement les changements confirmés de catégorie de job dans les deux sens. La sélection manuelle reste valable jusqu'au prochain changement de catégorie.
 
 ### Installation depuis les sources (Windows x64)
 
-Installer [Python 3.13](https://www.python.org/downloads/windows/) avec Tkinter et le [SDK .NET 8](https://dotnet.microsoft.com/fr-fr/download/dotnet/8.0) depuis les sites officiels. Le runtime .NET 8 permet d'exécuter un collecteur déjà compilé.
+Installer [Python 3.13-3.15](https://www.python.org/downloads/windows/) avec Tkinter et le [SDK .NET 10](https://dotnet.microsoft.com/fr-fr/download/dotnet/10.0) depuis les sites officiels. Le collecteur cible net8.0 pour la compatibilité ascendante et utilise le runtime stable installé le plus récent (8 ou ultérieur). Pour une nouvelle installation, choisir .NET 10 LTS ; .NET 8 et 9 ne bénéficient plus du support Microsoft.
 
 1. Cloner ou télécharger ce dépôt dans un dossier.
 2. Depuis ce dossier, exécuter :
 
    ```powershell
-   py -3.13 scripts/build_catalogs.py
+   py scripts/build_catalogs.py
    dotnet build collector/src/Collector.csproj --configuration Release --output collector/bin
    ```
 
@@ -120,7 +124,7 @@ Les catalogues sont générés localement à partir des CSV de référence ; ils
 ### Tests hors jeu
 
 ```powershell
-py -3.13 -m unittest discover -s tests -v
+py -m unittest discover -s tests -v
 ```
 
 Les tests utilisent des événements fictifs et ne nécessitent ni jeu en cours, ni Deucalion. Ne pas publier de journaux réels, captures de paquets ni données de joueurs.
