@@ -2986,6 +2986,9 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         ttk.Button(win,text=self.t("confirm"),command=confirm).pack(pady=9)
         choice.bind("<Return>",lambda _e:confirm());refresh();choice.focus_set()
     def start_recipe_search(self,_event=None):
+        if getattr(self,"recipe_placeholder",False):
+            self.recipe_placeholder=False;self.recipe_entry_sync=True;self.recipe_var.set("");self.recipe_entry_sync=False
+            self.recipe_entry.configure(fg=self.TEXT)
         if not self.recipe_editing:
             self.recipe_editing=True
             if not self.preview:
@@ -3009,7 +3012,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         value=self.recipe_var.get()[:100]
         if value!=self.recipe_query:
             self.recipe_query=value;self.farm_scroll=0;self.draw()
-    def render_recipe_search(self):
+    def render_recipe_search(self,geometry=None,placeholder=None):
         if self.recipe_entry is None:
             self.recipe_var=tk.StringVar(master=self.root)
             self.recipe_entry=tk.Entry(self.root,textvariable=self.recipe_var,bg=self.CARD,fg=self.TEXT,insertbackground=self.WARM,selectbackground="#57504a",relief="flat",font=("Segoe UI",9))
@@ -3017,9 +3020,18 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.recipe_entry.bind("<Button-1>",self.start_recipe_search)
             self.recipe_entry.bind("<FocusOut>",self.finish_recipe_search)
             self.recipe_entry.bind("<Escape>",self.finish_recipe_search)
-        if self.recipe_search_timer is None and self.recipe_var.get()!=self.recipe_query:
-            self.recipe_entry_sync=True;self.recipe_var.set(self.recipe_query);self.recipe_entry_sync=False
-        self.recipe_entry.place(x=90,y=97,width=max(40,self.W-132),height=20)
+        if self.recipe_search_timer is None:
+            self.recipe_placeholder=bool(placeholder and not self.recipe_query and not self.recipe_editing)
+            desired=placeholder if self.recipe_placeholder else self.recipe_query
+            if self.recipe_var.get()!=desired:
+                self.recipe_entry_sync=True;self.recipe_var.set(desired);self.recipe_entry_sync=False
+        if geometry:
+            x,y,w,h=geometry
+            self.recipe_entry.configure(bg="#20242a",fg=self.MUTED if getattr(self,"recipe_placeholder",False) else self.TEXT,font=self.dash_font(12 if h>22 else 11))
+            self.recipe_entry.place(x=int(x),y=int(y),width=max(28,int(w)),height=int(h))
+        else:
+            self.recipe_entry.configure(bg=self.CARD,fg=self.TEXT,font=("Segoe UI",9))
+            self.recipe_entry.place(x=90,y=97,width=max(40,self.W-132),height=20)
     def hide_recipe_search(self):
         if self.recipe_search_timer is not None:
             self.root.after_cancel(self.recipe_search_timer);self.recipe_search_timer=None
@@ -3034,6 +3046,8 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.recipe_category=value;self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_scroll=0
             self.catalog_placeholder=False;self.tool_set("catalog_search","")
             if value=="gather" and self.resource_catalog is None:self.resource_catalog=ResourceCatalog()
+        elif action=="recipe_all":
+            self.recipe_high_only=False;self.recipe_favorites_only=False;self.recipe_group_query=None;self.farm_scroll=0
         elif action=="recipe_favorite":
             if value in self.recipe_favorites:self.recipe_favorites.remove(value)
             else:self.recipe_favorites.add(value)
@@ -3196,6 +3210,138 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         self.text(x1,bottom-9,oldest.strftime(datefmt),self.MUTED,7)
         self.text(x2,bottom-9,latest.strftime(datefmt),self.MUTED,7,False,"e")
 
+    def draw_catalogue_list(self,compact):
+        """One native catalog list for both gathering and crafting; unchanged data model."""
+        c=self.canvas;w=self.W;h=self.H-self.footer_extra();t=self.t
+        wide=getattr(self,"shell_content_offset",0)>=200;small=not getattr(self,"shell_content_offset",0)
+        left=10 if small else 12;right=w-10 if small else w-12;span=right-left
+        gather=self.recipe_category=="gather";picker=bool(self.farm_recipe_purpose)
+        catalog=self.resource_catalog if gather else self.recipe_catalog
+        if not catalog or not catalog.recipes:
+            self.dash_text(left,100,t("recipe_unavailable"),12,self.MUTED,width=span)
+            self.dash_button(right-80,55,right,84,t("back"),"recipe_back");return
+        job_label=t("recipe_job_"+str(self.recipe_job))
+        rows=catalog.find(self.recipe_job,game_lang(self.language),self.recipe_query)
+        if self.recipe_favorites_only:rows=[r for r in rows if r.id in self.recipe_favorites]
+        progress=None
+        if self.recipe_high_only:
+            high,checked,total,failed=self.market.scan_demand(self.farm_world,[r.result for r in rows if r.result not in catalog.untradeable])
+            rows=[r for r in rows if r.result in high];progress=(checked,total,failed,len(rows))
+        filter_key=(self.recipe_query,self.recipe_favorites_only,self.recipe_high_only,self.farm_world,self.recipe_job)
+        groups={start for start,_ in level_groups(rows)}
+        if self.recipe_group_query!=filter_key:
+            self.recipe_expanded=groups.copy() if self.recipe_query.strip() or self.recipe_favorites_only or self.recipe_high_only else set()
+            self.recipe_auto_groups=groups.copy();self.recipe_group_query=filter_key
+        elif self.recipe_high_only:
+            self.recipe_expanded.update(groups-self.recipe_auto_groups);self.recipe_auto_groups.update(groups)
+        count_token="recipe_resource_count" if gather else "recipe_count"
+        shown=accordion_rows(rows,self.recipe_expanded)
+        wid=self.market.worlds.get(self.farm_world)
+        dc=next((k for k,ids in self.market.centers.items() if wid is not None and wid in ids),"")
+        world=self.farm_world+(" · "+dc if dc else "") if self.farm_world else t("farm_pick_world")
+        trail=self.farm_trail();x=left;y=44 if small else 48
+        for index,(label,action) in enumerate(trail):
+            if index==len(trail)-1:action=None
+            bw=min(self.dash_font(11 if small else 12,True).measure(label)+8,max(40,span-12))
+            if x+bw>right and x>left:x=left;y+=19
+            self.dash_text(x+3,y,label,11 if small else 12,self.GOLD if action else self.MUTED,True,width=bw-6)
+            if action:self.breadcrumb_boxes.append((action,x,y-9,x+bw,y+9))
+            x+=bw+9
+            if action:self.dash_text(x-4,y,"›",11,self.MUTED,anchor="center")
+        title_y=y+25
+        self.dash_text(left,title_y,job_label,18 if small else 30,self.TEXT,True,width=span-(78 if small else 200))
+        if small:
+            self.dash_button(right-64,title_y-11,right,title_y+13,t("back"),"recipe_back",size=11)
+            self.dash_text(left,title_y+18,world,10,self.MUTED,width=span)
+            self.farm_boxes.append(("world",None,left,title_y+10,right,title_y+25))
+            search_y=title_y+29;sh=25
+        else:
+            self.dash_button(right-162,title_y-16,right-84,title_y+16,self.tool_t("home"),"farm_home",active=True)
+            self.dash_button(right-78,title_y-16,right,title_y+16,t("back"),"recipe_back")
+            self.dash_text(right-184,title_y,world,12,self.MUTED,anchor="e",width=span*.36)
+            self.farm_boxes.append(("world",None,right-184-span*.36,title_y-15,right-175,title_y+15))
+            search_y=title_y+42;sh=36
+            self.dash_text(left,title_y+28,t(count_token,n=len(rows)),13,self.GOLD,True,width=span*.6)
+        self.surface(left,search_y,right,search_y+sh,"#20242a",radius=6)
+        self.dash_text(left+13,search_y+sh/2,"⌕",15,self.MUTED,anchor="center")
+        self.render_recipe_search((left+27,search_y+3,span-62,sh-6),t("catalog_search_resource" if gather else "catalog_search_recipe"))
+        self.dash_button(right-29,search_y+3,right-3,search_y+sh-3,"×","recipe_clear",size=14)
+        filter_y=search_y+sh+6;fh=23 if small else 28
+        labels=(t(count_token,n=len(rows)) if small else t("catalog_all_resources" if gather else "catalog_all_recipes"),t("recipe_demand_filter"),"☆ "+t("recipe_favorites"))
+        actions=("recipe_all","recipe_high_only","recipe_favorites_only")
+        states=(not self.recipe_high_only and not self.recipe_favorites_only,self.recipe_high_only,self.recipe_favorites_only)
+        x=left
+        for i,(label,action,selected) in enumerate(zip(labels,actions,states)):
+            bw=span/3-4 if small else max(92,self.dash_font(12,True).measure(label)+20)
+            self.dash_button(x,filter_y,x+bw,filter_y+fh,label,action,active=selected,size=10 if small else 12)
+            x+=bw+5
+        top=filter_y+fh+9
+        if progress is not None:
+            checked,total,failed,found=progress
+            info=t("recipe_demand_progress",done=checked,total=total,n=found) if self.farm_world else t("farm_pick_world")
+            analyzing=bool(self.farm_world and checked+failed<total and (self.market.demand_pending or self.market.screen_pending))
+            if analyzing:self.draw_loader(left+7,top+7,5)
+            self.dash_text(left+(20 if analyzing else 0),top+7,info,10,self.GOLD,width=span-(20 if analyzing else 0))
+            self.farm_name_boxes.append((info+" | "+t("recipe_demand_failed",n=failed),left,top,right,top+15));top+=21
+        # The list remains a real virtualized accordion; only visible rows fetch prices/demand.
+        row_h=43 if not small else 34;group_h=43 if not small else 25;gap=5 if not small else 4
+        heights=[(group_h if kind=="group" else row_h)+gap for kind,_,_ in shown]
+        room=max(0,h-30-top);maximum=len(shown)
+        while maximum>0 and room>=heights[maximum-1]:
+            maximum-=1;room-=heights[maximum]
+        maximum=max(0,min(maximum,len(shown)-1))
+        self.farm_scroll=min(max(0,self.farm_scroll),maximum);yy=top;cap=0
+        for kind,ident,data in shown[self.farm_scroll:]:
+            step=(group_h if kind=="group" else row_h)+gap
+            if yy+step>h-30:break
+            cap+=1
+            if kind=="group":
+                opened=ident in self.recipe_expanded
+                self.surface(left,yy,right,yy+group_h,"#393124" if opened else "#20242a",radius=6)
+                level=t("recipe_level",n=f"{ident}–{ident+9}") if ident else t("unavailable")
+                ax=left+13;ay=yy+group_h/2
+                coords=(ax-4,ay-2,ax,ay+2,ax+4,ay-2) if opened else (ax-2,ay-4,ax+2,ay,ax-2,ay+4)
+                c.create_line(*coords,fill=self.GOLD,width=2,capstyle="round",joinstyle="round")
+                self.dash_text(left+25,ay,level,13 if not small else 11,self.GOLD,True,width=span*.55-13)
+                self.dash_text(right-12,yy+group_h/2,t(count_token,n=data),11 if not small else 10,self.MUTED,anchor="e",width=span*.43)
+                self.farm_boxes.append(("recipe_group",ident,left,yy,right,yy+group_h));yy+=step;continue
+            r=data;self.surface(left,yy,right,yy+row_h,"#191c20",radius=5)
+            icon=22 if not small else 18;ix=left+10 if not small else left+6
+            self.image_icon("item",r.result,ix+icon/2,yy+row_h/2,icon)
+            label=catalog.name(r.result,game_lang(self.language));fav=r.id in self.recipe_favorites
+            demand=None if picker or r.result in catalog.untradeable else self.market.demand(self.farm_world,r.result)
+            q=None if picker or r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
+            price="" if picker else self.farm_num(q.mean)+" Gils/u" if q and q.mean is not None else t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
+            if not gather and r.hq and q and q.mean is not None:price="NQ "+price
+            level=t("recipe_level",n=r.level)
+            star=right-15;badge_w=64 if not small else 54;badge_right=star-12
+            label_x=ix+icon+8
+            if not small:
+                # Reserve the exact same level and price columns even with no demand badge.
+                price_w=132 if wide else 116;level_w=75 if wide else 62
+                price_x=badge_right-badge_w-10-price_w;level_x=price_x-level_w
+                self.dash_text(label_x,yy+row_h/2,label,13,self.TEXT,True,width=max(24,level_x-label_x-10))
+                self.dash_text(level_x,yy+row_h/2,level,11,self.MUTED,width=level_w-6)
+                self.dash_text(price_x,yy+row_h/2,price,11,self.MUTED,width=price_w-6)
+            else:
+                self.dash_text(label_x,yy+10,label,11,self.TEXT,True,width=max(24,badge_right-badge_w-label_x-3))
+                self.dash_text(label_x,yy+24,level,9,self.MUTED,width=48)
+                self.dash_text(label_x+50,yy+24,price,9,self.MUTED,width=max(30,star-label_x-64))
+            if demand and demand.high:
+                self.dash_text(badge_right,yy+(10 if small else row_h/2),t("recipe_demand_high"),9 if small else 10,"#79d9b0",True,"e",badge_w)
+            elif not picker and demand is None and (self.farm_world,r.result) in self.market.demand_pending:
+                self.draw_loader(badge_right-5,yy+(10 if small else row_h/2),4)
+            self.dash_text(star,yy+row_h/2,"★" if fav else "☆",16 if not small else 14,self.GOLD,False,"center")
+            self.farm_boxes.append(("recipe_favorite",r.id,right-30,yy,right,yy+row_h))
+            self.farm_boxes.append(("recipe_detail",r.id,left,yy,right-31,yy+row_h))
+            self.farm_name_boxes.append((label+" | "+level+" | "+price+(" | "+self.demand_label(demand) if demand else ""),left,yy,right,yy+row_h));yy+=step
+        if not rows:
+            msg=t("recipe_no_results")
+            if progress is not None and not self.farm_world:msg=t("farm_pick_world")
+            elif progress is not None and progress[0]+progress[2]<progress[1]:msg=t("recipe_demand_wait")
+            self.dash_text(left,top+13,msg,12,self.MUTED,width=span)
+        self.draw_scrollbar("farm_scroll",w-8,top,h-29,len(shown),cap,maximum=maximum)
+
     def draw_recipes(self,button):
         c=self.canvas;w=self.W;h=self.H-self.footer_extra();catalog=self.resource_catalog if self.recipe_category=="gather" else self.recipe_catalog;lang=game_lang(self.language)
         button(w*.58,70,w-12,self.t("back"),"recipe_back")
@@ -3224,77 +3370,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             return
         job_label=self.t("recipe_job_"+str(self.recipe_job))
         if self.recipe_id is None:
-            rows=catalog.find(self.recipe_job,lang,self.recipe_query)
-            if self.recipe_favorites_only:rows=[r for r in rows if r.id in self.recipe_favorites]
-            progress=None
-            if self.recipe_high_only:
-                high,checked,total,failed=self.market.scan_demand(self.farm_world,[r.result for r in rows if r.result not in catalog.untradeable])
-                rows=[r for r in rows if r.result in high];progress=(checked,total,failed,len(rows))
-            filter_key=(self.recipe_query,self.recipe_favorites_only,self.recipe_high_only,self.farm_world,self.recipe_job)
-            groups={start for start,_ in level_groups(rows)}
-            if self.recipe_group_query!=filter_key:
-                self.recipe_expanded=groups.copy() if self.recipe_query.strip() or self.recipe_favorites_only or self.recipe_high_only else set()
-                self.recipe_auto_groups=groups.copy();self.recipe_group_query=filter_key
-            elif self.recipe_high_only:
-                self.recipe_expanded.update(groups-self.recipe_auto_groups);self.recipe_auto_groups.update(groups)
-            count_token="recipe_resource_count" if self.recipe_category=="gather" else "recipe_count"
-            shown=accordion_rows(rows,self.recipe_expanded)
-            self.text(12,107,self.fit(self.t("recipe_search"),73,8,True),self.WARM,8,True)
-            self.surface(89,96,w-41,118,self.CARD,outline=self.LINE,radius=5)
-            self.render_recipe_search();button(w-37,96,w-12,"x","recipe_clear")
-            summary=(self.tool_t(self.farm_recipe_purpose)+" | " if self.farm_recipe_purpose else "")+job_label+" | "+self.t(count_token,n=len(rows))
-            if progress is not None:
-                checked,total,failed,found=progress
-                summary=self.t("recipe_demand_progress",done=checked,total=total,n=found) if self.farm_world else self.t("farm_pick_world")
-                self.farm_name_boxes.append((summary+(" | "+self.t("recipe_demand_failed",n=failed) if failed else ""),12,120,w-166,142))
-            analyzing=progress is not None and bool(self.farm_world) and progress[0]+progress[2]<progress[1] and bool(self.market.demand_pending or self.market.screen_pending)
-            if analyzing:self.draw_loader(18,131)
-            reserved=96 if self.farm_recipe_purpose else 192 if analyzing else 174
-            self.text(30 if analyzing else 12,131,self.fit(summary,w-reserved,8,True),self.WARM,8,True)
-            button(w-164,120,w-90,("✓ " if self.recipe_high_only else "")+self.t("recipe_demand_filter"),"recipe_high_only")
-            button(w-88,120,w-12,("★ " if self.recipe_favorites_only else "☆ ")+self.t("recipe_favorites"),"recipe_favorites_only")
-            top=145;step=self.row_step(32);cap=max(1,(h-31-top)//step)
-            self.farm_scroll=min(self.farm_scroll,max(0,len(shown)-cap))
-            for i,(kind,ident,data) in enumerate(shown[self.farm_scroll:self.farm_scroll+cap]):
-                y=top+i*step
-                if kind=="group":
-                    self.surface(12,y,w-12,y+step-2,self.CARD,radius=5)
-                    prefix="-" if ident in self.recipe_expanded else "+"
-                    level=self.t("recipe_level",n=f"{ident}-{ident+9}") if ident else self.t("unavailable")
-                    self.text(20,y+14+self.row_pad(),prefix+"   "+level,self.WARM,10,True)
-                    self.text(w-19,y+14+self.row_pad(),self.fit(self.t(count_token,n=data),w*.45,8),self.MUTED,8,False,"e")
-                    self.farm_boxes.append(("recipe_group",ident,12,y,w-12,y+step-2));continue
-                r=data;self.surface(24,y,w-12,y+step-2,self.ROW,radius=4)
-                x=31
-                if self.image_icon("item",r.result,36,y+14+self.row_pad(),22):x=52
-                label=catalog.name(r.result,lang);fav=r.id in self.recipe_favorites
-                picker=bool(self.farm_recipe_purpose)
-                demand=None if picker or r.result in catalog.untradeable else self.market.demand(self.farm_world,r.result)
-                label_width=w-x-(48 if picker else 111)
-                self.text(x,y+9+self.row_pad(),self.fit(label,label_width,9,True),self.TEXT,9,True)
-                detail=self.t("recipe_level",n=r.level)
-                if not picker:
-                    # Fetch only visible rows; the shared market cache deduplicates quotes.
-                    q=None if r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
-                    price=self.farm_num(q.mean)+" Gils/u" if q and q.mean is not None else self.t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
-                    if self.recipe_category=="craft" and r.hq and q and q.mean is not None:price="NQ "+price
-                    detail+=" | "+price
-                self.text(x,y+23+self.row_pad(),self.fit(detail,label_width,8),self.MUTED,8)
-                if demand and demand.high:
-                    self.surface(w-106,y+7+self.row_pad(),w-42,y+25+self.row_pad(),"#243b32",radius=5)
-                    self.text(w-74,y+16+self.row_pad(),self.fit(self.t("recipe_demand_high"),60,7,True),"#73ddae",7,True,"center")
-                elif not picker and demand is None and (self.farm_world,r.result) in self.market.demand_pending:self.draw_loader(w-64,y+16+self.row_pad())
-                self.surface(w-37,y+4+self.row_pad(),w-14,y+28+self.row_pad(),self.SELECTED if fav else self.PANEL,radius=5)
-                self.text(w-25.5,y+16+self.row_pad(),"★" if fav else "☆",self.GOLD if fav else self.MUTED,13,True,"center")
-                self.farm_boxes.append(("recipe_favorite",r.id,w-37,y+3+self.row_pad(),w-12,y+29+self.row_pad()))
-                self.farm_boxes.append(("recipe_detail",r.id,12,y,w-38,y+step-2))
-                self.farm_name_boxes.append((label+" | "+detail+(" | "+self.demand_label(demand) if demand else ""),12,y,w-12,y+step-2))
-            if not rows:
-                label=self.t("recipe_no_results")
-                if progress is not None and not self.farm_world:label=self.t("farm_pick_world")
-                elif progress is not None and progress[0]+progress[2]<progress[1]:label=self.t("recipe_demand_wait")
-                self.text(12,160,self.fit(label,w-24,9),self.MUTED,9)
-            self.draw_scrollbar("farm_scroll",w-9,top,h-29,len(shown),cap);return
+            self.draw_catalogue_list(False);return
         r=catalog.recipes.get(self.recipe_id)
         if r is None:self.recipe_id=None;return
         roomy=bool(self.desktop_type_boost());heading_y=116 if roomy else 106;price_y=141 if roomy else 126;action_y=159 if roomy else 142
@@ -3760,6 +3836,8 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.draw_breadcrumb_section(self.history_trail(),38,lambda:self.draw_history(compact),"history");self.draw_footer(compact);return
         if self.dash_is_catalogue():
             self.draw_catalogue_root(compact);return
+        if self.mode==6 and self.recipe_open and self.recipe_job is not None and self.recipe_id is None and not self.farm_tool and not self.farm_compare:
+            self.draw_catalogue_list(compact);self.draw_footer(compact);return
         if not shared:
             cell=(w-22)/3
             for i,k in enumerate(("combat","farm","leveling")):

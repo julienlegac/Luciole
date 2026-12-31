@@ -9,6 +9,10 @@ from engine.recipes import normalized
 BG="#101113"; NAV="#141518"; CARD="#181a1d"; LINE="#292c30"; HEAD="#202226"
 BUTTON="#24262a"; SELECTED="#302a22"; GOLD="#d9bc85"; TEXT="#f3f0ea"; MUTED="#969ba5"
 DASH_I18N={
+    "catalog_all_recipes":("Toutes les recettes","All recipes","Alle Rezepte","すべてのレシピ"),
+    "catalog_all_resources":("Toutes les ressources","All resources","Alle Rohstoffe","すべての素材"),
+    "catalog_search_recipe":("Rechercher une recette…","Search recipes…","Rezept suchen…","レシピを検索…"),
+    "catalog_search_resource":("Rechercher une ressource…","Search resources…","Rohstoff suchen…","素材を検索…"),
     "catalog_intro":("Explorez les recettes et les ressources par métier.","Explore recipes and resources by profession.","Rezepte und Rohstoffe nach Beruf entdecken.","職業別のレシピと素材を閲覧。"),
     "catalog_search":("Rechercher un métier…","Search professions…","Beruf suchen…","職業を検索…"),
     "catalog_craft":("MÉTIERS D’ARTISANAT","CRAFTING PROFESSIONS","HANDWERKSBERUFE","製作職"),

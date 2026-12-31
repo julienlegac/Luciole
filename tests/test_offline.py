@@ -22,29 +22,37 @@ class OfflineTests(unittest.TestCase):
         from engine.recipes import Recipe
         from types import SimpleNamespace
         o=object.__new__(APP["Overlay"])
-        o.canvas=Mock();o.W=400;o.H=330;o.language="en"
+        o.canvas=Mock();o.W=400;o.H=500;o.language="en"
         o.recipe_job=9;o.recipe_id=None;o.recipe_query="";o.recipe_favorites_only=False;o.farm_recipe_purpose=None
         o.recipe_high_only=False;o.recipe_expanded={41};o.recipe_auto_groups={41}
         o.farm_world="Moogle";o.recipe_group_query=("",False,False,"Moogle",9)
         o.farm_scroll=0;o.recipe_favorites=set();o.farm_boxes=[];o.farm_name_boxes=[]
         o.render_recipe_search=Mock();o.draw_scrollbar=Mock();o.image_icon=Mock(return_value=True)
-        o.text=Mock();o.fit=lambda label,*args:label
+        o.text=Mock();o.dash_text=Mock();o.dash_font=Mock();o.dash_font.return_value.measure.return_value=60
+        o.fit=lambda label,*args:label;o.breadcrumb_boxes=[]
+        o.farm_trail=lambda:[("Professions","farm_home"),("Catalog","farm_picker"),("Blacksmith",None)]
         rows=[Recipe(i,9,42,100+i,3,True,()) for i in range(1,5)]
         catalog=Mock();catalog.recipes={r.id:r for r in rows};catalog.find.return_value=rows
         catalog.untradeable={103};catalog.name.side_effect=lambda item,lang:f"Item {item}"
         o.recipe_catalog=o.resource_catalog=catalog
-        o.market=Mock();o.market.demand.return_value=None;o.market.demand_pending=set()
+        o.market=Mock();o.market.worlds={"Moogle":71};o.market.centers={"Chaos":[71]};o.market.demand.side_effect=lambda world,item:SimpleNamespace(high=True) if item==102 else None;o.market.demand_pending=set();o.demand_label=lambda _:"Demand"
         o.market.request.side_effect=lambda world,item,quality:SimpleNamespace(mean=1234) if item==101 else None
         o.market.status.return_value="..."
         for category in ("craft","gather"):
-            o.recipe_category=category;o.market.request.reset_mock();o.text.reset_mock()
-            o.draw_recipes(Mock())
-            labels=[c.args[2] for c in o.text.call_args_list]
-            self.assertIn("Lv. 42 | "+("NQ " if category=="craft" else "")+"1 234 Gils/u",labels)
-            self.assertIn("Lv. 42 | ...",labels)
-            self.assertIn("Lv. 42 | Untradeable",labels)
+            o.recipe_category=category;o.market.request.reset_mock();o.dash_text.reset_mock()
+            o.draw_catalogue_list(False)
+            calls=o.dash_text.call_args_list
+            labels=[c.args[2] for c in calls]
+            self.assertIn("Lv. 42",labels)
+            self.assertIn(("NQ " if category=="craft" else "")+"1 234 Gils/u",labels)
+            self.assertIn("...",labels)
+            self.assertIn("Untradeable",labels)
             self.assertEqual([c.args for c in o.market.request.call_args_list],
-                             [("Moogle",101,"NQ"),("Moogle",102,"NQ")])
+                             [("Moogle",101,"NQ"),("Moogle",102,"NQ"),("Moogle",104,"NQ")])
+            self.assertEqual(len({c.args[0] for c in calls if c.args[2]=="Lv. 42"}),1)
+            badge=next(c.args for c in calls if c.args[2]=="HIGH")
+            star=next(c.args for c in calls if c.args[2]=="☆" and abs(c.args[1]-badge[1])<10)
+            self.assertLess(star[0]-badge[0],20)
     def test_compact_page_scroll_keeps_table_and_controls_reachable(self):
         from types import SimpleNamespace
         o=object.__new__(APP["Overlay"])
