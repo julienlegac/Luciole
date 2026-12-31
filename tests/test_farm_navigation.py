@@ -30,6 +30,8 @@ class FarmNavigationTests(unittest.TestCase):
             o.farm_action("farm_nav",target)
             self.assertTrue(o.recipe_open)
             self.assertEqual(o.farm_recipe_purpose,target)
+            self.assertIsNone(o.recipe_job)
+            o.farm_action("recipe_job",9)
             self.assertEqual(o.recipe_job,9)
             o.recipe_query="fendoir"
             o.farm_action("recipe_detail",42)
@@ -112,6 +114,7 @@ class FarmNavigationTests(unittest.TestCase):
     def test_breadcrumb_direct_picker_and_opportunity_return(self):
         o=self.make_overlay();o.language="en";o.recipe_catalog.name.return_value="Fendoir"
         o.farm_action("farm_nav","craftcoach")
+        o.farm_action("recipe_job",9)
         o.farm_action("recipe_detail",42);o.craft_coach_view="result"
         self.assertEqual([a for _,a in o.farm_trail()],["farm_home","farm_picker","farm_job","farm_recipe",None])
         o.breadcrumb_action("farm_recipe")

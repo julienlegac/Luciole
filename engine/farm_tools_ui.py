@@ -197,9 +197,8 @@ class FarmToolsUI:
         self.recipe_favorites_only=False;self.recipe_high_only=False
         self.recipe_expanded.clear();self.recipe_auto_groups=set();self.recipe_group_query=None
         self.farm_recipe_purpose=destination if destination in ("planner","craftcoach") else None
-        # Direct tools select the confirmed active artisan when possible.
-        if self.farm_recipe_purpose and getattr(self.reader,"job_confirmed",False) and self.farm_job in range(8,16):
-            self.recipe_job=self.farm_job
+        # Direct tools open the shared job picker; the user explicitly chooses the artisan.
+        self.catalog_placeholder=False;self.tool_set("catalog_search","")
 
     def current_tool_recipe(self):
         return self.recipe_catalog.recipes.get(self.recipe_id) if self.recipe_catalog and self.recipe_id is not None else None

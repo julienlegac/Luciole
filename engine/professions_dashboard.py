@@ -152,6 +152,7 @@ class ProfessionsDashboard:
         self.dash_text((x+x2)/2,(y+y2)/2,label,size,GOLD if active else MUTED,active,"center",x2-x-10)
         if group=="tab":self.main_tab_boxes.append((action,x,y,x2,y2))
         elif group=="window":self.window_boxes.append((action,x,y,x2,y2))
+        elif group=="history":self.history_boxes.append((action,value,x,y,x2,y2))
         else:self.farm_boxes.append((action,value,x,y,x2,y2))
 
     def dash_window_controls(self):

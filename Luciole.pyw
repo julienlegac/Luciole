@@ -7,6 +7,9 @@ from engine.nav_icons import draw_icon as draw_navigation_icon
 from engine.game_version import running_client, version_matches
 from engine.coach import analyse as analyse_coach
 from engine.farm_tools_ui import FarmToolsUI, FARM_TOOLS_I18N
+from engine.planner_dashboard import PlannerDashboard, PLANNER_I18N
+from engine.coach_dashboard import CoachDashboard
+from engine.history_dashboard import HistoryDashboard
 from engine.breadcrumbs import BreadcrumbUI, BREADCRUMB_I18N
 from engine.professions_dashboard import ProfessionsDashboard, DASH_I18N, dashboard_variant
 from engine.leveling_ui import LevelingUI, LEVEL_I18N
@@ -1746,6 +1749,7 @@ I18N.update({
 I18N.update(FARM_TOOLS_I18N)
 I18N.update(BREADCRUMB_I18N)
 I18N.update(DASH_I18N)
+I18N.update(PLANNER_I18N)
 I18N.update(LEVEL_I18N)
 LANGUAGES={lang:meta[1] for lang,meta in LOCALE_META.items()}
 def tr(lang,token,**values):
@@ -1841,7 +1845,7 @@ def clamp_desktop(x,y,w,h,bounds):
     l,t,r,b=bounds
     return max(l,min(max(l,r-w),x)),max(t,min(max(t,b-h),y))
 
-class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
+class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
     W=400
     # Luciole's visual system: restrained warm dark surfaces, gold only for
     # selection and emphasis, role colors only for data.
@@ -3840,7 +3844,11 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         self.page_max=0
         self._physical_h=actual
         market_view=self.mode==6 and self.farm_compare and not self.recipe_open and not self.history_open and not self.settings_open
-        virtual=max(actual,780) if self.settings_open and dashboard_variant(self.W,actual)=="compact" else max(actual,1150) if market_view and dashboard_variant(self.W,actual)=="compact" else max(actual,500)
+        compact_layout=dashboard_variant(self.W,actual)=="compact"
+        farm_tools_view=self.mode==6 and not self.settings_open and not self.history_open
+        plan_view=farm_tools_view and self.farm_tool=="planner"
+        coach_view=farm_tools_view and self.farm_tool=="craftcoach"
+        virtual=max(actual,900) if plan_view and compact_layout else max(actual,700) if coach_view and compact_layout else max(actual,780) if self.settings_open and compact_layout else max(actual,1150) if market_view and compact_layout else max(actual,500)
         self.H=virtual
         try:self._draw_layout()
         finally:self.H=actual
@@ -3893,7 +3901,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
 
     def _draw_layout(self):
         if self.minimized:return
-        tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None) or self.dash_is_home() or self.dash_is_catalogue()) and not self.minimized and not self.settings_open and not self.history_open
+        tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None) or self.dash_is_home() or self.dash_is_catalogue() or self.mode==6 and self.recipe_open and self.farm_recipe_purpose and self.recipe_job is None) and not self.minimized and not self.settings_open and not self.history_open
         self.dashboard_active=False;self.shell_content_offset=0;self.shell_view_width=self.W;self.shell_nav_boxes=[];self.shell_nav_labels=[]
         if not tools_active and hasattr(self,"tool_fields"):self.hide_tool_fields()
         if not (self.mode==6 and self.recipe_open and not getattr(self,"farm_tool",None) and self.recipe_job is not None and self.recipe_id is None and not self.minimized and not self.settings_open and not self.history_open):self.hide_recipe_search()
@@ -3936,9 +3944,19 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.draw_settings();self.draw_footer(compact)
             return
         if self.history_open:
-            self.draw_breadcrumb_section(self.history_trail(),38,lambda:self.draw_history(compact),"history");self.draw_footer(compact);return
+            if not self.coach_open and self.history_actor is None and hasattr(self,"draw_history_dashboard"):
+                self.draw_history_dashboard(compact)
+            else:
+                self.draw_breadcrumb_section(self.history_trail(),38,lambda:self.draw_history(compact),"history")
+            self.draw_footer(compact);return
         if self.dash_is_catalogue():
             self.draw_catalogue_root(compact);return
+        if self.mode==6 and self.recipe_open and self.farm_recipe_purpose in ("planner","craftcoach") and self.recipe_job is None and not self.farm_tool and not self.farm_compare and hasattr(self,"draw_tool_recipe_picker"):
+            self.draw_tool_recipe_picker(compact);self.draw_footer(compact);return
+        if self.mode==6 and self.farm_tool=="planner" and hasattr(self,"draw_planner_dashboard"):
+            self.draw_breadcrumb_section(self.farm_trail(),38,lambda:self.draw_planner_dashboard(compact),"farm");self.draw_footer(compact);return
+        if self.mode==6 and self.farm_tool=="craftcoach" and hasattr(self,"draw_coach_dashboard"):
+            self.draw_breadcrumb_section(self.farm_trail(),38,lambda:self.draw_coach_dashboard(compact),"farm");self.draw_footer(compact);return
         if self.mode==6 and self.recipe_open and self.recipe_job is not None and self.recipe_id is None and not self.farm_tool and not self.farm_compare:
             self.draw_catalogue_list(compact);self.draw_footer(compact);return
         if self.mode==6 and self.recipe_open and self.recipe_id is not None and not self.farm_tool and not self.farm_compare:
