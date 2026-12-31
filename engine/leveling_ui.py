@@ -51,7 +51,7 @@ add("collectable_recipe","Collectionnable · vérifier le comptoir","Collectable
 add("resource","Ressource de ton niveau","Level-appropriate resource","Passender Rohstoff","適正レベルの素材")
 
 # Presentation groups preserve every recommendation and every selectable job.
-JOB_GROUPS=(("tanks",(19,21,32,37)),("healers",(24,28,33,40)),("dps",(20,22,30,34,39,41,23,31,38,25,27,35,42,36)),("classes",(1,2,3,4,5,6,7,26,29)))
+JOB_GROUPS=(("tanks",(19,21,32,37)),("healers",(24,28,33,40)),("melee",(20,22,30,34,39,41)),("ranged",(23,31,38)),("magic",(25,27,35,42,36)),("classes",(1,2,3,4,5,6,7,26,29)))
 PROF_GROUPS=(("crafters",tuple(range(8,16))),("gatherers",(16,17,18)))
 COMBAT_NAMES_FR=("Gladiateur","Pugiliste","Maraudeur","Maître d'hast","Archer","Élémentaliste","Occultiste")
 JOB_FULL_NAMES={
@@ -66,6 +66,9 @@ for key,fr,en,de,ja in (
     ("tanks","Tanks","Tanks","Verteidiger","タンク"),
     ("healers","Soigneurs","Healers","Heiler","ヒーラー"),
     ("dps","DPS","DPS","DPS","DPS"),
+    ("melee","DPS mêlée","Melee DPS","Nahkampf-DPS","近接DPS"),
+    ("ranged","DPS dist. phys.","Physical ranged DPS","Physischer Fern-DPS","物理遠隔DPS"),
+    ("magic","DPS magie","Magical ranged DPS","Magischer Fern-DPS","魔法遠隔DPS"),
     ("classes","Classes","Classes","Klassen","クラス"),
     ("all","Tous les jobs","All jobs","Alle Jobs","すべて"),
     ("crafters","Artisanat","Crafting","Handwerk","製作"),
@@ -105,7 +108,8 @@ def activity_sections(rows):
 
 def picker_groups(category,role="all",large=False):
     groups=PROF_GROUPS if category=="farm" else JOB_GROUPS
-    if category=="combat" and large and role!="classes":return list(groups[:3])
+    if category=="combat" and large and role!="classes":return list(groups[:-1])
+    if category=="combat" and role=="dps":return [(k,ids) for k,ids in groups if k in ("melee","ranged","magic")]
     return list(groups) if role=="all" or category=="farm" else [(k,ids) for k,ids in groups if k==role]
 
 def job_group(job):
@@ -217,6 +221,7 @@ class LevelingUI:
         if not small or self.lv_picker_open:
             # Compact reveals selectors at a tap on the active job; desktop keeps them in view.
             role=self.lv_role or (job_group(job) if category=="combat" and job not in range(8,19) else "all")
+            if role in ("melee","ranged","magic"):role="dps"
             if role not in ("tanks","healers","dps","classes","all"):role="all"
             if small:
                 for i,k in enumerate(("combat","farm")):
@@ -234,17 +239,17 @@ class LevelingUI:
             else:filters=();bw=0;sy=y
             panel_top=y;y+=8+(29 if filters else 0)
             cell=40 if wide else 54 if not small else 39;gap=5
-            if wide and category=="combat" and role!="classes":
-                count=sum(len(ids) for _,ids in groups);cell=min(40,(span-24-20-((count-1)*gap))/count)
+            if wide and category=="combat":
+                count=sum(len(ids) for _,ids in groups);cell=min(40,(span-24-6*(len(groups)-1)-count*gap)/count)
                 row_h=30;panel_bottom=y+52
                 self.surface(left,panel_top,right,panel_bottom,CARD,radius=10)
                 # Filters are placed on a narrow header row, separate from the icon strip.
                 for i,k in enumerate(filters):
                     xx=right-12-len(filters)*(bw+5)+i*(bw+5)
-                    self.lv_control(xx,sy,xx+bw,sy+23,self.lv_t(k),"role",k,k=="all" and role!="classes",11)
+                    self.lv_control(xx,sy,xx+bw,sy+23,self.lv_t(k),"role",k,(k=="all" and role!="classes") or (k=="classes" and role=="classes"),11)
                 xx=left+12
                 for group,ids in groups:
-                    self.dash_text(xx,y+5,self.lv_t(group).upper(),10,MUTED,True)
+                    self.dash_text(xx,y+5,self.lv_t(group).upper(),10,MUTED,True,width=len(ids)*(cell+gap)+2)
                     for j in ids:
                         self._lv_job_tile(j,job,xx,y+17,cell,row_h)
                         xx+=cell+gap

@@ -49,3 +49,12 @@ class LevelingTests(unittest.TestCase):
         self.assertEqual(job_group(9),"crafters")
         self.assertEqual(picker_groups("combat","tanks"),[("tanks",(19,21,32,37))])
         self.assertEqual(set(picker_groups("combat","classes",large=True)[0][1]),{1,2,3,4,5,6,7,26,29})
+
+    def test_dps_subgroups(self):
+        from engine.leveling_ui import picker_groups,job_group
+        self.assertEqual(job_group(34),"melee")
+        self.assertEqual(job_group(23),"ranged")
+        self.assertEqual(job_group(35),"magic")
+        groups=picker_groups("combat","all",large=True)
+        self.assertEqual([k for k,_ in groups],["tanks","healers","melee","ranged","magic"])
+        self.assertEqual(sum(len(ids) for _,ids in picker_groups("combat","dps")),14)
