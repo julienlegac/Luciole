@@ -67,6 +67,30 @@ def build_duties(ref: str, output: Path, territories=None):
     emit(output, "duties", duties)
 
 
+def build_coach(ref: str, output: Path, actions=None, categories=None, content=None):
+    """Minimal public combat action metadata and normal duty sync ceilings."""
+    if actions is None:actions=rows(ref,"en","Action")
+    if categories is None:
+        job_ids={r["Abbreviation"]:number(r["#"]) for r in rows(ref,"en","ClassJob") if r.get("Abbreviation") and number(r["#"]) in COMBAT_IDS}
+        categories={r["#"]:[ident for tag,ident in job_ids.items() if yes(r.get(tag))] for r in rows(ref,"en","ClassJobCategory")}
+    if content is None:content=rows(ref,"en","ContentFinderCondition")
+    result={}
+    for ar in actions:
+        jobs=categories.get(ar.get("ClassJobCategory"),[])
+        level=number(ar.get("ClassJobLevel"));category=number(ar.get("ActionCategory"))
+        active=yes(ar.get("IsPlayerAction"))
+        # Job-specific transformed buttons may have ClassJob=0 and not be
+        # directly assigned to the hotbar. Exclude NPC-only and PvP actions.
+        if not jobs or not 1<=level<=200 or yes(ar.get("IsPvP")) or not ar.get("Name") or category not in (2,3,4):continue
+        if not active and not (number(ar.get("ClassJob"))==0 and len(jobs)<=2):continue
+        gcd=58 in (number(ar.get("CooldownGroup")),number(ar.get("AdditionalCooldownGroup")))
+        result[ar["#"]]=[ar["Name"],jobs,level,int(gcd),number(ar.get("ActionCombo")),int(yes(ar.get("PreservesCombo"))),
+                         number(ar.get("Recast100ms")),number(ar.get("MaxCharges")),int(active),int(yes(ar.get("CanTargetHostile")))]
+    caps={r["#"]:number(r.get("ClassJobLevelSync")) for r in content if 1<=number(r.get("ClassJobLevelSync"))<=200 and not yes(r.get("PvP"))}
+    if len(result)<500 or len(caps)<100:raise ValueError("Incomplete coach catalog")
+    emit(output,"coach_actions",{"source":ref,"actions":result,"caps":caps})
+
+
 def recipe_data(recipe_rows, levels):
     out=[]
     for r in recipe_rows:
@@ -138,6 +162,7 @@ def build(ref: str, output: Path):
     categories = {}
     for entry in rows(ref, "en", "ClassJobCategory"):
         categories[entry["#"]] = [ident for tag, ident in job_ids.items() if yes(entry.get(tag))]
+    build_coach(ref,output,english_actions,categories)
     action_jobs = {}
     for ar in english_actions:
         jobs = categories.get(ar.get("ClassJobCategory"), [])

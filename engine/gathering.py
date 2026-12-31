@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Ozzlo
-"""Luciole gathering ledger. Reads only game-written own gathering/job log records.
+"""Luciole gathering ledger. Uses live receipts and reconciles own native logs only when the game is closed.
 No process memory, game commands, ACT, private message parsing or upload.
 Public market requests contain only a selected world and item ID.
 """
@@ -101,8 +101,70 @@ def parse_job(msg):
             return names.get(job,COMBAT_JOB) if job else None
     return None
 
+def native_logs_idle():
+    """Only permit native log reads after confirming no FFXIV client/launcher.
+
+    Even a read with share-read/write/delete can block an exclusive game save.
+    Process enumeration uses executable names only; any uncertainty is busy.
+    """
+    import ctypes
+    from ctypes import wintypes
+    if not hasattr(ctypes,"WinDLL"):return False
+    try:
+        k=ctypes.WinDLL("kernel32",use_last_error=True)
+        class ProcessEntry(ctypes.Structure):
+            _fields_=[
+                ("dwSize",wintypes.DWORD),("cntUsage",wintypes.DWORD),
+                ("th32ProcessID",wintypes.DWORD),("th32DefaultHeapID",ctypes.c_size_t),
+                ("th32ModuleID",wintypes.DWORD),("cntThreads",wintypes.DWORD),
+                ("th32ParentProcessID",wintypes.DWORD),("pcPriClassBase",wintypes.LONG),
+                ("dwFlags",wintypes.DWORD),("szExeFile",wintypes.WCHAR*260),
+            ]
+        k.CreateToolhelp32Snapshot.argtypes=[wintypes.DWORD,wintypes.DWORD]
+        k.CreateToolhelp32Snapshot.restype=wintypes.HANDLE
+        k.Process32FirstW.argtypes=[wintypes.HANDLE,ctypes.POINTER(ProcessEntry)]
+        k.Process32FirstW.restype=wintypes.BOOL
+        k.Process32NextW.argtypes=k.Process32FirstW.argtypes
+        k.Process32NextW.restype=wintypes.BOOL
+        k.CloseHandle.argtypes=[wintypes.HANDLE]
+        k.CloseHandle.restype=wintypes.BOOL
+        snapshot=k.CreateToolhelp32Snapshot(2,0)
+        if snapshot in (None,ctypes.c_void_p(-1).value):return False
+        try:
+            e=ProcessEntry();e.dwSize=ctypes.sizeof(e)
+            if not k.Process32FirstW(snapshot,ctypes.byref(e)):return False
+            while True:
+                name=e.szExeFile.casefold()
+                if name in ("ffxiv.exe","ffxiv_dx11.exe","ffxivboot.exe","ffxivboot64.exe",
+                            "ffxivlauncher.exe","ffxivlauncher64.exe","ffxivupdater.exe","ffxivupdater64.exe"):
+                    return False
+                if not k.Process32NextW(snapshot,ctypes.byref(e)):
+                    return ctypes.get_last_error()==18  # ERROR_NO_MORE_FILES
+        finally:k.CloseHandle(snapshot)
+    except (OSError,ValueError,TypeError):return False
+
+def read_native_log(path):
+    """Bounded, promptly closed read; allow normal rename/write sharing too."""
+    limit=3000000
+    if os.name!="nt":
+        with path.open("rb") as f:return f.read(limit+1)
+    import ctypes,msvcrt
+    from ctypes import wintypes
+    k=ctypes.WinDLL("kernel32",use_last_error=True)
+    k.CreateFileW.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,ctypes.c_void_p,
+                            wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
+    k.CreateFileW.restype=wintypes.HANDLE
+    k.CloseHandle.argtypes=[wintypes.HANDLE]
+    k.CloseHandle.restype=wintypes.BOOL
+    handle=k.CreateFileW(str(path),0x80000000,7,None,3,0x80,None)
+    if handle in (None,ctypes.c_void_p(-1).value):raise ctypes.WinError(ctypes.get_last_error())
+    try:fd=msvcrt.open_osfhandle(handle,os.O_RDONLY|os.O_BINARY)
+    except (OSError,ValueError):
+        k.CloseHandle(handle);raise
+    with os.fdopen(fd,"rb") as f:return f.read(limit+1)
+
 def records(path):
-    raw=path.read_bytes()
+    raw=read_native_log(path)
     if not 8<=len(raw)<=3000000:return
     first,last=struct.unpack_from("<II",raw);count=last-first
     table_end=8+count*4
@@ -223,8 +285,12 @@ class GatheringLedger:
     def poll(self):
         if not self.enabled or time.monotonic()<self.next_scan:return
         self.next_scan=time.monotonic()+2
-        events=[]
+        # Direct network receipts stay available during play. Reconcile native logs
+        # only outside the game, never compete with its active save handles.
+        if not native_logs_idle():return
+        events=[];interrupted=False
         for folder in self.root.glob("FFXIV_CHR*/log"):
+            if interrupted:break
             try:
                 files=[]
                 for p in folder.glob("*.log"):
@@ -235,13 +301,15 @@ class GatheringLedger:
                     if mtime<self.cutoff-2 and (self.scanned or i>=2):continue
                     sig=(stamp,size)
                     if self.signatures.get(p)==sig:continue
+                    # Re-check before each actually changed file in case FFXIV is launching.
+                    if not native_logs_idle():interrupted=True;break
                     try:
                         for index,ts,event in records(p):
                             events.append((ts,str(p),index,folder.parent.name,event))
                         self.signatures[p]=sig
                     except (OSError,ValueError,struct.error):continue
             except OSError:continue
-        self.scanned=True
+        if not interrupted:self.scanned=True
         for ts,path,index,char,event in sorted(events,key=lambda e:(e[0],e[1],e[2])):
             if isinstance(event,int):
                 old=self.job_by_char.get(char,(0,0))
@@ -266,6 +334,7 @@ class Price:
     units:int
     sale_time:int
     upload_time:int
+    sales:tuple=()  # (timestamp, gil per unit, quantity), oldest to newest
 
 def estimate(data,hq=False,now=None):
     now=time.time() if now is None else now
@@ -285,7 +354,20 @@ def estimate(data,hq=False,now=None):
         try:
             if bool(row.get("hq",False))==hq and int(row["pricePerUnit"])>0:asks.append(int(row["pricePerUnit"]))
         except (ValueError,TypeError,KeyError):continue
-    return Price(mean,min(asks,default=None),len(chosen),units,max((t for t,_,_ in chosen),default=0),int(data.get("lastUploadTime",0) or 0))
+    return Price(mean,min(asks,default=None),len(chosen),units,max((t for t,_,_ in chosen),default=0),int(data.get("lastUploadTime",0) or 0),tuple(reversed(chosen)))
+
+
+def sale_plot(sales,x1,y1,x2,y2):
+    """Scale actual elapsed time and per-unit price; never multiply by quantity."""
+    if not sales or x2<=x1 or y2<=y1:return [],None
+    t0,t1=sales[0][0],sales[-1][0]
+    low=min(p for _,p,_ in sales);high=max(p for _,p,_ in sales)
+    pad=max(1,(high-low)*.08,high*.015)
+    ymin=max(0,low-pad);ymax=high+pad
+    points=[(x1+(x2-x1)*(t-t0)/(t1-t0) if t1>t0 else (x1+x2)/2,
+             y2-(y2-y1)*(p-ymin)/(ymax-ymin),t,p,q) for t,p,q in sales]
+    return points,(ymin,ymax)
+
 
 def api_get(path):
     url="https://universalis.app/api/v2/"+path

@@ -9,7 +9,9 @@ from pathlib import Path
 import sys
 import urllib.request
 
-from build_catalogs import DATA_REF, build, build_duties, build_recipes, build_gatherables
+from build_catalogs import DATA_REF, build, build_duties, build_recipes, build_gatherables, build_coach
+from build_craft_coach import build as build_craft_coach
+from build_leveling import build as build_leveling
 
 ROOT = Path(__file__).resolve().parents[1]
 COLLECTOR = ROOT / "collector" / "bin"
@@ -17,7 +19,7 @@ DLL = COLLECTOR / "deucalion-1.5.1.dll"
 URL = "https://github.com/ff14wed/deucalion/releases/download/1.5.1/deucalion.dll"
 SHA256 = "4ac5d10790baa319027108cb1aecfa74c4f8d0423464a31642b186fe507ca9b8"
 CATALOGS = ("actions", "item_jobs", "collectable_ids", "zones", "monsters",
-            "game_names_en", "game_names_fr", "game_names_de", "game_names_ja", "duties", "recipes", "gatherables")
+            "game_names_en", "game_names_fr", "game_names_de", "game_names_ja", "duties", "recipes", "gatherables", "coach_actions", "craft_recipes", "leveling")
 
 def valid_dll(path: Path = DLL) -> bool:
     try:
@@ -36,7 +38,9 @@ def valid_catalogs(root: Path = ROOT / "engine", names=CATALOGS) -> bool:
                 return False
             if name == "gatherables" and (not isinstance(value,dict) or not value.get("resources") or not value.get("names")):
                 return False
-            if name == "recipes" and (not isinstance(value,dict) or not value.get("recipes") or not value.get("names")):
+            if name in ("recipes", "craft_recipes") and (not isinstance(value,dict) or not value.get("recipes") or not value.get("names")):
+                return False
+            if name == "leveling" and (not isinstance(value,dict) or not all(value.get(k) for k in ("duties","hunts","names"))):
                 return False
             if name.startswith("game_names_") and (not isinstance(value, dict) or not all(value.get(k) for k in ("zones", "actions", "npc"))):
                 return False
@@ -86,11 +90,14 @@ def main() -> int:
     try:
         if not valid_catalogs():
             print("Preparing game catalogs / Preparation des catalogues...")
-            if valid_catalogs(names=tuple(n for n in CATALOGS if n not in ("duties","recipes","gatherables"))):
+            if valid_catalogs(names=tuple(n for n in CATALOGS if n not in ("duties","recipes","gatherables","coach_actions","craft_recipes","leveling"))):
                 if not valid_catalogs(names=("duties",)):build_duties(DATA_REF, ROOT / "engine")
                 if not valid_catalogs(names=("recipes",)):build_recipes(DATA_REF, ROOT / "engine")
                 if not valid_catalogs(names=("gatherables",)):build_gatherables(DATA_REF, ROOT / "engine")
+                if not valid_catalogs(names=("coach_actions",)):build_coach(DATA_REF, ROOT / "engine")
             else:build(DATA_REF, ROOT / "engine")
+            if not valid_catalogs(names=("craft_recipes",)):build_craft_coach(DATA_REF, ROOT / "engine")
+            if not valid_catalogs(names=("leveling",)):build_leveling(DATA_REF, ROOT / "engine")
             if not valid_catalogs():
                 raise ValueError("Catalog validation failed")
         if not valid_dll():

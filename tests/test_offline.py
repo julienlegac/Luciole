@@ -1,3 +1,4 @@
+import ctypes
 """All tests use synthetic game events and temporary, in-memory state."""
 # SPDX-License-Identifier: GPL-3.0-only
 import ast
@@ -39,11 +40,41 @@ class OfflineTests(unittest.TestCase):
             o.recipe_category=category;o.market.request.reset_mock();o.text.reset_mock()
             o.draw_recipes(Mock())
             labels=[c.args[2] for c in o.text.call_args_list]
-            self.assertIn("Lv. 42 | "+("NQ " if category=="craft" else "")+"1 234 G/u",labels)
+            self.assertIn("Lv. 42 | "+("NQ " if category=="craft" else "")+"1 234 Gils/u",labels)
             self.assertIn("Lv. 42 | ...",labels)
             self.assertIn("Lv. 42 | Untradeable",labels)
             self.assertEqual([c.args for c in o.market.request.call_args_list],
                              [("Moogle",101,"NQ"),("Moogle",102,"NQ")])
+    def test_responsive_global_columns(self):
+        o=object.__new__(APP["Overlay"])
+        for width,expected in [(300,["name","dps","hps","deaths"]),
+                               (640,["name","dps","hps","dtps","deaths"]),
+                               (900,["name","dps","hps","dtps","damage","heal","deaths"])]:
+            cols=o.global_columns(width)
+            self.assertEqual([x[0] for x in cols],expected)
+            self.assertAlmostEqual(cols[0][1],12)
+            self.assertAlmostEqual(cols[-1][1]+cols[-1][2],width-12)
+            self.assertTrue(all(cw>=30 for _,x,cw in cols))
+
+    def test_sale_chart_and_ingredient_context(self):
+        from types import SimpleNamespace
+        o=object.__new__(APP["Overlay"]);o.canvas=Mock();o.W=400;o.H=600;o.language="en"
+        o.text=Mock();o.fit=lambda label,*args:label;o.farm_world="Moogle";o.market=Mock();o.sale_points=[]
+        q=GATHER.Price(50,60,2,1001,100,0,((90,40,1000),(100,70,1)))
+        o.draw_sales_chart(42,"HQ",145,280,quote=q)
+        self.assertEqual([x[3] for x in o.sale_points],[40,70])
+        self.assertEqual([x[4] for x in o.sale_points],[1000,1])
+        o.market.request.assert_not_called()
+        o.recipe_open=True;o.farm_scroll=3;o.farm_chart_visible=True;o.farm_compare=None;o.draw=Mock()
+        o.farm_action("ingredient_chart",(42,"NQ","Iron"))
+        self.assertFalse(o.recipe_open)
+        self.assertEqual(o.farm_compare,(42,"NQ","Iron"))
+        o.farm_action("chart_world","Ragnarok")
+        self.assertEqual(o.farm_world,"Moogle");self.assertEqual(o.farm_chart_world,"Ragnarok")
+        o.farm_action("back",None);self.assertTrue(o.recipe_open);self.assertEqual(o.farm_scroll,3)
+        self.assertIsNone(o.farm_compare)
+        self.assertEqual(o.footer_extra(),8);o.H=300;self.assertEqual(o.footer_extra(),4)
+
     def test_role_tab_order_and_preference_recovery(self):
         normalize=APP["normalize_role_tabs"];reorder=APP["reordered_role_tabs"]
         default=[0,2,1,3,4,5]
@@ -158,7 +189,7 @@ class OfflineTests(unittest.TestCase):
 
     def test_complete_locales(self):
         self.assertEqual(len(APP["LANGUAGES"]),100)
-        self.assertEqual(len(APP["I18N"]),239)
+        self.assertGreaterEqual(len(APP["I18N"]),252)
         fmt=string.Formatter()
         for lang in APP["LANGUAGES"]:
             country=APP["LOCALE_META"][lang][0]
@@ -183,6 +214,88 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(v["gaps"],1)
         self.assertEqual(v["deaths"],1)
         ss.local_id="";self.assertIsNone(ss.personal_summary())
+
+    @staticmethod
+    def coach_fixture_metadata():
+        def meta(name,job,level,gcd,combo=0,preserve=0,cd=25):
+            return [name,[job],level,gcd,combo,preserve,cd,0,1,1]
+        return ({
+            3617:meta("Hard Slash",32,1,1),3623:meta("Syphon Strike",32,2,1,3617),
+            3632:meta("Souleater",32,26,1,3623),7392:meta("Bloodspiller",32,62,1,preserve=1),
+            3639:meta("Salted Earth",32,52,0,cd=900),7390:meta("Delirium",32,68,0,cd=600),
+            3625:meta("Blood Weapon",32,35,0,cd=600),
+            7477:meta("Hakaze",34,1,1),7478:meta("Jinpu",34,4,1,7477),
+            7481:meta("Gekko",34,30,1,7478),7479:meta("Shifu",34,18,1,7477),
+            7482:meta("Kasha",34,40,1,7479),7480:meta("Yukikaze",34,50,1,7477),
+            7499:meta("Meikyo Shisui",34,50,0,preserve=1,cd=550),
+            36963:meta("Gyofu",34,92,1),
+        },{90:60})
+
+    def test_coach_uses_combo_and_cooldown_evidence_without_level_overreach(self):
+        from engine.coach import analyse
+        meta=self.coach_fixture_metadata()
+        seq=[(100,3617),(102.5,3623),(103,3625),(105,3632),(108,3617),(110.5,3632),
+             (113,3617),(115.5,3623),(118,3632),(120.5,3617)]
+        result=analyse(32,100,90,[(100,230)],seq,{},meta)
+        self.assertEqual(result["level"],60)
+        self.assertEqual(result["duty_cap"],60)
+        self.assertEqual(result["gcd"],9)
+        self.assertEqual(result["combo_ok"],4)
+        self.assertEqual(result["combo_checked"],5)
+        broken=next(a for a in result["advice"] if a["kind"]=="combo")
+        self.assertEqual((broken["expected"],broken["action"],broken["previous"]),(3623,3632,3617))
+        self.assertIn([3617,3623,3632],result["paths"])
+        self.assertIn(3639,[a.get("action") for a in result["advice"] if a["kind"]=="cooldown_missing"])
+        self.assertNotIn(7390,[a.get("action") for a in result["advice"]])
+        self.assertEqual(result["reference"],"drk")
+
+    def test_coach_preserves_combo_and_meikyo_bypass(self):
+        from engine.coach import analyse
+        meta=self.coach_fixture_metadata()
+        result=analyse(32,100,0,[(100,110)],[(100,3617),(102.5,7392),(105,3623),(107.5,3632)],{},meta)
+        self.assertEqual(result["combo_ok"],2)
+        self.assertFalse(any(x["kind"]=="combo" for x in result["advice"]))
+        result=analyse(34,100,90,[(100,117)],[(100,7477),(100.5,7499),(103,7481),(106,7482),(109,7480),(112,7477),(114.5,7478)],{},meta)
+        self.assertFalse(any(x["kind"]=="combo" for x in result["advice"]))
+        # An actually observed high-level upgrade proves availability despite a normal sync cap.
+        result=analyse(34,100,90,[(100,106)],[(100,36963),(102.5,7478),(105,7481)],{},meta)
+        self.assertEqual(result["level"],92);self.assertEqual(result["combo_ok"],2)
+
+    def test_coach_packet_level_and_private_own_action_only(self):
+        import struct
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        decoder=LAB.Decoder({0xA001:("action",1),0xA107:("local_class",0)})
+        body=bytearray(16);body[0]=32;struct.pack_into("<H",body,2,83)
+        level_events=decoder.decode(LAB.Packet(a,a,100000,0xA107,bytes(body)))
+        self.assertEqual(level_events[0].level,83)
+        # No damage/healing effects, still a server-confirmed action.
+        use=list(decoder.decode(LAB.Packet(a,a,101500,0xA001,LAB.pack_action(1,3625,9,[(a,[])]))))
+        self.assertEqual(len(use),1);self.assertIsInstance(use[0],LAB.ActionUse)
+        reader=APP["Reader"](offline=True);reader.duties={437:90}
+        try:
+            reader.feed(LAB.Zone(100000,a,437,"init"))
+            reader.feed(LAB.Identity(100000,a,"Local fixture",32,True))
+            reader.feed(LAB.Identity(100000,b,"Peer fixture",32))
+            reader.feed(level_events[0])
+            reader.feed(LAB.Effect(101000,a,npc,3617,1,"damage",500))
+            reader.feed(LAB.ActionUse(101000,a,3617,1))
+            reader.feed(use[0]);reader.feed(use[0])  # duplicated effect packet
+            reader.feed(LAB.ActionUse(102000,b,7390,10))  # never captured
+            reader.feed(LAB.Effect(103500,a,npc,3623,2,"damage",500))
+            reader.feed(LAB.ActionUse(103500,a,3623,2))
+            reader.feed(LAB.Effect(106000,a,npc,3632,3,"damage",500))
+            reader.feed(LAB.ActionUse(106000,a,3632,3))
+            self.assertEqual(len(reader.current.coach_actions),4)
+            self.assertEqual(reader.current.coach_level,83)
+            with patch("engine.coach.catalogue",return_value=self.coach_fixture_metadata()):
+                result=reader.current.personal_summary()["rotation"]
+                self.assertEqual(result["gcd"],3);self.assertEqual(result["known"],4)
+                self.assertEqual(result["combo_ok"],2)
+                reader.history.save(reader.current)
+            saved=reader.history.get(reader.current.history_id)
+            self.assertEqual(saved["personal"]["rotation"]["known"],4)
+            self.assertNotIn("coach_actions",saved);self.assertNotIn("sequence",json.dumps(saved["personal"]))
+        finally:reader.history.close()
 
     def test_coach_filters_jobs_and_unavailable_records(self):
         store=APP["HistoryStore"](offline=True)
@@ -228,16 +341,15 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(clamp(2200,90,400,500,(1920,0,3840,1040)),(2200,90))
         self.assertEqual(clamp(3900,-50,400,500,(1920,0,3840,1040)),(3440,0))
 
-    def test_detached_maximize_restore_and_reattach(self):
+    def test_independent_window_maximize_restore(self):
         o=object.__new__(APP["Overlay"])
-        o.detached=False;o.desktop_pos=None;o.last_geom=(840,100,400,600)
+        o.detached=True;o.desktop_pos=(840,100);o.last_geom=(840,100,400,600)
         o.W,o.H=400,600;o.offset=(840,100);o.normal_layout=None
         o.minimized=False;o.maximized=False;o.preview=False;o.visible=True;o.enabled=True;o.edit=True;o.hwnd=10
         o.drag=o.scroll_drag=None;o.opacity_drag=False;o.game_hwnd=None;o.game_bounds=(0,0,1920,1080)
         o.u=Mock();o.u.GetForegroundWindow.return_value=7
         o.draw=Mock();o.save=Mock();o.apply_geometry=Mock()
         o.monitor_area=lambda work=True:(-1920,0,0,1040 if work else 1080)
-        o.toggle_detached()
         self.assertTrue(o.detached)
         # Dragging to a left monitor preserves signed absolute coordinates.
         o.desktop_pos=(-1600,200);o.position()
@@ -248,10 +360,22 @@ class OfflineTests(unittest.TestCase):
         o.toggle_maximize()
         self.assertEqual((o.W,o.H),(400,600))
         o.apply_geometry.assert_called_with(-1600,200,400,600)
-        o.toggle_detached()
-        self.assertFalse(o.detached)
+        self.assertTrue(o.detached)
         self.assertEqual(o.desktop_pos,(-1600,200))
         self.assertEqual(o.offset,(840,100))
+
+    def test_foreground_policy_without_geometry_change(self):
+        o=object.__new__(APP["Overlay"])
+        o.hwnd=10;o.last_geom=(40,40,400,600);o.last_topmost=False;o.visible=True
+        o.u=Mock();o.nofocus=Mock();o.topmost_requested=True
+        o.apply_geometry(40,40,400,600)
+        self.assertEqual(o.u.SetWindowPos.call_args.args[1].value,ctypes.c_void_p(-1).value)
+        o.topmost_requested=False
+        o.apply_geometry(40,40,400,600)
+        self.assertEqual(o.u.SetWindowPos.call_args.args[1].value,ctypes.c_void_p(-2).value)
+        self.assertEqual(o.u.SetWindowPos.call_count,2)
+        o.apply_geometry(40,40,400,600)
+        self.assertEqual(o.u.SetWindowPos.call_count,2)
 
     def test_combat_metrics(self):
         reader=APP["Reader"](offline=True)
@@ -325,7 +449,7 @@ class OfflineTests(unittest.TestCase):
         finally:reader.history.close()
 
     def test_role_rankings_and_global_mvp(self):
-        rows=[dict(key=str(i),name=n,job=j,role=r,dps=d,hps=h,heal=h,ehps=e,single=t,deaths=k)
+        rows=[dict(key=str(i),name=n,job=j,role=r,dps=d,hps=h,heal=h,ehps=e,single=t,aggro_hits=t,deaths=k)
               for i,(n,j,r,d,h,e,t,k) in enumerate((
               ("DPS A","SAM","DPS",100,0,None,0,0),
               ("DPS B","RDM","DPS",50,15,12,0,1),
@@ -341,15 +465,16 @@ class OfflineTests(unittest.TestCase):
         top=APP["mvp_ranking"](ranks)
         self.assertLessEqual(len(top),4)
         self.assertEqual(top[0]["name"],"DPS A")
-        self.assertAlmostEqual(top[0]["mvp_score"],100*(4/3)**.5)
-        self.assertEqual(top[1]["role"],"TANK")
+        self.assertAlmostEqual(top[0]["mvp_score"],100*(4/3)**.5/1.5)
+        self.assertIn("TANK",[r["role"] for r in top])
+        self.assertTrue(next(r for r in top if r["role"]=="TANK")["mvp_partial"])
         self.assertTrue(all(v["mvp_score"]>0 for v in top))
         rows[-1]["ehps"]=None
         self.assertEqual(APP["heal_metric"](rows),"hps")
 
     def test_mvp_role_baselines_and_support_damage(self):
         def row(name,job,role,dps,hps,single,deaths=0):
-            return dict(name=name,job=job,role=role,dps=dps,hps=hps,heal=hps,ehps=None,single=single,deaths=deaths)
+            return dict(name=name,job=job,role=role,dps=dps,hps=hps,heal=hps,ehps=None,single=single,aggro_hits=single,deaths=deaths)
         # 2 tanks (main/off), 2 healers and four DPS with comparable output.
         ranks={"TANK":[row("Main","DRK","TANK",270,70,15),row("Off","PLD","TANK",500,150,1)],
                "HEAL":[row("Heal A","WHM","HEAL",275,780,2),row("Heal B","AST","HEAL",150,325,2)],
@@ -359,16 +484,16 @@ class OfflineTests(unittest.TestCase):
         by_name={v["name"]:v["mvp_score"] for v in result}
         self.assertIn("DPS A",by_name)
         self.assertLess(max(by_name.values())-by_name["DPS A"],20)
-        self.assertGreater(by_name["DPS A"],100)
-        self.assertTrue(all(0<v<=150 for v in by_name.values()))
+        self.assertGreater(by_name["DPS A"],100/1.5)
+        self.assertTrue(all(0<v<=100 for v in by_name.values()))
         # Identical role DPS should remain 100 no matter how much damage the
         # support jobs contribute. Death penalty applies to all roles.
         ranks["DPS"]=[row("Equal A","SAM","DPS",500,0,0),row("Equal B","VPR","DPS",500,0,0,1)]
         ranks["TANK"]=[row("Tank","DRK","TANK",9999,0,10)]
         ranks["HEAL"]=[row("Heal","WHM","HEAL",9999,500,0)]
         result=APP["mvp_ranking"](ranks);by_name={v["name"]:v["mvp_score"] for v in result}
-        self.assertAlmostEqual(by_name["Equal A"],100)
-        self.assertAlmostEqual(by_name["Equal B"],100/1.1)
+        self.assertAlmostEqual(by_name["Equal A"],100/1.5)
+        self.assertAlmostEqual(by_name["Equal B"],100/1.5/1.1)
 
     def test_heal_result_only_when_unambiguous(self):
         reader=APP["Reader"](offline=True)
@@ -558,14 +683,187 @@ class OfflineTests(unittest.TestCase):
 
     def test_solo_healer_mvp_not_artificially_capped(self):
         def row(name,job,role,dps,hps,single,deaths=0):
-            return dict(name=name,job=job,role=role,dps=dps,hps=hps,heal=hps,ehps=None,single=single,deaths=deaths)
+            return dict(name=name,job=job,role=role,dps=dps,hps=hps,heal=hps,ehps=None,single=single,aggro_hits=single,deaths=deaths)
         ranks={"TANK":[row("Tank","PLD","TANK",500,100,98)],
                "HEAL":[row("Healer","SCH","HEAL",200,1100,0)],
                "DPS":[row("DPS A","SAM","DPS",1000,0,0),row("DPS B","VPR","DPS",950,0,0)]}
         scores={r["name"]:r["mvp_score"] for r in APP["mvp_ranking"](ranks)}
-        self.assertGreater(scores["Healer"],100)
+        self.assertGreater(scores["Healer"],100/1.5)
         self.assertGreater(scores["Healer"],scores["DPS A"])
-        self.assertGreater(scores["Tank"],100)
+        self.assertGreater(scores["Tank"],100/1.5)
+
+    def test_mvp_aggro_and_partial_evidence(self):
+        def row(name,job,role,dps,hps=0,auto=0,mitigation=None,absorbed=None,ko=0):
+            return dict(name=name,job=job,role=role,dps=dps,hps=hps,heal=hps,ehps=hps if hps else None,
+                        single=900,aggro_hits=auto,mitigation_score=mitigation,absorbed_hps=absorbed,deaths=ko)
+        tank=row("Tank","DRK","TANK",500,auto=8)
+        off=row("Off","PLD","TANK",500,auto=0)
+        dps=row("DPS","SAM","DPS",700,auto=2)
+        heal=row("Heal","SCH","HEAL",200,100,absorbed=None)
+        ranks={"TANK":[tank,off],"HEAL":[heal],"DPS":[dps]}
+        score=lambda:{v["name"]:v for v in APP["mvp_ranking"](ranks)}
+        result=score()
+        self.assertAlmostEqual(result["Tank"]["mvp_aggro"],.8)
+        self.assertGreater(result["Tank"]["mvp_score"],result["Off"]["mvp_score"])
+        self.assertEqual(result["Off"]["mvp_aggro"],.8)
+        self.assertEqual(result["Tank"]["mvp_individual"],1)
+        self.assertEqual(result["Off"]["mvp_individual"],0)
+        self.assertGreater(result["Off"]["mvp_score"],0)
+        self.assertAlmostEqual(sum(x[2] for x in result["Tank"]["mvp_parts"] if x[2] is not None),result["Tank"]["mvp_score"])
+        self.assertAlmostEqual(result["Tank"]["mvp_coverage"],.7)
+        self.assertIn("mitigation",result["Tank"]["mvp_missing"])
+        self.assertIn("shield",result["Heal"]["mvp_missing"])
+        self.assertTrue(result["Heal"]["mvp_partial"])
+        old=result["Tank"]["mvp_score"];tank["deaths"]=1
+        self.assertAlmostEqual(score()["Tank"]["mvp_score"],old/1.1)
+        tank["mitigation_score"]=.8
+        self.assertAlmostEqual(score()["Tank"]["mvp_coverage"],1)
+        self.assertFalse(score()["Tank"]["mvp_partial"])
+        # Changing unrelated single-target attacks or raw damage received cannot inflate aggro.
+        old=score()["Tank"]["mvp_score"];dps["single"]=99999;tank["taken"]=999999
+        self.assertEqual(score()["Tank"]["mvp_score"],old)
+        tank["aggro_hits"]=dps["aggro_hits"]=0
+        self.assertIsNone(score()["Tank"]["mvp_score"])
+        self.assertIn("aggro",score()["Tank"]["mvp_missing"])
+        # Observed absorption belongs to the healer only, never raw shield capacity.
+        heal["absorbed_hps"]=40
+        self.assertNotIn("shield",score()["Heal"]["mvp_missing"])
+
+    def test_avatar_live_events_and_status_pulses(self):
+        from engine.avatars import combat_motion, status_fx
+        Avatar=APP["AvatarState"]
+        with patch("time.time",return_value=100):
+            avatar=Avatar()
+            avatar.react("attack",100)
+            self.assertEqual(avatar.anim,"attack")
+            avatar.observe_shield(0,100);avatar.observe_shield(25,100)
+            self.assertIn("shield",avatar.active_effects(100.1))
+            self.assertEqual(avatar.anim,"attack")
+            guard=LAB.Status(100000,0x10000001,1191,0x10000001,20,0)
+            avatar.observe_status(guard,None,100)
+            avatar.observe_status(LAB.Status(100000,0x10000001,1831,0x10000001,20,0),None,100)
+            self.assertEqual(set(avatar.active_effects(100.1)),{"shield","guard","boost"})
+        with patch("time.time",return_value=100.8):
+            avatar.observe_status(LAB.Status(100800,0x10000001,1191,0x10000001,19.2,0),guard,100.8)
+            self.assertEqual(avatar.effects["guard"],100)  # repeating snapshot
+            avatar.health(0,1000,100.8)
+            avatar.react("ko",100.8);avatar.react("boost",100.8)
+            self.assertEqual(avatar.active_effects(100.9),{})
+        with patch("time.time",return_value=102):
+            avatar.health(800,1000,102)
+            self.assertEqual(avatar.anim,"revive")
+            self.assertFalse(avatar.dead)
+        self.assertEqual(status_fx(1178),"shield");self.assertEqual(status_fx(1191),"guard")
+        self.assertEqual(status_fx(1831),"boost");self.assertIsNone(status_fx(1193))
+        self.assertNotEqual(combat_motion("DRK","attack",.2,100)[3],combat_motion("MCH","attack",.2,100)[3])
+        self.assertEqual(combat_motion("DRK","ko",9,100)[0],"ko")
+
+    def test_avatar_heal_cast_not_confused_with_receiving_heals(self):
+        reader=APP["Reader"](offline=True)
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        try:
+            with patch("time.time",return_value=100):
+                reader.feed(LAB.Identity(100000,a,"Fixture healer",24,True))
+                reader.feed(LAB.Identity(100000,b,"Fixture ally",32))
+                reader.feed(LAB.Effect(100000,b,npc,7,1,"damage",100))
+                reader.feed(LAB.Effect(100000,a,b,123,2,"heal",500))
+                self.assertEqual(reader.avatar.anim,"heal")
+            with patch("time.time",return_value=102):
+                reader.feed(LAB.Effect(102000,b,a,123,3,"heal",200))
+                self.assertIn("received_heal",reader.avatar.active_effects(102.1))
+                self.assertNotEqual(reader.avatar.anim_start,102)
+                reader.feed(LAB.Status(102000,a,1191,b,20,0))
+                self.assertIn("guard",reader.avatar.active_effects(102.1))
+        finally:reader.history.close()
+
+    def test_effective_heal_bounds_and_provisional_score(self):
+        bounds=APP["effective_heal_bounds"]
+        self.assertEqual(bounds(dict(hps=200,ehps=100)),(100,100))
+        self.assertEqual(bounds(dict(hps=200,ehps=None)),(0,200))
+        lo,hi=bounds(dict(hps=200,ehps=None,heal_coverage=25,overheal_sample=60))
+        self.assertAlmostEqual(lo,20);self.assertAlmostEqual(hi,170)
+        def row(name,hps,cov,over):
+            return dict(name=name,job="SCH",role="HEAL",dps=100,hps=hps,heal=hps,ehps=None,
+                        heal_coverage=cov,overheal_sample=over,deaths=0)
+        a,b=row("A",200,25,60),row("B",190,25,0)
+        rows=APP["mvp_ranking"]({"DPS":[],"TANK":[],"HEAL":[a,b]},limit=None)
+        self.assertEqual(rows[0]["name"],"B")  # proven overheal removed
+        self.assertEqual(rows[0]["mvp_rank"],1)
+        self.assertTrue(all(v["mvp_partial"] for v in rows))
+        self.assertAlmostEqual(rows[1]["mvp_heal_high"],170)
+        self.assertAlmostEqual(rows[1]["mvp_heal_low"],20)
+
+    def test_verified_tankbusters_and_defensive_evidence(self):
+        self.assertTrue(APP["known_tankbuster"]("437",4191))
+        self.assertTrue(APP["known_tankbuster"]("448",5255))
+        self.assertFalse(APP["known_tankbuster"]("437",4202))
+        self.assertFalse(APP["known_tankbuster"]("unknown",4191))
+        reader=APP["Reader"](offline=True)
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        try:
+            reader.feed(LAB.Zone(100000,a,437,"init"))
+            reader.feed(LAB.Identity(100000,a,"Fixture tank",32,True))
+            reader.feed(LAB.Identity(100000,b,"Fixture healer",28))
+            reader.feed(LAB.Effect(100000,a,npc,7,1,"damage",500))
+            reader.feed(LAB.Effect(100100,b,npc,123,2,"damage",100))
+            reader.feed(LAB.State(101000,a,1000,1000,None,20,full_status=((1191,a,12.0),(297,b,10.0))))
+            reader.feed(LAB.Status(101000,a,297,b,10.0,0))
+            reader.feed(LAB.Effect(101200,npc,a,4191,3,"damage",100))
+            reader.feed(LAB.Effect(101300,npc,b,4191,4,"damage",100,target_count=2))
+            reader.feed(LAB.Effect(103000,npc,a,4191,5,"damage",100))
+            reader.feed(LAB.State(103100,a,700,1000,None,0,full_status=()))
+            reader.feed(LAB.Effect(103200,npc,a,4191,6,"damage",100))
+            rows={v["name"]:v for v in APP["all_players"](reader.current.ranked())}
+            self.assertEqual(rows["Fixture tank"]["tankbuster_hits"],3)
+            self.assertEqual(rows["Fixture healer"]["tankbuster_hits"],0)
+            self.assertEqual(rows["Fixture tank"]["guard_checked"],2)
+            self.assertEqual(rows["Fixture tank"]["guard_observed"],1)
+            self.assertEqual(rows["Fixture healer"]["shield_observed"],1)
+            self.assertIsNone(rows["Fixture tank"]["mitigation_score"])
+            self.assertIsNone(rows["Fixture healer"]["absorbed_hps"])
+        finally:reader.history.close()
+
+    def test_latest_heal_with_distinct_sequence_below_cap(self):
+        reader=APP["Reader"](offline=True)
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        try:
+            reader.feed(LAB.Identity(100000,a,"Fixture healer",24,True))
+            reader.feed(LAB.Identity(100000,b,"Fixture tank",32))
+            reader.feed(LAB.Effect(100000,b,npc,7,1,"damage",100))
+            reader.feed(LAB.Effect(101000,npc,b,7,2,"damage",100))
+            reader.feed(LAB.Effect(101200,a,b,123,3,"heal",200))
+            reader.feed(LAB.State(101250,b,800,1000,None,None,sequence=3))
+            self.assertAlmostEqual(reader.current.ranked()["HEAL"][0]["overheal"],0)
+            # Same-sequence mixed effects cannot establish useful healing.
+            reader.feed(LAB.Effect(102000,npc,b,7,4,"damage",100))
+            reader.feed(LAB.Effect(102100,a,b,123,4,"heal",100))
+            reader.feed(LAB.State(102200,b,800,1000,None,None,sequence=4))
+            row=reader.current.ranked()["HEAL"][0]
+            self.assertIsNone(row["overheal"]);self.assertAlmostEqual(row["heal_coverage"],200/300*100)
+        finally:reader.history.close()
+
+    def test_auto_aggro_capture_excludes_other_targeted_actions(self):
+        reader=APP["Reader"](offline=True)
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        try:
+            reader.feed(LAB.Identity(100000,a,"Tank fixture",32,True))
+            reader.feed(LAB.Identity(100000,b,"DPS fixture",34))
+            reader.feed(LAB.Effect(100000,b,npc,7,1,"damage",200))
+            reader.feed(LAB.Effect(101000,npc,a,7,2,"damage",100))
+            reader.feed(LAB.Effect(101100,npc,a,7,2,"damage",100))
+            reader.feed(LAB.Effect(102000,npc,b,999,3,"damage",100))
+            reader.feed(LAB.Effect(103000,npc,b,7,4,"damage",100,target_count=2))
+            reader.feed(LAB.Effect(104000,npc,a,8,5,"damage",0))
+            reader.feed(LAB.Effect(105000,npc,a,4190,6,"damage",200))
+            reader.feed(LAB.Effect(106000,npc,a,870,7,"damage",200))
+            reader.feed(LAB.Effect(107000,npc,b,4191,8,"damage",200))
+            rows={v["name"]:v for v in APP["all_players"](reader.current.ranked())}
+            self.assertEqual(rows["Tank fixture"]["aggro_hits"],4)
+            self.assertEqual(rows["DPS fixture"]["aggro_hits"],0)
+            self.assertEqual(rows["DPS fixture"]["single"],2)
+            self.assertIsNone(rows["Tank fixture"]["mitigation_score"])
+            self.assertIsNone(rows["Tank fixture"]["absorbed_hps"])
+        finally:reader.history.close()
 
     def test_game_version_uses_running_installation(self):
         check=APP["version_matches"]

@@ -18,7 +18,7 @@ CAPACITIES=(1,8,16,24,32)
 MAX_FRAME=1024*1024
 MAX_IMPORT=64*1024*1024
 JOBS={1:"GLA",2:"PGL",3:"MRD",4:"LNC",5:"ARC",6:"CNJ",7:"THM",19:"PLD",20:"MNK",21:"WAR",22:"DRG",23:"BRD",24:"WHM",25:"BLM",26:"ACN",27:"SMN",28:"SCH",29:"ROG",30:"NIN",31:"MCH",32:"DRK",33:"AST",34:"SAM",35:"RDM",36:"BLU",37:"GNB",38:"DNC",39:"RPR",40:"SGE",41:"VPR",42:"PCT"}
-DATA_KINDS={"action","status","result","result_basic","cast","hp","control","spawn_player","spawn_npc","zone","gather_receipt","local_class","player_setup","local_status","local_gauge","zone_init"}
+DATA_KINDS={"action","status","result","result_basic","cast","hp","control","spawn_player","spawn_npc","zone","gather_receipt","local_class","player_setup","local_status","local_gauge","zone_init","player_stats"}
 JOBS.update({8:"CRP",9:"BSM",10:"ARM",11:"GSM",12:"LTW",13:"WVR",14:"ALC",15:"CUL",16:"MIN",17:"BTN",18:"FSH"})
 TEST_PROFILE={0xA001:("action",1),0xA008:("action",8),0xA010:("action",16),0xA018:("action",24),0xA020:("action",32),0xA101:("status",0),0xA102:("result",0),0xA103:("cast",0),0xA104:("hp",0),0xA105:("control",0)}
 P1=0x10000001;P2=0x10000002;P3=0x10000003;E=0x40000001
@@ -75,8 +75,11 @@ class Effect:
     t:int;source:int;target:int;action:int;sequence:int;kind:str;amount:int
     critical:bool=False;direct:bool=False;flags:int=0;target_count:int=1
 @dataclass(frozen=True)
+class ActionUse:
+    t:int;source:int;action:int;sequence:int
+@dataclass(frozen=True)
 class State:
-    t:int;actor:int;hp:int;maxhp:int|None;mp:int|None;shield:int|None;job:int|None=None;sequence:int|None=None
+    t:int;actor:int;hp:int;maxhp:int|None;mp:int|None;shield:int|None;job:int|None=None;sequence:int|None=None;full_status:tuple|None=None
 @dataclass(frozen=True)
 class Status:
     t:int;actor:int;effect:int;source:int;duration:float;parameter:int
@@ -103,6 +106,10 @@ class LocalClass:
     t:int
     actor:int
     job:int
+    level:int|None=None
+@dataclass(frozen=True)
+class CraftStats:
+    t:int;actor:int;craftsmanship:int;control:int;cp:int
 @dataclass(frozen=True)
 class GatherReceipt:
     t:int
@@ -156,18 +163,34 @@ class Decoder:
     derived from the documented Global message schemas. Imported profiles
     still require validation against their actual game build before live use."""
     def __init__(self,profile):
-        self.profile=dict(profile);self.unknown=collections.Counter();self.invalid=collections.Counter()
+        self.profile=dict(profile);self.unknown=collections.Counter();self.invalid=collections.Counter();self.craft_diagnostics=collections.Counter()
     def decode(self,p):
         entry=self.profile.get(p.opcode)
         if not entry:self.unknown[p.opcode]+=1;return []
         try:
             kind,capacity=entry
+            if kind=="player_stats":
+                # Global 7.58h PlayerStats. Only retain three crafting-related
+                # uint32 fields; offsets match the public xivnet and Teamcraft
+                # definitions. Reject unknown layout, non-self actor and invalid stats.
+                self.craft_diagnostics["received"]+=1
+                # Both public decoders agree on the prefix through perception.
+                # Later game builds may extend the trailing reserved data.
+                if not 120<=len(p.body)<=1024 or len(p.body)%4:
+                    self.craft_diagnostics["length"]+=1;return []
+                if not 0x10000000<=p.target<0x20000000 or 0x10000000<=p.source<0x20000000 and p.source!=p.target:
+                    self.craft_diagnostics["actor"]+=1;return []
+                cp=num32(p.body,40);craftsmanship=num32(p.body,104);control=num32(p.body,108)
+                if not 1<=craftsmanship<=10000 or not 1<=control<=10000 or not 1<=cp<=2000:
+                    self.craft_diagnostics["values"]+=1;return []
+                self.craft_diagnostics["decoded"]+=1
+                return [CraftStats(p.timestamp,p.target,craftsmanship,control,cp)]
             if kind=="local_class":
                 # UpdateClassInfo, public Global 7.58h schema: local class and level.
                 if len(p.body)<16 or not 0x10000000<=p.target<0x20000000:return []
                 job=p.body[0];level=num16(p.body,2)
                 if job not in JOBS or not 1<=level<=200:return []
-                return [LocalClass(p.timestamp,p.target,job)]
+                return [LocalClass(p.timestamp,p.target,job,level)]
             if kind=="local_gauge":
                 # ActorGauge contains only self job gauge; discard all gauge values.
                 if len(p.body)!=16 or not 0x10000000<=p.target<0x20000000:return []
@@ -324,17 +347,23 @@ class Decoder:
                 yield Effect(p.timestamp,p.source,actual,action,sequence,"heal" if typ==4 else "damage",n,
                     bool((heal_sev if typ==4 else sev)&0x20),bool(sev&0x40) if typ!=4 else False,
                     int.from_bytes(b[offset:offset+4],"little"),count)
+        # One packet-level action confirmation, after effects so a new fight
+        # has already been opened. Include non-damaging utility actions.
+        if action>0 and 0x10000000<=p.source<0x20000000:
+            yield ActionUse(p.timestamp,p.source,action,sequence)
     @staticmethod
     def status(p):
         b=p.body;require(b,20+30*12)
         char=p.source;hp=num32(b,4);mx=num32(b,8)
         if not valid_actor(char) or hp>mx or not mx:raise ValueError("Etat HP invalide.")
-        out=[State(p.timestamp,char,hp,mx,num16(b,12),b[16],b[0])]
+        statuses=[];complete=True
         for offset in range(20,20+30*12,12):
             effect,parm,remain,source=struct.unpack_from("<HHfI",b,offset)
             if effect and math.isfinite(remain) and abs(remain)<86400:
-                out.append(Status(p.timestamp,char,effect,source,remain,parm))
-        return out
+                statuses.append(Status(p.timestamp,char,effect,source,remain,parm))
+            elif effect:complete=False
+        snapshot=tuple((s.effect,s.source,s.duration) for s in statuses) if complete else None
+        return [State(p.timestamp,char,hp,mx,num16(b,12),b[16],b[0],None,snapshot),*statuses]
     @staticmethod
     def result(p):
         b=p.body;require(b,28)

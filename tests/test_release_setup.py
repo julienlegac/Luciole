@@ -52,10 +52,13 @@ class ReleaseSetupTests(unittest.TestCase):
             root=Path(tmp)
             self.assertFalse(setup.valid_catalogs(root))
             for name in setup.CATALOGS:
-                value={"jobs":{"2":[16]}} if name=="item_jobs" else {"recipes":[[1]],"names":{"en":{"1":"Fixture"}}} if name=="recipes" else {"resources":[[16,1,1]],"names":{"en":{"1":"Fixture"}}} if name=="gatherables" else {"zones":{"1":"fixture"},"actions":{"1":"fixture"},"npc":{"1":"fixture"}} if name.startswith("game_names_") else {"1":"fixture"}
+                value={"jobs":{"2":[16]}} if name=="item_jobs" else {"recipes":[[1]],"names":{"en":{"1":"Fixture"}}} if name in ("recipes","craft_recipes") else {"resources":[[16,1,1]],"names":{"en":{"1":"Fixture"}}} if name=="gatherables" else {"zones":{"1":"fixture"},"actions":{"1":"fixture"},"npc":{"1":"fixture"}} if name.startswith("game_names_") else {"duties":{"1":["dungeon",15,0]},"hunts":{"1":[[1,49,3,[30]]]},"names":{"en":{"duties":{"1":"fixture"}}}} if name=="leveling" else {"1":"fixture"}
                 with gzip.open(root/(name+".json.gz"),"wt",encoding="utf-8") as file:
                     json.dump(value,file)
             self.assertTrue(setup.valid_catalogs(root))
+            with gzip.open(root/"craft_recipes.json.gz","wt",encoding="utf-8") as file:
+                json.dump({"invalid":True},file)
+            self.assertFalse(setup.valid_catalogs(root,names=("craft_recipes",)))
             (root/"actions.json.gz").write_bytes(b"bad")
             self.assertFalse(setup.valid_catalogs(root))
 

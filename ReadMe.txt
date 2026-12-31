@@ -23,14 +23,14 @@ GETTING STARTED
 - The engine folder contains the decoder, game profile and compressed catalogs.
 - The collector folder contains the loader source, icons and third-party licenses. Deucalion 1.5.1 is obtained separately from upstream; binaries are not included in the repository.
 - Do not replace Deucalion without checking compatibility with the current game version.
-- Settings, local fight history and Farm session data are stored in AppData\Local.
+- Settings, local fight history and Professions session data are stored in AppData\Local.
 
 INTERFACE AND CONTROLS
 - Your confirmed character is highlighted in gold in combat rankings and saved combat history. Drag and drop ranking tabs to reorder them; Luciole remembers the order.
 - Insert: minimize/restore to the small Luciole badge at the bottom left.
-- The window-arrow button detaches or reattaches Luciole. In detached mode, drag Luciole to any monitor, then maximize it on that monitor; it remains visible independently of FFXIV.
+- Luciole is always independently movable; drag it to any monitor and maximize it there. It remains above FFXIV when the game is foreground, but not above unrelated applications.
 - End: exit. Page Up / Page Down: switch combat categories.
-- Combat and Farm tabs remain accessible while waiting for data.
+- Combat and Professions tabs remain accessible while waiting for data.
 - The square window button maximizes within the game area; press again to restore the previous size.
 - Minimizing does not stop collection. Long lists can be scrolled with the mouse wheel or vertical scrollbar.
 - The first launch defaults to English. Choose from 100 interface languages using the flags in Settings. Translations are machine-assisted; game names use official translations where available, otherwise English.
@@ -39,27 +39,30 @@ COMBAT
 - DPS: damage per second, total damage, critical/direct hits and KOs.
 - Tank: targeted hits, damage taken, damage taken per second, DPS and KOs.
 - Healer: raw HPS, total healing, DPS and KOs. Overheal is exact only with all healing confirmed; a partial sample shows its actual percentage and coverage. N/A means no confirmed heal. Effective HPS stays unavailable on incomplete data.
-- DPS, Tank, and Heal rankings include all players. The global MVP shows up to four participants, using normalized role-specific weighting: DPS 100% damage, tank 65% targeted hits and 35% DPS, heal 80% effective healing when confirmed and 20% DPS. All scores penalize KOs; ~ indicates raw-healing fallback. See README.md for the formula.
+- Global MVP: DPS 100% damage; tank 35% shared aggro proxy, 15% individual participation, 30% verified mitigation, 20% damage; healer 80% effective healing and verified shield absorption, 20% damage. Same KO penalty for all roles. Unavailable data displays N/A and partial scores carry ~. See README.md.
 - Duty sessions retain the entire run across pulls and internal zoning; only live session identities are retained.
 - Combat history and player details show recorded statistics and abilities.
 - Confirmed job summons contribute outgoing damage and healing to their player owner, never their own KOs or action cadence. Chocobos remain separate; unresolved ownership is not inferred.
 - History > Coach: select your character when needed, filter by job, view observed actions/min, gaps and KOs. Old records without timing show only recorded values; this is not a rotation score.
 - Counting starts without changing zones. Player identity, job and territory are confirmed only from current-session events, never from old identity caches. If information is incomplete, change zones to fully initialize it.
 
-FARM
-- The Combat / Farm tabs automatically switch when a relevant class change is confirmed, unless manually selected.
+PROFESSIONS
+- The Combat / Professions tabs automatically switch when a relevant class change is confirmed, unless manually selected.
 - Gathering and successful crafting quantities are accumulated across job changes in the same session. Failed and trial syntheses are not counted.
 - One row per item and quality; NQ/HQ are kept separate. The possible jobs come from the gathering and recipe catalogs. A question mark means no job was found in the catalog.
 - Recipes: choose a crafting job, search in the same window and expand level bands. Open a recipe to see NQ ingredient quantities and average prices, NQ/HQ result, estimated gross margin before fees; missing prices are unknown.
 - Resources: browse gathering jobs by level and search for items. Click row stars to save/remove favorites. Demand uses observed 14-day histories on the selected World: at least 50 units and 5 transactions per day on at least 10 days. Filter by favorites and/or confirmed demand; verification is progressive, not a guarantee of sales.
-- The native game log is read in batches as a fallback; some receipts may be delayed.
+- Professions > Catalog > Opportunities: screen recipes or gatherable items by job, level, quality and minimum observed transactions in each of two rolling seven-day periods. Ranks a bounded sample (up to 24 exact history checks) by estimated gross margin and demand; not an exhaustive market ranking or a sales guarantee.
+- Recipe detail > Plan craft: enter desired output, NQ stock and estimated buy/sell tax rates. Calculate required materials, missing quantities, cash outlay and estimated net margin including stock replacement value. Actual stack sizes and fees vary; missing quotes remain unknown. Copy the shopping list.
+- Recipe detail > Craft coach: enter job level, Craftsmanship, Control, CP, initial quality and whether Manipulation is unlocked. Suggest a manually executed rotation with simulated progress, quality, durability and CP at each step. Normal conditions only; expert/adjustable recipes are unsupported. Verify in trial synthesis; no game automation.
+- Direct receipts are tracked while FFXIV runs; native logs are reconciled only after game and launcher exit. Some fallback receipts are deferred.
 - Select your World to estimate market value. Universalis provides market data. The weighted unit-price average uses the latest 50 available sales of the selected quality (within the last 7 days), regardless of stack size.
 - Click an item to compare Worlds within the same data center (listing price, average sale price and gross price difference to your selected World). Taxes, availability and actual sale volume are not guaranteed.
 - Item and game catalogs: https://github.com/xivapi/ffxiv-datamining
 - Market API: https://docs.universalis.app/
 
 CACHE
-Settings > Cache displays disk cache size and estimated market cache RAM usage. Clearing caches preserves combat history, the Farm session and settings.
+Settings > Cache displays disk cache size and estimated market cache RAM usage. Clearing caches preserves combat history, the Professions session and settings.
 
 TECHNOLOGIES, APIs AND CREDITS
 
@@ -112,21 +115,21 @@ PRISE EN MAIN
 - Nécessite Windows, Python 3.13-3.15 x64 avec Tkinter et un runtime .NET x64 8 ou ultérieur (10 LTS recommandé pour une nouvelle installation).
   Python 3.13-3.15 (installateur Windows 64 bits) : https://www.python.org/downloads/windows/
   .NET 10 LTS Runtime (Windows x64, section .NET Runtime) : https://dotnet.microsoft.com/fr-fr/download/dotnet/10.0
-- Le lanceur graphique Windows permet de choisir la langue de l'application et le monde du marché (anglais par défaut, interface du lanceur anglais/français) et affiche l'état de Python/.NET, des données du jeu et des mises à jour GitHub. Il télécharge les installateurs officiels vérifiés par SHA-256 après accord et affiche la progression réelle. Les sites officiels restent disponibles en secours. Le ZIP est téléchargé et vérifié automatiquement ; le lancement de la nouvelle version demande votre accord. L'ancienne installation, les réglages, l'historique et les favoris sont conservés. Les onglets suivent automatiquement les changements de catégorie de job Combat/Farm dans les deux sens.
+- Le lanceur graphique Windows permet de choisir la langue de l'application et le monde du marché (anglais par défaut, interface du lanceur anglais/français) et affiche l'état de Python/.NET, des données du jeu et des mises à jour GitHub. Il télécharge les installateurs officiels vérifiés par SHA-256 après accord et affiche la progression réelle. Les sites officiels restent disponibles en secours. Le ZIP est téléchargé et vérifié automatiquement ; le lancement de la nouvelle version demande votre accord. L'ancienne installation, les réglages, l'historique et les favoris sont conservés. Les onglets suivent automatiquement les changements de catégorie de job Combat/Métiers dans les deux sens.
 - Suivre l'installation depuis les sources dans README.md, compiler le lanceur natif puis ouvrir directement Luciole.exe. ACT n'est pas nécessaire.
 - Le lanceur portable recherche Python 3.13-3.15 automatiquement ; Luciole.cmd --diagnose affiche les versions Python et .NET utilisées, sans accès au jeu.
 - Le dossier engine contient le moteur de décodage, le profil du jeu et les catalogues compressés.
 - Le dossier collector contient les sources du chargeur, les icônes et les licences tierces. Deucalion 1.5.1 est récupéré séparément depuis le projet d'origine ; les binaires ne sont pas inclus dans le dépôt.
 - Ne pas remplacer Deucalion sans vérifier sa compatibilité avec la version actuelle du jeu.
-- Les réglages, l'historique local des combats et la session Farm sont conservés dans AppData\Local.
+- Les réglages, l'historique local des combats et la session Métiers sont conservés dans AppData\Local.
 
 INTERFACE ET COMMANDES
 - Votre personnage identifié est surligné en doré dans les classements et l'historique des combats. Glissez les onglets pour les réorganiser ; Luciole mémorise leur ordre.
 - Inser : réduire/restaurer via la miniature Luciole en bas à gauche.
 - Fin : quitter. Page haut / Page bas : changer de catégorie de combat.
-- Les onglets Combat et Farm restent accessibles pendant l'attente de données.
-- Le bouton carré agrandit la fenêtre dans la zone du jeu ou sur le moniteur choisi si Luciole est détachée ; appuyer de nouveau restaure la taille précédente.
-- Le bouton fenêtre/flèche détache ou rattache Luciole à FFXIV. En mode détaché, déplacez la fenêtre sur l’écran voulu, puis agrandissez-la sur cet écran.
+- Les onglets Combat et Métiers restent accessibles pendant l'attente de données.
+- Le bouton carré agrandit la fenêtre sur le moniteur choisi ; appuyer de nouveau restaure la taille précédente.
+- Luciole est toujours déplaçable sur l’écran voulu. Elle reste au premier plan lorsque FFXIV est actif, sans recouvrir les autres applications.
 - La collecte continue pendant la réduction. Les listes longues sont défilables avec la molette ou la barre verticale.
 - L'anglais est utilisé au premier lancement. Choisir parmi 100 langues d'interface via les drapeaux dans les paramètres. Les traductions sont assistées automatiquement ; les noms du jeu utilisent les traductions officielles disponibles, sinon l'anglais.
 
@@ -134,27 +137,30 @@ COMBAT
 - DPS : dégâts par seconde, dégâts totaux, coups critiques/directs et KO.
 - Tank : coups ciblés, dégâts reçus, dégâts reçus par seconde, DPS et KO.
 - Healer : HPS bruts, soins totaux, DPS et KO. L'overheal est exact lorsque tous les soins sont confirmés ; un échantillon partiel indique son pourcentage et sa couverture. N/D signifie aucun soin confirmé. Les HPS utiles restent indisponibles si les données sont incomplètes.
-- Les classements DPS, Tank et Heal incluent tous les joueurs. Le MVP global affiche jusqu'à quatre participants avec pondération normalisée par rôle : DPS 100 % dégâts, tank 65 % coups ciblés et 35 % DPS, heal 80 % soins utiles si confirmés et 20 % DPS. Les K.O. pénalisent tous les scores ; ~ indique le recours aux soins bruts. Voir README.md pour la formule.
+- MVP global : DPS 100 % dégâts ; tank 35 % indice d'aggro collective, 15 % participation individuelle, 30 % mitigation vérifiée, 20 % dégâts ; heal 80 % soins utiles et absorption vérifiée des boucliers, 20 % dégâts. Même pénalité K.O. pour tous ; données indisponibles N/D et scores partiels ~. Voir README.md.
 - Les invocations de job identifiées contribuent aux dégâts et soins de leur propriétaire, sans lui compter leurs K.O. ni leurs actions dans Coach. Les chocobos restent séparés ; aucun lien ambigu n'est déduit.
 - Les sessions en donjon cumulent les combats et transitions internes ; seules les identités de la session en cours sont conservées.
 - L'historique des combats et les fiches des joueurs présentent les statistiques et compétences enregistrées.
 - Historique > Coach : sélectionner son personnage si nécessaire et le job. Cadence d’actions observées, intervalles et K.O. ; anciennes données disponibles uniquement, sans note de rotation.
 - Le comptage commence sans changement de zone. L'identité, le métier et la zone sont confirmés uniquement à partir des événements de la session actuelle, jamais d'anciens caches d'identité. Si les données restent partielles, changer de zone pour terminer l'initialisation.
 
-FARM
-- Les onglets Combat / Farm basculent automatiquement lors d'un changement de métier confirmé, sauf sélection manuelle.
+MÉTIERS
+- Les onglets Combat / Métiers basculent automatiquement lors d'un changement de métier confirmé, sauf sélection manuelle.
 - Les quantités récoltées et les fabrications réussies sont cumulées même après un changement de métier. Les échecs et essais ne sont pas comptabilisés.
 - Une ligne par objet et qualité ; les NQ/HQ restent distincts. Les métiers possibles proviennent des catalogues de récolte et de recettes. Un point d'interrogation signifie que le métier n'a pas été trouvé dans le catalogue.
 - Recettes : choisir un métier, rechercher dans la fenêtre et déplier les tranches de niveaux. Ouvrir une recette pour voir les quantités, prix moyens des composants NQ, produit NQ/HQ et marge brute avant frais ; prix manquants indisponibles.
 - Ressources : parcourir les métiers de récolte par niveau et rechercher un objet. Les étoiles des lignes ajoutent ou retirent des favoris. Demande : au moins 50 unités et 5 transactions par jour sur au moins 10 des 14 derniers jours glissants, sur le monde choisi. Filtres cumulables, vérification progressive, sans garantie de vente.
-- Le journal natif du jeu est lu par lots en complément : certaines remontées peuvent être différées.
+- Métiers > Catalogue > Opportunités : filtrer recettes ou ressources par métier, niveau, qualité et nombre minimal de transactions observées sur chacune de deux semaines glissantes. Classement sur un échantillon limité (24 historiques vérifiés au plus), selon la marge brute estimée et la demande ; aucune garantie de vente.
+- Fiche recette > Planifier : saisir la quantité souhaitée, le stock NQ et les frais d'achat/vente estimés. Calcul des composants nécessaires, quantités manquantes, dépense et marge nette estimée en incluant la valeur du stock. Lots et frais réels variables ; prix absents non estimés. Liste de courses copiable.
+- Fiche recette > Coach artisanat : saisir niveau, habileté, contrôle, PS, qualité initiale et déblocage de Manipulation. Rotation manuelle proposée avec progression, qualité, solidité et PS simulés à chaque action. États normaux uniquement ; recettes expertes/ajustables non prises en charge. Vérifier en synthèse d'essai ; aucune automatisation du jeu.
+- Le suivi direct reste actif en jeu ; les journaux natifs sont réconciliés uniquement après fermeture du jeu et de son lanceur. Certaines remontées complémentaires sont différées.
 - Choisir son monde avant d'estimer la valeur marchande. Les prix proviennent d'Universalis. Le prix moyen unitaire est pondéré par quantité sur les 50 dernières ventes disponibles de la qualité choisie (7 derniers jours), sans filtre de taille des lots.
 - Cliquer sur un objet pour comparer les mondes du même centre de données (prix des annonces, moyenne de vente et écart brut vers le monde choisi). Taxes, disponibilité et volume réel des ventes ne sont pas garantis.
 - Catalogues d'objets et du jeu : https://github.com/xivapi/ffxiv-datamining
 - API de marché : https://docs.universalis.app/
 
 CACHE
-Paramètres > Cache affiche l'espace disque occupé et une estimation de la mémoire utilisée par les caches de marché. Vider les caches préserve l'historique, la session Farm et les réglages.
+Paramètres > Cache affiche l'espace disque occupé et une estimation de la mémoire utilisée par les caches de marché. Vider les caches préserve l'historique, la session Métiers et les réglages.
 
 TECHNOLOGIES, API ET CRÉDITS
 

@@ -4,9 +4,51 @@ from pathlib import Path
 from engine.recipes import Catalog,Recipe,value,level_groups,accordion_rows
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from build_catalogs import recipe_data,gatherable_data
-from engine.gathering import observed_demand,Market,Demand,recent_velocity,estimate
+from engine.gathering import observed_demand,Market,Demand,recent_velocity,estimate,sale_plot
 import time
+from unittest.mock import patch
+from engine.gathering import GatheringLedger,Gather,read_native_log
 class RecipeTests(unittest.TestCase):
+    def test_native_logs_deferred_during_game_and_reconciled_without_double_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);folder=root/"FFXIV_CHRfixture"/"log";folder.mkdir(parents=True)
+            file=folder/"0000.log";file.write_bytes(b"fixture")
+            now=int(time.time())
+            ledger=GatheringLedger(root=root,cutoff=now-10)
+            self.assertTrue(ledger.direct(now*1000,123,16,5,3))
+            with patch("engine.gathering.native_logs_idle",return_value=False),patch("engine.gathering.records") as records:
+                ledger.poll()
+                records.assert_not_called()
+            self.assertEqual(ledger.rows[(5,"NQ",16)].quantity,3)
+            self.assertFalse(ledger.scanned)
+            self.assertFalse(ledger.signatures)
+            ledger.next_scan=0
+            receipts=[(0,now,16),(1,now,Gather(5,"NQ","Fire shard",3)),(2,now,Gather(6,"NQ","Ice shard",2))]
+            with patch("engine.gathering.native_logs_idle",return_value=True),patch("engine.gathering.records",return_value=receipts) as records:
+                ledger.poll()
+                self.assertEqual(records.call_count,1)
+            self.assertEqual(ledger.rows[(5,"NQ",16)].quantity,3)
+            self.assertEqual(ledger.rows[(6,"NQ",16)].quantity,2)
+            self.assertTrue(ledger.scanned)
+
+    def test_native_logs_abort_changed_file_if_game_starts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);folder=root/"FFXIV_CHRfixture"/"log";folder.mkdir(parents=True)
+            (folder/"0000.log").write_bytes(b"fixture")
+            ledger=GatheringLedger(root=root,cutoff=0)
+            with patch("engine.gathering.native_logs_idle",side_effect=[True,False]),patch("engine.gathering.records") as records:
+                ledger.poll()
+                records.assert_not_called()
+            self.assertFalse(ledger.signatures)
+            self.assertFalse(ledger.scanned)
+
+    def test_native_log_read_is_bounded_and_releases_handle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"test.log";path.write_bytes(b"x"*3000100)
+            self.assertEqual(len(read_native_log(path)),3000001)
+            new=path.with_name("new.log");path.rename(new)
+            self.assertEqual(new.stat().st_size,3000100)
+
     def test_market_uses_latest_50_sales_without_lot_bias(self):
         now=2000000
         recent=[dict(timestamp=now-i,pricePerUnit=99 if i<3 else 58,
@@ -17,10 +59,25 @@ class RecipeTests(unittest.TestCase):
                         dict(timestamp=now+1,pricePerUnit=0,quantity=5,hq=False)]
         q=estimate({"recentHistory":list(reversed(history))},now=now)
         self.assertEqual(q.sample,50)
+        self.assertEqual(len(q.sales),50)
+        self.assertEqual(q.sales[0],(now-49,58,1000))
+        self.assertEqual(q.sales[-1],(now,99,99))
+        self.assertEqual(estimate({"recentHistory":history},hq=True,now=now).sales,((now-1,1000,1),))
         self.assertEqual(q.units,3*99+47*1000)
         self.assertAlmostEqual(q.mean,(3*99*99+47*1000*58)/q.units)
         self.assertEqual(estimate({"recentHistory":history},hq=True,now=now).mean,1000)
         self.assertIsNone(estimate({"recentHistory":[]},now=now).mean)
+    def test_sale_plot_uses_time_and_unit_price(self):
+        points,domain=sale_plot(((10,100,200),(15,70,1),(30,130,99)),10,20,110,100)
+        self.assertEqual([p[0] for p in points],[10,35,110])
+        self.assertGreater(points[1][1],points[0][1])
+        self.assertLess(points[2][1],points[0][1])
+        self.assertEqual([p[3] for p in points],[100,70,130])
+        self.assertEqual(sale_plot([],10,20,110,100),([],None))
+        one,_=sale_plot(((10,100,200),),10,20,110,100)
+        self.assertEqual(one[0][0],60)
+        self.assertTrue(20<=one[0][1]<=100)
+
     def test_gatherable_levels_and_jobs(self):
         items=[{"#":"1","Item":"42","GatheringItemLevel":"205"}]
         points=[{"GatheringType":"0","Item[0]":"1","GatheringLevel":"80"},{"GatheringType":"2","Item[0]":"1","GatheringLevel":"80"}]
