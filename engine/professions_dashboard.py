@@ -9,6 +9,18 @@ from engine.recipes import normalized
 BG="#101113"; NAV="#141518"; CARD="#181a1d"; LINE="#292c30"; HEAD="#202226"
 BUTTON="#24262a"; SELECTED="#302a22"; GOLD="#d9bc85"; TEXT="#f3f0ea"; MUTED="#969ba5"
 DASH_I18N={
+    "detail_unit":("Prix unitaire","Unit price","Stückpreis","単価"),
+    "detail_activity_value":("{units} u. / {sales} ventes","{units} u. / {sales} sales","{units} St. / {sales} Verk.","{units} 個 / {sales} 件"),
+    "detail_strong_value":("{n} / 14 jours","{n} / 14 days","{n} / 14 Tage","{n} / 14 日"),
+    "detail_median_value":("{n} u./j","{n} u./d","{n} St./T","{n} 個/日"),
+    "detail_activity":("Activité · 24 h","Activity · 24 h","Aktivität · 24 h","24時間"),
+    "detail_strong":("Jours forts · 14 j","Strong days · 14 d","Starke Tage · 14 T","好調日 · 14日"),
+    "detail_median":("Médiane quotidienne","Daily median","Tagesmedian","日別中央値"),
+    "detail_demand_rule":("Critère de demande forte","High-demand criterion","Kriterium hohe Nachfrage","高需要の基準"),
+    "detail_units_short":("24 h · u./ventes","24 h · u./sales","24 h · St./Verk.","24h · 個/件"),
+    "detail_cost_short":("Coût NQ","NQ cost","NQ-Kosten","NQ費用"),
+    "detail_sales_short":("Ventes · {q}","Sales · {q}","Verkäufe · {q}","販売 · {q}"),
+    "detail_qty":("Qté","Qty","Menge","数量"),
     "catalog_all_recipes":("Toutes les recettes","All recipes","Alle Rezepte","すべてのレシピ"),
     "catalog_all_resources":("Toutes les ressources","All resources","Alle Rohstoffe","すべての素材"),
     "catalog_search_recipe":("Rechercher une recette…","Search recipes…","Rezept suchen…","レシピを検索…"),
@@ -349,6 +361,56 @@ class ProfessionsDashboard:
         if not small and h-56>end:self.dash_text(left,h-54,t("catalog_choose"),12,MUTED,width=span)
         self.hide_tool_fields(active)
         self.draw_footer(small)
+
+    def dash_detail_card(self,x,y,w,h,label,value,color=GOLD,compact=False):
+        self.surface(x,y,x+w,y+h,"#20242a",radius=7)
+        pad=6 if compact else 13
+        self.dash_text(x+pad,y+(10 if compact else 16),label,10 if compact else 12,MUTED,width=w-2*pad)
+        font=14 if compact else 24
+        while font>10 and self.dash_font(font,True).measure(value)>w-2*pad:font-=1
+        self.dash_text(x+pad,y+(h*.67 if compact else h*.57),value,font,color,True,width=w-2*pad)
+        self.farm_name_boxes.append((label+" : "+value,x,y,x+w,y+h))
+
+    def dash_detail_chart(self,item,quality,quote,untradeable,top,height,compact=False):
+        """Draw real unit sale samples, not the mockup's illustrative SVG."""
+        c=self.canvas;left=10 if compact else 12;right=self.W-left;span=right-left;t=self.t
+        world=self.farm_world
+        visible=getattr(self,"farm_chart_visible",True)
+        self.surface(left,top,right,top+height,"#191c20",radius=8)
+        title=t("detail_sales_short",q=quality) if compact else t("sales_header",world=world or "—",q=quality)
+        self.dash_text(left+10,top+12 if compact else top+18,title,11 if compact else 14,GOLD,True,width=span-(80 if compact else 220))
+        toggle=("−" if visible else "+") if compact else t("sales_chart")+(" −" if visible else " +")
+        bw=24 if compact else 86
+        self.dash_button(right-bw-7,top+4,right-5,top+(23 if compact else 30),toggle,"chart_toggle",size=10 if compact else 11)
+        if not visible:return
+        samples=getattr(quote,"sales",()) if quote else ()
+        if not samples:
+            loading=bool(not untradeable and world and quote is None and self.market.status(world,item,quality)=="...")
+            message=t("market_untradeable") if untradeable else t("farm_pick_world") if not world else t("sales_loading" if loading else "sales_none" if quote else "sales_unavailable")
+            self.dash_text((left+right)/2,top+height*.70,message,10 if compact else 12,MUTED,anchor="center",width=span-16)
+            if loading:self.draw_loader((left+right)/2,top+height*.48,5)
+            return
+        count=t("sales_count",n=len(samples))
+        if getattr(quote,"upload_time",0) and time.time()-quote.upload_time/1000>2*86400:count+=" · "+t("sales_stale")
+        self.dash_text(right-bw-12,top+(12 if compact else 18),count,9 if compact else 11,MUTED,anchor="e",width=span*.43)
+        x1=left+(38 if compact else 58);x2=right-(10 if compact else 18)
+        y1=top+(30 if compact else 45);y2=top+height-(20 if compact else 38)
+        points,domain=sale_plot(samples,x1,y1,x2,y2)
+        if not points:return
+        lo,hi=domain
+        for frac in (0,.5,1):
+            yy=y2-(y2-y1)*frac;v=lo+(hi-lo)*frac
+            c.create_line(x1,yy,x2,yy,fill="#30343a")
+            self.dash_text(x1-5,yy,self.brief_stat(v),9 if compact else 11,MUTED,anchor="e",width=x1-left-8)
+        color=GOLD if quality=="HQ" else "#8bbcf3"
+        if len(points)>1:c.create_line(*[v for point in points for v in point[:2]],fill=color,width=2,joinstyle="round",capstyle="round")
+        for px,py,*_ in points:
+            c.create_oval(px-2,py-2,px+2,py+2,fill=color,outline="")
+        self.sale_points.extend(points)
+        stamp=lambda v:dt.datetime.fromtimestamp(v).strftime("%d/%m %H:%M")
+        self.dash_text(x1,y2+12,stamp(samples[0][0]),9 if compact else 10,MUTED,width=(x2-x1)/2-5)
+        self.dash_text(x2,y2+12,stamp(samples[-1][0]),9 if compact else 10,MUTED,anchor="e",width=(x2-x1)/2-5)
+        if not compact:self.dash_text(left+14,top+height-12,t("detail_unit")+" · Gils",10,MUTED)
 
     def draw_market_dashboard(self):
         """Responsive item market, with live quotes and clickable world history."""

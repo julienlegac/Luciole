@@ -3342,6 +3342,134 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.dash_text(left,top+13,msg,12,self.MUTED,width=span)
         self.draw_scrollbar("farm_scroll",w-8,top,h-29,len(shown),cap,maximum=maximum)
 
+    def draw_catalogue_detail(self,compact):
+        """The resource and recipe detail cards retain all original pricing and actions."""
+        w=self.W;h=self.H-self.footer_extra();t=self.t
+        wide=getattr(self,"shell_content_offset",0)>=200;small=not getattr(self,"shell_content_offset",0)
+        left=10 if small else 12;right=w-left;span=right-left
+        gather=self.recipe_category=="gather";catalog=self.resource_catalog if gather else self.recipe_catalog
+        r=catalog.recipes.get(self.recipe_id) if catalog else None
+        if r is None:
+            self.dash_button(right-80,55,right,84,t("back"),"recipe_back");self.dash_text(left,100,t("recipe_unavailable"),12,self.MUTED,width=span);return
+        item=r.result;quality="NQ" if gather else self.recipe_quality;lang=game_lang(self.language)
+        name=catalog.name(item,lang);title=name if gather else name+f" ×{r.quantity}"
+        wid=self.market.worlds.get(self.farm_world)
+        dc=next((k for k,ids in self.market.centers.items() if wid is not None and wid in ids),"")
+        world=self.farm_world+(" · "+dc if dc else "") if self.farm_world else t("farm_pick_world")
+        trail=self.farm_trail();x=left;y=44 if small else 48
+        for index,(label,action) in enumerate(trail[:-1]):
+            bw=min(self.dash_font(11 if small else 12,True).measure(label)+8,max(40,span-76))
+            if x+bw>right-(72 if small else 90) and x>left:x=left;y+=18
+            self.dash_text(x+3,y,label,11 if small else 12,self.GOLD,True,width=bw-6)
+            if action:self.breadcrumb_boxes.append((action,x,y-9,x+bw,y+9))
+            x+=bw+9
+            if index<len(trail)-2:self.dash_text(x-4,y,"›",11,self.MUTED,anchor="center")
+        self.dash_button(right-(66 if small else 78),y-12,right,y+12 if small else y+20,t("back"),"recipe_back",size=11 if small else 12)
+        title_y=y+31 if small else y+38
+        icon=24 if small else 48;ix=left
+        self.surface(ix,title_y-icon/2,ix+icon,title_y+icon/2,self.SELECTED,radius=7)
+        self.image_icon("item",item,ix+icon/2,title_y,icon-4)
+        tx=ix+icon+8;star=right-14 if small else right-99
+        actions_width=34 if gather else 78
+        if not small:actions_width+=80
+        self.dash_text(tx,title_y,title,14 if small else 26 if gather else 24,self.TEXT,True,width=max(28,right-tx-actions_width))
+        self.farm_name_boxes.append((title,tx,title_y-13,right-actions_width,title_y+13))
+        self.dash_text(tx,title_y+(16 if small else 23),t("recipe_level",n=r.level)+" · "+world,10 if small else 12,self.MUTED,width=span-icon-actions_width-9)
+        self.farm_boxes.append(("world",None,tx,title_y+(7 if small else 14),right-actions_width,title_y+(24 if small else 31)))
+        self.dash_text(star,title_y,"★" if r.id in self.recipe_favorites else "☆",19 if not small else 16,self.GOLD,False,"center")
+        self.farm_boxes.append(("recipe_favorite",r.id,star-12,title_y-13,star+12,title_y+13))
+        if not gather:
+            qx=star-46
+            if r.hq:self.dash_button(qx,title_y-12,qx+32,title_y+12,quality,"recipe_quality",active=quality=="HQ",size=11)
+            else:self.dash_text(qx+16,title_y,quality,11,self.MUTED,True,"center")
+        if not small:self.dash_button(right-78,title_y-16,right,title_y+16,self.tool_t("home"),"farm_home",active=True)
+        y=title_y+(31 if small else 42)
+        untradeable=item in catalog.untradeable
+        prices={};quotes={};labels={}
+        def get(ident,q):
+            key=ident,q
+            if key not in prices:
+                quote=None if ident in catalog.untradeable else self.market.request(self.farm_world,ident,q)
+                quotes[key]=quote;prices[key]=quote.mean if quote else None
+                labels[key]=self.farm_num(prices[key])+" Gils/u" if prices[key] is not None else t("market_untradeable") if ident in catalog.untradeable else self.market_label(self.farm_world,ident,q)
+            return labels[key]
+        unit=get(item,quality);quote=quotes[item,quality]
+        demand=None if untradeable else self.market.demand(self.farm_world,item)
+        na=t("unavailable")
+        fmt=lambda v:self.farm_num(v)+" Gils" if v is not None else na
+        if gather:
+            cards=[(t("detail_unit"),unit,self.GOLD if prices[item,quality] is not None else self.MUTED),
+                   (t("detail_units_short") if small else t("detail_activity"),(f"{self.farm_num(demand.units24)} / {self.farm_num(demand.sales24)}" if small else t("detail_activity_value",units=self.farm_num(demand.units24),sales=self.farm_num(demand.sales24))) if demand else na,self.GOLD if demand else self.MUTED),
+                   (t("detail_strong"),(f"{demand.strong_days} / 14" if small else t("detail_strong_value",n=demand.strong_days)) if demand else na,self.SUCCESS if demand and demand.high else self.GOLD if demand else self.MUTED)]
+            if not small:cards.append((t("detail_median"),t("detail_median_value",n=self.farm_num(demand.median_units)) if demand else na,self.GOLD if demand else self.MUTED))
+        else:
+            ah=25 if small else 34;bw=(span-6)/2 if small else 140
+            self.dash_button(left,y,left+bw,y+ah,t("tool_planner"),"tool_open_recipe","planner",size=11 if small else 12)
+            cx=left+bw+6;cw=span-bw-6 if small else 150
+            self.dash_button(cx,y,cx+cw,y+ah,t("tool_craftcoach"),"tool_open_recipe","craftcoach",size=11 if small else 12)
+            y+=ah+9
+            for ident,qty in r.ingredients:get(ident,"NQ")
+            cost,revenue,margin=recipe_value(r,prices,quality)
+            cards=[(t("recipe_revenue"),fmt(revenue),self.GOLD if revenue is not None else self.MUTED),
+                   (t("detail_cost_short") if small else t("recipe_cost"),fmt(cost),self.GOLD if cost is not None else self.MUTED),
+                   (t("recipe_margin"),fmt(margin),self.MUTED if margin is None else self.SUCCESS if margin>=0 else self.DANGER)]
+        gap=5 if small else 10;cw=(span-(len(cards)-1)*gap)/len(cards);ch=43 if small else 104 if gather else 76
+        for i,(label,value,color) in enumerate(cards):self.dash_detail_card(left+i*(cw+gap),y,cw,ch,label,value,color,small)
+        y+=ch+7
+        if not gather:
+            if not small:
+                self.dash_text(left,y+6,t("recipe_note"),10,self.MUTED,width=span);y+=17
+                info=self.demand_label(demand,item) if not untradeable else t("market_untradeable")
+                if demand and demand.high:info=t("recipe_demand_high")+" · "+info
+                self.dash_text(left,y+6,info,11,self.SUCCESS if demand and demand.high else self.MUTED,width=span)
+                self.farm_name_boxes.append((info+" | "+t("recipe_demand_rule"),left,y-3,right,y+15));y+=21
+            else:
+                info=quality+" · "+unit
+                if demand and demand.high:info+=" · "+t("recipe_demand_high")
+                self.dash_text(left,y+7,info,10,self.SUCCESS if demand and demand.high else self.MUTED,width=span)
+                self.farm_name_boxes.append((info+" | "+self.demand_label(demand,item)+" | "+t("recipe_note"),left,y-2,right,y+15));y+=18
+        visible=getattr(self,"farm_chart_visible",True)
+        samples=getattr(quote,"sales",()) if quote else ()
+        if gather:
+            chart_h=(132 if small else 360 if wide else 285) if visible else 34
+            chart_h=min(chart_h,max(65,h-y-102)) if not small and visible else chart_h
+        else:
+            if visible:
+                chart_h=(105 if samples else 48) if small else (166 if wide else 108) if samples else (152 if wide else 84)
+                # Retain at least one full ingredient row at the smallest desktop size.
+                chart_h=min(chart_h,max(58,h-y-100)) if not small else chart_h
+            else:chart_h=27 if small else 34
+        self.dash_detail_chart(item,quality,quote,untradeable,y,chart_h,small)
+        y+=chart_h+10
+        if gather:
+            info=self.demand_label(demand,item) if not untradeable else t("market_untradeable")
+            rule=t("recipe_demand_rule")
+            box_h=64 if small else 68
+            self.surface(left,y,right,y+box_h,"#20242a",radius=8)
+            self.dash_text(left+10,y+13,t("detail_demand_rule"),12,self.SUCCESS if demand and demand.high else self.GOLD,True,width=span-20)
+            c=self.canvas;c.create_text(left+10,y+29,text=rule,width=span-20,anchor="nw",fill=self.MUTED,font=self.dash_font(10 if small else 11))
+            self.farm_name_boxes.append((info+" | "+rule,left,y,right,y+box_h))
+            if small and demand:self.dash_text(left,y+box_h+12,t("detail_median")+" : "+t("detail_median_value",n=self.farm_num(demand.median_units)),11,self.MUTED,width=span)
+            if demand and (demand.partial or demand.stale):self.dash_text(left,y+box_h+(25 if small else 12),t("recipe_demand_partial"),10,self.MUTED,width=span)
+            return
+        self.dash_text(left,y+9,t("recipe_materials")+f" · {len(r.ingredients)}",13 if small else 16,self.TEXT,True,width=span-100)
+        self.dash_text(right-9,y+9,t("detail_qty")+"  /  Gils/u",10 if small else 12,self.MUTED,anchor="e",width=100);y+=22
+        rh=25 if small else 42 if wide else 30;step=rh+4;bottom=h-30
+        cap=max(0,int((bottom-y)//step));self.farm_scroll=min(self.farm_scroll,max(0,len(r.ingredients)-max(1,cap)))
+        for i,(ident,qty) in enumerate(r.ingredients[self.farm_scroll:self.farm_scroll+cap]):
+            yy=y+i*step
+            self.surface(left,yy,right,yy+rh,"#191c20",radius=5)
+            iz=18 if small else 22;ix=left+8
+            self.image_icon("item",ident,ix+iz/2,yy+rh/2,iz)
+            label=catalog.name(ident,lang);price=get(ident,"NQ")
+            price_w=82 if small else 130;quantity_x=right-price_w-36
+            self.dash_text(ix+iz+7,yy+rh/2,label,11 if small else 13,self.TEXT,True,width=max(25,quantity_x-ix-iz-17))
+            self.dash_text(quantity_x,yy+rh/2,f"×{qty}",10 if small else 12,self.MUTED,anchor="center")
+            self.dash_text(right-10,yy+rh/2,price,10 if small else 12,self.GOLD,anchor="e",width=price_w)
+            self.farm_name_boxes.append((label+" · "+f"×{qty}"+" · "+price,left,yy,right,yy+rh))
+            self.farm_boxes.append(("ingredient_chart",(ident,"NQ",label),left,yy,right,yy+rh))
+        self.draw_scrollbar("farm_scroll",w-8,y,h-29,len(r.ingredients),cap)
+
     def draw_recipes(self,button):
         c=self.canvas;w=self.W;h=self.H-self.footer_extra();catalog=self.resource_catalog if self.recipe_category=="gather" else self.recipe_catalog;lang=game_lang(self.language)
         button(w*.58,70,w-12,self.t("back"),"recipe_back")
@@ -3371,91 +3499,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         job_label=self.t("recipe_job_"+str(self.recipe_job))
         if self.recipe_id is None:
             self.draw_catalogue_list(False);return
-        r=catalog.recipes.get(self.recipe_id)
-        if r is None:self.recipe_id=None;return
-        roomy=bool(self.desktop_type_boost());heading_y=116 if roomy else 106;price_y=141 if roomy else 126;action_y=159 if roomy else 142
-        metrics_y=203 if roomy else 166;metrics_h=48 if roomy else 33;note_y=261 if roomy else 205;demand_y=280 if roomy else 216
-        fmt=lambda n:self.farm_num(n)+" Gils" if n is not None else self.t("unavailable")
-        demand=None if r.result in catalog.untradeable else self.market.demand(self.farm_world,r.result)
-        badge=self.t("recipe_demand_high")+" | " if demand and demand.high else ""
-        demand_color="#73ddae" if demand and demand.high else self.MUTED
-        button(w-37,heading_y-10,w-12,"★" if r.id in self.recipe_favorites else "☆","recipe_favorite",r.id)
-        chart=getattr(self,"farm_chart_visible",True)
-        button(w-100,price_y-10 if roomy else 119,w-12,self.t("sales_details" if chart else "sales_chart") if h<355 else self.t("sales_chart")+(" −" if chart else " +"),"chart_toggle")
-        if self.recipe_category=="gather":
-            x=16
-            if self.image_icon("item",r.result,24,heading_y,22):x=40
-            title=catalog.name(r.result,lang)
-            self.text(x,heading_y,self.fit(title,w-x-45,10,True),self.WARM,10,True)
-            q=None if r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
-            price=self.farm_num(q.mean)+" Gils/u" if q and q.mean is not None else self.t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
-            self.text(12,130,self.fit(self.t("recipe_level",n=r.level)+" | "+price,w-120,9,True),self.TEXT,9,True)
-            if chart and h<355:
-                self.draw_sales_chart(r.result,"NQ",146,h-33,quote=q,untradeable=r.result in catalog.untradeable);return
-            if demand:
-                self.text(12,148,self.fit(badge+self.t("recipe_demand_24",units=self.farm_num(demand.units24),sales=demand.sales24),w-24,9,True),demand_color,9,True)
-                self.text(12,165,self.fit(self.t("recipe_demand_14",days=demand.strong_days,median=self.farm_num(demand.median_units)),w-24,8),self.TEXT,8)
-                if demand.partial or demand.stale:self.text(12,181,self.t("recipe_demand_partial"),self.MUTED,8)
-                self.canvas.create_text(12,201,text=self.t("recipe_demand_rule"),width=w-24,fill=self.MUTED,anchor="w",font=("Segoe UI",8))
-            else:self.text(12,148,self.fit(self.demand_label(None,r.result) if r.result not in catalog.untradeable else self.t("market_untradeable"),w-24,9),self.MUTED,9)
-            if chart:self.draw_sales_chart(r.result,"NQ",225 if demand else 174,min(h-33,390),quote=q,untradeable=r.result in catalog.untradeable)
-            return
-        prices={};labels={};quotes={}
-        def get(item,quality):
-            key=item,quality
-            if key not in prices:
-                quote=None if item in catalog.untradeable else self.market.request(self.farm_world,item,quality)
-                quotes[key]=quote
-                prices[key]=quote.mean if quote else None
-                labels[key]=self.farm_num(prices[key])+" Gils/u" if prices[key] is not None else self.t("market_untradeable") if item in catalog.untradeable else self.market_label(self.farm_world,item,quality)
-            return labels[key]
-        result=get(r.result,self.recipe_quality)
-        button(12,action_y,w/2-3,self.t("tool_planner"),"tool_open_recipe","planner")
-        button(w/2+3,action_y,w-12,self.t("tool_craftcoach"),"tool_open_recipe","craftcoach")
-        for item,qty in r.ingredients:get(item,"NQ")
-        cost,revenue,margin=recipe_value(r,prices,self.recipe_quality)
-        if r.hq:button(w-88,heading_y-10,w-42,self.recipe_quality,"recipe_quality")
-        x=14
-        if self.image_icon("item",r.result,24,heading_y,22):x=40
-        title=catalog.name(r.result,lang)+f" x{r.quantity}"
-        self.text(x,heading_y,self.fit(title,w-x-(94 if r.hq else 44),10,True),self.WARM,10,True)
-        self.farm_name_boxes.append((title,12,95,w-94 if r.hq else w-42,117))
-        color=self.MUTED if margin is None else self.SUCCESS if margin>=0 else self.DANGER
-        if chart and h<355:
-            self.text(12,price_y,self.fit(f"{self.recipe_quality} · {result}",w-120,8,True),self.MUTED,8,True)
-            self.draw_sales_chart(r.result,self.recipe_quality,170,h-33,quote=quotes.get((r.result,self.recipe_quality)),untradeable=r.result in catalog.untradeable);return
-        if w>=360 and h>=290:
-            self.text(12,price_y,self.fit(f"{self.recipe_quality} · {result}",w-120,8),self.MUTED,8)
-            cw=(w-24-12)/3
-            for i,(label,value,tone) in enumerate(((self.t("recipe_revenue"),fmt(revenue),self.TEXT),(self.t("recipe_cost"),fmt(cost),self.TEXT),(self.t("recipe_margin"),fmt(margin),color))):
-                x=12+i*(cw+6);self.metric_card(x,metrics_y,cw,metrics_h,label,value,tone)
-                self.farm_name_boxes.append((label+" : "+value,x,metrics_y,x+cw,metrics_y+metrics_h))
-            self.text(12,note_y,self.fit(self.t("recipe_note"),w-24,7),self.MUTED,7)
-        else:
-            self.text(12,130,self.fit(f"{self.recipe_quality} | {result} | "+self.t("recipe_revenue")+" : "+fmt(revenue),w-120,8),self.TEXT,8)
-            self.text(12,169,self.fit(self.t("recipe_cost")+" : "+fmt(cost),w-24,9),self.TEXT,9)
-            self.text(12,181,self.fit(self.t("recipe_margin")+" : "+fmt(margin),w-24,9,True),color,9,True)
-            self.text(12,194,self.fit(self.t("recipe_note"),w-24,7),self.MUTED,7)
-        self.text(12,demand_y,self.fit(badge+self.demand_label(demand,r.result) if r.result not in catalog.untradeable else self.t("market_untradeable"),w-24,8,True),demand_color,8,True)
-        if demand:self.farm_name_boxes.append((self.demand_label(demand)+" | "+self.t("recipe_demand_rule"),12,demand_y-4,w-12,demand_y+8))
-        top=297 if roomy else 227
-        if chart:
-            chart_bottom=min(top+(210 if roomy else 132),h-62)
-            if chart_bottom-top>=65:
-                self.draw_sales_chart(r.result,self.recipe_quality,top,chart_bottom,quote=quotes.get((r.result,self.recipe_quality)),untradeable=r.result in catalog.untradeable)
-                top=chart_bottom+7
-        step=self.row_step(28);cap=max(0,(h-31-top)//step)
-        self.farm_scroll=min(self.farm_scroll,max(0,len(r.ingredients)-max(1,cap)))
-        for i,(item,qty) in enumerate(r.ingredients[self.farm_scroll:self.farm_scroll+cap]):
-            y=top+i*step;self.surface(12,y,w-12,y+step-2,self.ROW,radius=4)
-            x=19
-            if self.image_icon("item",item,24,y+13+self.row_pad(),22):x=40
-            label=catalog.name(item,lang);self.text(x,y+13+self.row_pad(),self.fit(label,max(18,w*.52-x),8,True),self.TEXT,8,True)
-            self.text(w*.56,y+13+self.row_pad(),"x"+str(qty),self.MUTED,8,False,"center")
-            self.text(w-19,y+13+self.row_pad(),self.fit(get(item,"NQ"),w*.33,8),self.WARM,8,False,"e")
-            self.farm_name_boxes.append((label,12,y,w*.55,y+step-2))
-            self.farm_boxes.append(("ingredient_chart",(item,"NQ",label),12,y,w-12,y+step-2))
-        self.draw_scrollbar("farm_scroll",w-9,top,h-29,len(r.ingredients),cap)
+        self.draw_catalogue_detail(False)
 
     def draw_farm(self,compact):
         c=self.canvas;w=self.W;h=self.H-self.footer_extra();self.farm_boxes=[];self.farm_name_boxes=[]
@@ -3838,6 +3882,8 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.draw_catalogue_root(compact);return
         if self.mode==6 and self.recipe_open and self.recipe_job is not None and self.recipe_id is None and not self.farm_tool and not self.farm_compare:
             self.draw_catalogue_list(compact);self.draw_footer(compact);return
+        if self.mode==6 and self.recipe_open and self.recipe_id is not None and not self.farm_tool and not self.farm_compare:
+            self.draw_catalogue_detail(compact);self.draw_footer(compact);return
         if not shared:
             cell=(w-22)/3
             for i,k in enumerate(("combat","farm","leveling")):

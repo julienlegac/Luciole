@@ -77,3 +77,21 @@ class ProfessionsDashboardTests(unittest.TestCase):
         self.assertEqual(catalog_job_matches("gather","pecheur",names.get),[18])
         self.assertEqual(catalog_job_matches("craft","BSM",names.get),[9])
         self.assertEqual(catalog_job_matches("gather","forgeron",names.get),[])
+
+    def test_detail_chart_uses_sale_samples_and_handles_empty_history(self):
+        from unittest.mock import Mock
+        from engine.professions_dashboard import ProfessionsDashboard
+        from engine.gathering import Price
+        class Fixture(ProfessionsDashboard):pass
+        o=Fixture();o.W=800;o.canvas=Mock();o.farm_world="Moogle"
+        o.dash_text=Mock();o.surface=Mock();o.dash_button=Mock();o.sale_points=[]
+        o.t=lambda k,**kw:k;o.brief_stat=str;o.market=Mock();o.draw_loader=Mock()
+        q=Price(50,60,2,1001,100,0,((90,40,1000),(100,70,1)))
+        o.dash_detail_chart(42,"HQ",q,False,60,180)
+        self.assertEqual([p[3] for p in o.sale_points],[40,70])
+        self.assertEqual([p[4] for p in o.sale_points],[1000,1])
+        o.market.request.assert_not_called()
+        o.sale_points.clear();o.dash_text.reset_mock()
+        o.dash_detail_chart(42,"HQ",Price(None,None,0,0,0,0,()),False,60,90)
+        self.assertEqual(o.sale_points,[])
+        self.assertTrue(any(c.args[2]=="sales_none" for c in o.dash_text.call_args_list))
