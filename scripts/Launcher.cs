@@ -99,7 +99,7 @@ internal sealed class DefenderFinding
             :(fr?"Impossible de vérifier le réglage de l'accès contrôlé aux dossiers.":"Could not verify the current controlled folder access setting.");
         if(Evidence==CfaEvidence.Confirmed) {
             string when=LastBlock.HasValue?" ("+LastBlock.Value.ToString("g",CultureInfo.GetCultureInfo(fr?"fr-FR":"en-US"))+")":"";
-            return mode+"\n\n"+(fr?"Windows Defender a enregistré un blocage d'écriture de FFXIV dans ses dossiers de sauvegarde":"Windows Defender recorded a block on FFXIV writing to its save folders")+when+".";
+            return mode+"\n\n"+(fr?"Windows Defender a bloqué une écriture du client FFXIV (pas une écriture de Luciole) dans les dossiers de sauvegarde":"Windows Defender blocked a write by the FFXIV client (not a write by Luciole) to its save folders")+when+".";
         }
         if(Evidence==CfaEvidence.None)
             return mode+"\n\n"+(fr?"Aucun blocage de sauvegarde FFXIV correspondant n'a été trouvé dans les dernières 48 heures. Cela ne garantit pas la compatibilité.":"No matching FFXIV save block was found in the last 48 hours. This does not guarantee compatibility.");
@@ -194,8 +194,8 @@ internal static class DefenderCompatibility
     internal static string Advice(bool fr)
     {
         return fr
-            ?"Luciole ne modifie aucun réglage de sécurité. Deucalion, la DLL de collecte injectée dans FFXIV, peut influer sur le comportement de Defender, mais ce lien n'est pas prouvé par ce diagnostic. Pour comparer sans injection, laissez Luciole fermée et redémarrez complètement FFXIV : la DLL peut rester chargée jusqu'à la fermeture du jeu.\n\nSi vous envisagez une autorisation d'application via la documentation Microsoft, elle couvrirait tout le processus du jeu, y compris les DLL chargées, et nécessiterait un redémarrage du jeu, sans garantie de résoudre le problème. Ne désactivez pas Defender ni la protection des dossiers."
-            :"Luciole does not change security settings. Deucalion, the collector DLL injected into FFXIV, may affect Defender's behavior, but this diagnosis does not prove that link. To compare without injection, leave Luciole closed and fully restart FFXIV: the DLL can remain loaded until the game exits.\n\nIf you consider allowing an app via Microsoft's guidance, this would cover the entire game process, including loaded DLLs, and require a game restart, with no guarantee of resolution. Do not disable Defender or folder protection.";
+            ?"Il s'agit d'un diagnostic de compatibilité des sauvegardes, pas d'une détection de logiciel malveillant dans Luciole. Le contrôle d'accès aux dossiers de Windows peut empêcher FFXIV d'enregistrer ses paramètres lorsque Deucalion est chargé dans le jeu. Luciole ne modifie aucun réglage de sécurité.\n\nSi vous choisissez d'autoriser le client officiel signé Square Enix, cette autorisation concerne le processus du jeu, y compris les DLL chargées, et peut permettre de retrouver les sauvegardes après redémarrage de FFXIV, sans garantie. Defender et la protection des dossiers restent actifs. Vous pouvez aussi fermer Luciole et redémarrer FFXIV pour jouer sans injection."
+            :"This is a save compatibility diagnosis, not a malware detection in Luciole. Windows controlled folder access can prevent FFXIV from saving its settings when Deucalion is loaded into the game. Luciole does not change security settings.\n\nIf you choose to allow the official Square Enix-signed client, the permission covers the game process, including loaded DLLs, and may restore saving after restarting FFXIV, with no guarantee. Defender and folder protection remain enabled. You can also close Luciole and restart FFXIV to play without injection.";
     }
 }
 
