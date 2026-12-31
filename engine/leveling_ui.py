@@ -79,7 +79,7 @@ class LevelingUI:
             self.lv_scroll=0
         elif action=="lv_recipe":
             job,ident=value
-            self.mode=6;self.reset_farm_navigation();self.recipe_open=True
+            self.mode=6;self.reset_farm_navigation();self.recipe_open=True;self.farm_from_leveling=True
             self.recipe_category="craft" if job<16 else "gather"
             self.recipe_job=job;self.recipe_id=ident;self.recipe_quality="NQ";self.recipe_query="";self.farm_scroll=0
             self.farm_chart_visible=True;self.farm_chart_world=None;self.market.catalog()

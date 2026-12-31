@@ -7,6 +7,7 @@ from engine.nav_icons import draw_icon as draw_navigation_icon
 from engine.game_version import running_client, version_matches
 from engine.coach import analyse as analyse_coach
 from engine.farm_tools_ui import FarmToolsUI, FARM_TOOLS_I18N
+from engine.breadcrumbs import BreadcrumbUI, BREADCRUMB_I18N
 from engine.leveling_ui import LevelingUI, LEVEL_I18N
 from engine.recipes import Catalog as RecipeCatalog, ResourceCatalog, value as recipe_value, level_groups, accordion_rows
 from engine.avatars import sprite as avatar_sprite, combat_motion, combat_fx, status_fx, ANIMATION_LENGTH, FX_LENGTH, farm_pose, waiting_sprite
@@ -1742,6 +1743,7 @@ I18N.update({
     "team_ko":("K.O. groupe","Party KOs","Gruppen-K.O.","PT KO"),
 })
 I18N.update(FARM_TOOLS_I18N)
+I18N.update(BREADCRUMB_I18N)
 I18N.update(LEVEL_I18N)
 LANGUAGES={lang:meta[1] for lang,meta in LOCALE_META.items()}
 def tr(lang,token,**values):
@@ -1837,7 +1839,7 @@ def clamp_desktop(x,y,w,h,bounds):
     l,t,r,b=bounds
     return max(l,min(max(l,r-w),x)),max(t,min(max(t,b-h),y))
 
-class Overlay(FarmToolsUI, LevelingUI):
+class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI):
     W=400
     # Luciole's visual system: restrained warm dark surfaces, gold only for
     # selection and emphasis, role colors only for data.
@@ -2310,6 +2312,8 @@ class Overlay(FarmToolsUI, LevelingUI):
             for url,x1,y1,x2,y2 in getattr(self,"credit_boxes",[]):
                 if x1<=e.x<=x2 and y1<=e.y<=y2:
                     webbrowser.open(url);return
+        for action,x1,y1,x2,y2 in getattr(self,"breadcrumb_boxes",[]):
+            if x1<=e.x<=x2 and y1<=e.y<=y2:self.breadcrumb_action(action);return
         bar=self.bar_at(e.x,e.y)
         if bar:
             key,x1,y1,x2,y2,thumb_y,thumb_h,maximum=bar
@@ -3618,9 +3622,9 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.main_tab_boxes.append((target,x1,39,x2,64))
     def page_context_key(self):
         return (self.mode,self.history_open,self.settings_open,self.detail_key,
-                self.history_id,self.history_actor,self.coach_open,self.coach_choose,
+                self.history_id,self.history_actor,self.coach_open,self.coach_choose,getattr(self,"coach_report",None),
                 self.farm_compare,self.recipe_open,self.recipe_category,self.recipe_job,
-                self.recipe_id,getattr(self,"farm_recipe_purpose",None),getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
+                self.recipe_id,getattr(self,"farm_recipe_purpose",None),getattr(self,"farm_from_leveling",False),getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
                 getattr(self,"lv_category",None))
 
     def draw(self):
@@ -3660,7 +3664,7 @@ class Overlay(FarmToolsUI, LevelingUI):
             y1=max(top,y1-offset);y2=min(bottom,y2-offset)
             return (*prefix,x1,y1,x2,y2) if y1<y2 else None
         for attr in ("main_tab_boxes","role_tab_boxes","global_sort_boxes","row_boxes",
-                     "farm_boxes","farm_name_boxes","history_boxes","rank_regions"):
+                     "farm_boxes","farm_name_boxes","history_boxes","rank_regions","breadcrumb_boxes"):
             if hasattr(self,attr):setattr(self,attr,[b for box in getattr(self,attr) if (b:=clip(box))])
         if self.detail_back:self.detail_back=clip(self.detail_back)
         self.sale_points=[(x,y-offset,stamp,price,qty) for x,y,stamp,price,qty in self.sale_points if top<=y-offset<bottom]
@@ -3689,7 +3693,7 @@ class Overlay(FarmToolsUI, LevelingUI):
         if not (self.mode==6 and self.recipe_open and not getattr(self,"farm_tool",None) and self.recipe_job is not None and self.recipe_id is None and not self.minimized and not self.settings_open and not self.history_open):self.hide_recipe_search()
         c=self.canvas;c.delete("all");w=self.W;h=self.H
         self.main_tab_boxes=[];self.role_tab_boxes=[];self.global_sort_boxes=[];self.scrollbars=[];self.rank_regions=[];self.window_boxes=[]
-        self.row_boxes=[];self.detail_back=None;self.credit_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[];self.sale_points=[]
+        self.row_boxes=[];self.detail_back=None;self.credit_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[];self.sale_points=[];self.breadcrumb_boxes=[]
         self.waiting_token=self.waiting_reason()
         c.configure(width=w,height=self._physical_h)
         if self.preview:self.root.geometry(f"{w}x{self._physical_h}")
@@ -3718,12 +3722,12 @@ class Overlay(FarmToolsUI, LevelingUI):
             if self.preview:self.root.geometry(f"{w}x{h}")
             return
         if self.history_open:
-            self.draw_history(compact);self.draw_footer(compact);return
+            self.draw_breadcrumb_section(self.history_trail(),38,lambda:self.draw_history(compact),"history");self.draw_footer(compact);return
         self.draw_main_tabs()
         if self.mode==7:
             self.draw_leveling(compact);self.draw_footer(compact);return
         if self.mode==6:
-            self.draw_farm(compact);self.draw_footer(compact);return
+            self.draw_breadcrumb_section(self.farm_trail(),68,lambda:self.draw_farm(compact),"farm");self.draw_footer(compact);return
         self.draw_role_tabs()
         if self.waiting_token:
             self.draw_wait(top=96);self.draw_footer(compact);return
@@ -3767,7 +3771,7 @@ class Overlay(FarmToolsUI, LevelingUI):
                 self.text(label_x,content_top-8,self.fit(self.t("zone_init_hint"),w-label_x-10,8), "#e8c77d",8,True)
             if not s.party and not s.pet_events and mode!="COMP":self.text(12,content_top+12,self.fit(self.t("wait"),w-24,9),self.MUTED,9)
             if self.detail_key is not None:
-                self.draw_detail(s,ranks,content_top,compact)
+                self.draw_breadcrumb_section(self.combat_trail(s),content_top,lambda:self.draw_detail(s,ranks,content_top,compact),"detail")
                 self.draw_footer(compact,True)
                 return
             if mode=="MVP":

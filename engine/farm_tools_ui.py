@@ -95,7 +95,7 @@ class FarmToolsUI:
     def init_farm_tools(self):
         self.farm_tool=None
         self.farm_tool_from_op=False
-        self.farm_recipe_purpose=None
+        self.farm_recipe_purpose=None;self.farm_from_leveling=False
         self.tool_fields={}
         self.tool_values={}
         self.tool_editing=False
@@ -170,7 +170,7 @@ class FarmToolsUI:
     def reset_farm_navigation(self):
         """Return to the ledger without changing tracked items or favorites."""
         if self.farm_tool=="opportunities":self.stop_opportunities()
-        self.farm_tool=None;self.farm_tool_from_op=False;self.farm_recipe_purpose=None
+        self.farm_tool=None;self.farm_tool_from_op=False;self.farm_recipe_purpose=None;self.farm_from_leveling=False
         self.recipe_open=False;self.recipe_id=None;self.recipe_job=None
         self.farm_compare=None;self.farm_ingredient_back=None;self.farm_scroll=0
         self.craft_coach_token=None
