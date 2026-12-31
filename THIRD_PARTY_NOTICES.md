@@ -24,3 +24,5 @@ The repository does not include player data, game captures, personal settings, t
 Item images and job pictograms are optional runtime assets from [XIVAPI v2](https://v2.xivapi.com/docs/guides/assets/) and [XIVAPI ClassJob Icons](https://github.com/xivapi/classjob-icons). These game images are not distributed under the Luciole source license. The code only references the source assets; attribution to their respective rights holders is retained.
 
 The bundled chibi illustrations and waiting mascot are original AI-assisted artwork prepared for Luciole, not extracted game sprites or official Square Enix artwork.
+
+Additional optional audiovisual assets supplied by the maintainer are redistributed with the maintainer's confirmed permission. Their respective rights holders retain copyright; the GPL-3.0 source-code license does not apply to these media.

@@ -1,5 +1,5 @@
-LUCIOLE (FFXIV METER) — 2.0.1 / Obsidian & Champagne
-Windows x64 / version stable : https://github.com/julienlegac/Luciole/releases/tag/v2.0.1
+LUCIOLE (FFXIV METER) — 2.0.2 / Obsidian & Champagne
+Windows x64 / version stable : https://github.com/julienlegac/Luciole/releases/tag/v2.0.2
 Developed by Ozzlo
 GitHub: https://github.com/julienlegac
 X: https://x.com/Ozzlo_

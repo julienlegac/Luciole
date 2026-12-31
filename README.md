@@ -1,6 +1,6 @@
 # Luciole · FFXIV Meter
 
-**Version 2.0.1 — Obsidian & Champagne** · [Windows x64 release](https://github.com/julienlegac/Luciole/releases/tag/v2.0.1)
+**Version 2.0.2 — Obsidian & Champagne** · [Windows x64 release](https://github.com/julienlegac/Luciole/releases/tag/v2.0.2)
 
 **English** · [Français](#français) · [Offline bilingual manual](ReadMe.txt) · [Wiki / Installation](https://github.com/julienlegac/Luciole/wiki/Installation) · [Troubleshooting](https://github.com/julienlegac/Luciole/wiki/Troubleshooting)
 
@@ -33,7 +33,7 @@ Luciole is Ozzlo's independent Windows overlay for Final Fantasy XIV, with a com
 
 ## Download and quick start (Windows x64)
 
-1. Download **Luciole-2.0.1-Windows-x64.zip** from the [2.0.1 release](https://github.com/julienlegac/Luciole/releases/tag/v2.0.1), not the automatically generated source archive.
+1. Download **Luciole-2.0.2-Windows-x64.zip** from the [2.0.2 release](https://github.com/julienlegac/Luciole/releases/tag/v2.0.2), not the automatically generated source archive.
 2. Extract the entire ZIP into its own folder. Install [Python 3.13-3.15 x64 with Tkinter](https://www.python.org/downloads/windows/) and [.NET Runtime x64, 10 LTS recommended](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) if they are missing.
 3. Double-click **Luciole.exe** (blue logo) next to the App folder. The graphical launcher shows prerequisite status, official installer download progress and GitHub update progress. If Python or .NET is missing, it offers to download SHA-256-pinned official installers with explicit confirmation and normal Windows prompts. Official download pages remain available as a fallback. On the first run, it offers to prepare game data; the manual setup is in `App/Setup.cmd`. Read the warning, then explicitly confirm if you want to retrieve the public game catalog data and the official Deucalion 1.5.1 DLL. The DLL is verified against the pinned SHA-256. No game is launched during setup.
 4. On subsequent runs open **Luciole.exe** directly. It checks GitHub for a newer stable Windows release, downloads the exact ZIP and verifies both GitHub asset digests and the supplied SHA-256. Accept the prompt to launch the new version; the original installation and local data remain intact. If GitHub is unavailable, the current or previously accepted version remains usable. Choose your application language and market World in the launcher (English by default; launcher English/French, other app locales use English in the launcher). Click Launch Luciole when ready. Keep the App folder next to it. `App/Luciole.cmd` remains the fallback launcher. You do not need ACT or the .NET SDK for the Windows release.
@@ -89,7 +89,7 @@ Developed by **Ozzlo** · [GitHub](https://github.com/julienlegac) · [X](https:
 
 ## Français
 
-**Version 2.0.1 — Obsidian & Champagne** · [Téléchargement Windows x64](https://github.com/julienlegac/Luciole/releases/tag/v2.0.1)
+**Version 2.0.2 — Obsidian & Champagne** · [Téléchargement Windows x64](https://github.com/julienlegac/Luciole/releases/tag/v2.0.2)
 
 [Wiki / Installation](https://github.com/julienlegac/Luciole/wiki/Installation) · [Dépannage](https://github.com/julienlegac/Luciole/wiki/Troubleshooting) · [Manuel hors ligne](ReadMe.txt)
 
@@ -123,7 +123,7 @@ Luciole est un overlay Windows indépendant pour Final Fantasy XIV qui réunit u
 
 ### Téléchargement et installation rapide (Windows x64)
 
-1. Télécharger **Luciole-2.0.1-Windows-x64.zip** depuis la [release 2.0.1](https://github.com/julienlegac/Luciole/releases/tag/v2.0.1), et non l'archive des sources générée automatiquement.
+1. Télécharger **Luciole-2.0.2-Windows-x64.zip** depuis la [release 2.0.2](https://github.com/julienlegac/Luciole/releases/tag/v2.0.2), et non l'archive des sources générée automatiquement.
 2. Extraire entièrement le ZIP dans un dossier. Installer [Python 3.13-3.15 x64 avec Tkinter](https://www.python.org/downloads/windows/) et le [runtime .NET x64, 10 LTS recommandé](https://dotnet.microsoft.com/fr-fr/download/dotnet/10.0) s'ils manquent.
 3. Double-cliquer sur **Luciole.exe** (logo bleu) à côté du dossier App. Le lanceur graphique affiche l'état des prérequis, la progression des téléchargements des installateurs officiels et des mises à jour GitHub. Si Python ou .NET manque, les installateurs officiels sont téléchargés après votre accord, vérifiés par SHA-256 puis ouverts, sans masquer les demandes Windows. Les sites officiels restent disponibles en secours. Au premier lancement, il propose de préparer les données du jeu ; la configuration manuelle est dans `App/Setup.cmd`. Lire l'avertissement et confirmer explicitement le téléchargement des catalogues publics et de la DLL officielle Deucalion 1.5.1, vérifiée par SHA-256. Aucun jeu n'est lancé durant cette configuration.
 4. Aux lancements suivants, ouvrir directement **Luciole.exe**. Il vérifie les versions stables sur GitHub, télécharge et vérifie le ZIP Windows et son SHA-256 ; le lancement de la nouvelle version demande votre accord. L'original, les favoris, l'historique et les réglages sont conservés. Une indisponibilité de GitHub n'empêche pas de lancer la version installée. Choisir la langue de l'application et le monde du marché dans le lanceur (anglais par défaut ; lanceur anglais/français, autres langues de l'application avec lanceur en anglais). Cliquer sur Lancer Luciole lorsque tout est prêt, et garder le dossier App à côté. `App/Luciole.cmd` reste le lanceur de secours. ACT et le SDK .NET ne sont pas nécessaires pour le ZIP Windows.

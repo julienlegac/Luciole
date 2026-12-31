@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.2
+
+- Added an Easter egg. / Ajout d'un easter egg.
+
 ## 2.0.1 - Professions idle state hotfix
 
 - Center the original animated waiting character and its gathering/crafting message together inside the empty inventory across window sizes. Clear stale animation origins when changing view; respect the avatar setting and existing resource rows.
