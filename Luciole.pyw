@@ -3997,7 +3997,6 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         self.combat_avatar_offset=head+(1 if tiny else 3)
         head_h=(74 if tiny else 90 if small else 106)+(17 if needs_init else 0)
         self.surface(12,head,w-12,head+head_h,"#191c20",outline="#30343a",radius=9)
-        if has_avatar:self.surface(16,head+6,label_x-8,head+head_h-(3 if tiny else 8),"#242830",radius=7)
         content_top=head+head_h+(6 if tiny else 12)
         if not s:
             self.dash_text(label_x,head+18,self.t("wait"),14,self.TEXT,True,width=w-label_x-24)
