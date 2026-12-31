@@ -3,6 +3,7 @@
 from collections import deque
 from pathlib import Path
 from random import choice
+import time
 
 KONAMI = ("up", "up", "down", "down", "left", "right", "left", "right", "b", "a")
 
@@ -13,6 +14,7 @@ class MoogleMode:
         self.keys = deque(maxlen=len(KONAMI))
         self.path = Path(path) if path is not None else Path(__file__).with_name("moogle.wav")
         self.last_sound = None
+        self.last_click_at = None
         if player is None:
             try:
                 import winsound as player
@@ -30,6 +32,7 @@ class MoogleMode:
         self.reset_keys()
         self.enabled = not self.enabled
         self.last_sound = None
+        self.last_click_at = None
         if self.enabled:
             self.click()
         elif self.player is not None:
@@ -40,7 +43,10 @@ class MoogleMode:
         return True
 
     def click(self):
-        if not self.enabled or self.player is None:
+        if not self.enabled:
+            return
+        self.last_click_at = time.monotonic()
+        if self.player is None:
             return
         candidates = [self.path, *(self.path.with_name(f"{self.path.stem}-{n}{self.path.suffix}")
                                   for n in range(2, 6))]

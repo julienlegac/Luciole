@@ -44,3 +44,4 @@ Thumbs.db
 # Optional local Moogle sound supplied by the user
 engine/moogle.wav
 engine/moogle-[2-5].wav
+engine/moogle_sprite/

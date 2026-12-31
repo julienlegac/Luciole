@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string, base64, math
 from engine.icons import IconCache
 from engine.moogle_mode import MoogleMode
+from engine.moogle_mascot import MoogleMascot
 from engine.nav_icons import draw_icon as draw_navigation_icon
 from engine.game_version import running_client, version_matches
 from engine.coach import analyse as analyse_coach
@@ -1933,6 +1934,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         self.canvas=tk.Canvas(self.root,width=self.W,height=self.H,highlightthickness=0,bg=self.BG)
         self.canvas.pack(fill="both",expand=True)
         self.moogle_mode=MoogleMode()
+        self.moogle_mascot=MoogleMascot();self.moogle_timer=None
         self.root.bind("<KeyPress>",self.moogle_key,add="+")
         self.root.bind("<FocusOut>",lambda _e:self.moogle_mode.reset_keys(),add="+")
         self.hotkeys={action:False for action in DEFAULT_KEYS}
@@ -2375,10 +2377,31 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.moogle_mode.reset_keys();return
         if e.widget not in (self.root,self.canvas):
             self.moogle_mode.reset_keys();return
-        self.moogle_mode.feed(e.keysym)
+        if self.moogle_mode.feed(e.keysym) and hasattr(self,"moogle_mascot"):
+            if self.moogle_mode.enabled:
+                if self.moogle_timer is None:self.moogle_tick()
+            else:
+                if self.moogle_timer is not None:self.root.after_cancel(self.moogle_timer);self.moogle_timer=None
+                self.moogle_mascot.stop(self.canvas)
+    def draw_moogle(self):
+        mascot=getattr(self,"moogle_mascot",None)
+        if mascot and self.moogle_mode.enabled and not self.minimized:
+            mascot.render(self.canvas,self.W,self.H,time.monotonic(),self.moogle_mode.last_click_at)
+    def moogle_tick(self):
+        self.moogle_timer=None
+        if self.moogle_mode.enabled:
+            self.draw_moogle()
+            if not self.moogle_mascot.failed:self.moogle_timer=self.root.after(32,self.moogle_tick)
     def moogle_click(self):
         mode=getattr(self,"moogle_mode",None)
         if mode is not None:mode.click()
+        if mode is not None and mode.enabled and hasattr(self,"moogle_mascot"):
+            # Start the visual pulse after the button's own redraw has completed.
+            self.root.after_idle(self.moogle_squish)
+    def moogle_squish(self):
+        if self.moogle_mode.enabled:
+            self.moogle_mode.last_click_at=time.monotonic()
+            self.draw_moogle()
     def moogle_command(self,action):
         def run():
             self.moogle_click()
@@ -3889,6 +3912,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if virtual!=actual:self.compact_viewport(virtual,actual)
         else:self.page_scroll=0
         self.draw_farm_tooltip()
+        self.draw_moogle()
 
     def compact_viewport(self,virtual,actual):
         c=self.canvas;virtual_footer=29+(8 if virtual>=350 else 4)
