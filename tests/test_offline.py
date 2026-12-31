@@ -45,6 +45,34 @@ class OfflineTests(unittest.TestCase):
             self.assertIn("Lv. 42 | Untradeable",labels)
             self.assertEqual([c.args for c in o.market.request.call_args_list],
                              [("Moogle",101,"NQ"),("Moogle",102,"NQ")])
+    def test_compact_page_scroll_keeps_table_and_controls_reachable(self):
+        from types import SimpleNamespace
+        o=object.__new__(APP["Overlay"])
+        o.W=300;o.H=250;o.preview=False;o.page_scroll=180
+        o.canvas=Mock()
+        o.canvas.find_all.return_value=(1,2,3)
+        o.canvas.gettags.side_effect=lambda i:("fixed_header",) if i==1 else ("fixed_footer",) if i==3 else ()
+        o.canvas.bbox.return_value=(12,40,288,410)
+        o.farm_boxes=[("world",None,12,70,100,92),("chart_world","Moogle",12,310,288,337)]
+        o.farm_name_boxes=[];o.sale_points=[(50,200,1,100,1),(70,300,2,100,1)]
+        o.window_boxes=[("close",270,7,294,35),("history",12,467,84,483)]
+        o.credit_boxes=[];o.scrollbars=[];o.detail_back=None
+        o.draw_scrollbar=Mock()
+        o.compact_viewport(500,250)
+        self.assertEqual(o.farm_boxes,[("chart_world","Moogle",12,130,288,157)])
+        self.assertEqual(o.sale_points,[(70,120,2,100,1)])
+        self.assertEqual(o.window_boxes[-1],("history",12,217,84,233))
+        self.assertGreater(o.page_max,0)
+        self.assertEqual(o.draw_scrollbar.call_args.args[0],"page_scroll")
+        self.assertIn(((2,0,-180),{}),o.canvas.move.call_args_list)
+        self.assertIn((("fixed_footer",0,-250),{}),o.canvas.move.call_args_list)
+        o.minimized=False;o.history_open=False;o.draw=Mock()
+        o.page_scroll=0
+        o.wheel(SimpleNamespace(delta=-120,state=0,x=150,y=150))
+        self.assertEqual(o.page_scroll,64)
+        o.wheel(SimpleNamespace(delta=120,state=0,x=150,y=150))
+        self.assertEqual(o.page_scroll,0)
+
     def test_responsive_global_columns(self):
         o=object.__new__(APP["Overlay"])
         for width,expected in [(300,["name","dps","hps","deaths"]),

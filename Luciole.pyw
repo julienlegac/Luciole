@@ -2510,7 +2510,8 @@ class Overlay(FarmToolsUI, LevelingUI):
         self.surface(x+1,thumb_y,x+5,thumb_y+thumb_h,self.GOLD,radius=2)
         self.scrollbars.append((key,x,top,x+6,bottom,thumb_y,thumb_h,maximum))
     def bar_at(self,x,y):
-        return next((b for b in self.scrollbars if b[1]-2<=x<=b[3]+2 and b[2]<=y<=b[4]),None)
+        if getattr(self,"page_max",0) and not 36<=y<=self.H-37:return None
+        return next((b for b in reversed(self.scrollbars) if b[1]-2<=x<=b[3]+2 and b[2]<=y<=b[4]),None)
     def move_scroll(self,y):
         if not self.scroll_drag:return
         key,grab=self.scroll_drag
@@ -2521,6 +2522,16 @@ class Overlay(FarmToolsUI, LevelingUI):
         self.set_scroll_value(key,round(ratio*maximum));self.draw()
     def wheel(self,e):
         if self.minimized:return
+        if getattr(self,"page_max",0) and not (self.history_open and e.state&1):
+            # Descend through the page first, then paginate its rows. In the
+            # reverse direction exhaust the rows before returning to the top.
+            down=e.delta<0
+            offset=self.page_scroll
+            inner=[b for b in self.scrollbars if b[0]!="page_scroll"]
+            inner_scrolled=any(self.scroll_value(b[0])>0 for b in inner)
+            if (down and offset<self.page_max) or (not down and offset>0 and not inner_scrolled) or e.x<10:
+                self.page_scroll=max(0,min(self.page_max,offset+(64 if down else -64)))
+                self.draw();return
         if self.history_open:
             if e.state&1:self.history_col=max(0,min(9,self.history_col-(1 if e.delta>0 else -1)))
             else:self.history_offset=max(0,self.history_offset-(1 if e.delta>0 else -1)*3)
@@ -3562,6 +3573,24 @@ class Overlay(FarmToolsUI, LevelingUI):
     def leveling_job_name(self,job):
         if job in range(8,19):return self.t("recipe_job_"+str(job))
         return JOBS.get(job,str(job))
+    def draw_tab_icon(self,target,x,y,size,color):
+        # Small vector pictograms, independent of OS emoji/fonts.
+        c=self.canvas;unit=size/16
+        def line(*points,weight=1.5):
+            coords=[v for px,py in zip(points[::2],points[1::2]) for v in (x+px*unit,y+py*unit)]
+            c.create_line(*coords,fill=color,width=max(1,weight*unit),capstyle="round",joinstyle="round")
+        if target=="combat":
+            for direction in (-1,1):
+                line(direction*-5,-6,direction*5,4,weight=2)
+                line(direction*1,5,direction*6,0)
+                line(direction*5,4,direction*7,6,weight=2)
+        elif target=="farm":
+            line(-5,6,4,-4,weight=2)
+            line(-6,-3,-3,-6,2,-6,6,-3,7,0,weight=1.8)
+        else:
+            line(-6,6,-2,2,1,3,6,-5,weight=1.8)
+            line(1,-5,6,-5,6,0,weight=1.8)
+            line(-6,7,6,7,weight=1)
     def draw_main_tabs(self):
         c=self.canvas;w=self.W;self.main_tab_boxes=[]
         self.surface(12,38,w-12,65,self.PANEL,radius=7)
@@ -3573,9 +3602,82 @@ class Overlay(FarmToolsUI, LevelingUI):
                 self.surface(x1+2,39,x2-2,64,self.SELECTED,radius=6)
                 c.create_line(x1+12,61,x2-12,61,fill=self.GOLD,width=2,capstyle="round")
             label=self.t("tab_"+target)
-            self.text((x1+x2)/2,51,self.fit(label,x2-x1-8,9,True),self.TEXT if active else self.MUTED,9,True,"center")
+            size=9;icon=14 if w<390 else 16 if not self.desktop_type_boost() else 18;gap=5
+            available=x2-x1-8-icon-gap
+            if self.font(size,True).measure(label)>available and w<390:size=8
+            caption=self.fit(label,available,size,True)
+            label_width=self.font(size,True).measure(caption)
+            start=(x1+x2-icon-gap-label_width)/2
+            self.draw_tab_icon(target,start+icon/2,51,icon,self.GOLD if active else self.MUTED)
+            self.text(start+icon+gap,51,caption,self.TEXT if active else self.MUTED,size,True)
             self.main_tab_boxes.append((target,x1,39,x2,64))
+    def page_context_key(self):
+        return (self.mode,self.history_open,self.settings_open,self.detail_key,
+                self.history_id,self.history_actor,self.coach_open,self.coach_choose,
+                self.farm_compare,self.recipe_open,self.recipe_category,self.recipe_job,
+                self.recipe_id,getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
+                getattr(self,"lv_category",None))
+
     def draw(self):
+        if self.minimized:return
+        # The overlay has a fixed title and footer, but the body can be taller
+        # than the window. Keep the existing row pagination inside this viewport.
+        actual=self.H
+        context=self.page_context_key()
+        if context!=getattr(self,"page_context",None):
+            self.page_scroll=0;self.page_context=context
+        self.page_max=0
+        self._physical_h=actual
+        virtual=max(actual,500) if not self.settings_open else actual
+        self.H=virtual
+        try:self._draw_layout()
+        finally:self.H=actual
+        self.page_context=self.page_context_key()
+        if virtual!=actual:self.compact_viewport(virtual,actual)
+        else:self.page_scroll=0
+        if not self.settings_open and not self.history_open and self.mode==6:self.draw_farm_tooltip()
+
+    def compact_viewport(self,virtual,actual):
+        c=self.canvas;virtual_footer=29+(8 if virtual>=350 else 4)
+        top=36;bottom=actual-virtual_footer
+        body=[i for i in c.find_all() if not set(c.gettags(i)).intersection(("fixed_header","fixed_footer"))]
+        bounds=c.bbox(*body) if body else None
+        # Only scroll the amount occupied by content, not an empty virtual page.
+        extent=min(virtual-virtual_footer,max(top,bounds[3])) if bounds else top
+        self.page_max=max(0,extent-bottom+2)
+        self.page_scroll=min(getattr(self,"page_scroll",0),self.page_max)
+        offset=self.page_scroll
+        for i in body:c.move(i,0,-offset)
+        c.move("fixed_footer",0,actual-virtual)
+        c.tag_raise("fixed_header");c.tag_raise("fixed_footer")
+        def clip(box):
+            *prefix,x1,y1,x2,y2=box
+            y1=max(top,y1-offset);y2=min(bottom,y2-offset)
+            return (*prefix,x1,y1,x2,y2) if y1<y2 else None
+        for attr in ("main_tab_boxes","role_tab_boxes","global_sort_boxes","row_boxes",
+                     "farm_boxes","farm_name_boxes","history_boxes","rank_regions"):
+            if hasattr(self,attr):setattr(self,attr,[b for box in getattr(self,attr) if (b:=clip(box))])
+        if self.detail_back:self.detail_back=clip(self.detail_back)
+        self.sale_points=[(x,y-offset,stamp,price,qty) for x,y,stamp,price,qty in self.sale_points if top<=y-offset<bottom]
+        self.window_boxes=[(a,x1,y1+(actual-virtual if y1>=virtual-virtual_footer else 0),x2,
+                            y2+(actual-virtual if y1>=virtual-virtual_footer else 0)) for a,x1,y1,x2,y2 in self.window_boxes]
+        self.credit_boxes=[(a,x1,y1+actual-virtual,x2,y2+actual-virtual) for a,x1,y1,x2,y2 in self.credit_boxes]
+        self.scrollbars=[(k,x1,y1-offset,x2,y2-offset,ty-offset,th,m) for k,x1,y1,x2,y2,ty,th,m in self.scrollbars
+                         if y2-offset>top and y1-offset<bottom]
+        # Entry widgets live above the canvas; move or hide them with their row.
+        widgets=[e for e,_ in getattr(self,"tool_fields",{}).values()]
+        if getattr(self,"recipe_entry",None):widgets.append(self.recipe_entry)
+        for widget in widgets:
+            info=widget.place_info()
+            if not info:continue
+            y=int(info["y"])-offset
+            if y>=top and y+int(info["height"])<=bottom:widget.place_configure(y=y)
+            else:widget.place_forget()
+        c.configure(width=self.W,height=actual)
+        if self.preview:self.root.geometry(f"{self.W}x{actual}")
+        self.draw_scrollbar("page_scroll",2,top+3,bottom-3,self.page_max+bottom-top,bottom-top,maximum=self.page_max)
+
+    def _draw_layout(self):
         if self.minimized:return
         tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None)) and not self.minimized and not self.settings_open and not self.history_open
         if not tools_active and hasattr(self,"tool_fields"):self.hide_tool_fields()
@@ -3584,9 +3686,9 @@ class Overlay(FarmToolsUI, LevelingUI):
         self.main_tab_boxes=[];self.role_tab_boxes=[];self.global_sort_boxes=[];self.scrollbars=[];self.rank_regions=[];self.window_boxes=[]
         self.row_boxes=[];self.detail_back=None;self.credit_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[];self.sale_points=[]
         self.waiting_token=self.waiting_reason()
-        c.configure(width=w,height=h)
-        if self.preview:self.root.geometry(f"{w}x{h}")
-        compact=w<390 or h<470
+        c.configure(width=w,height=self._physical_h)
+        if self.preview:self.root.geometry(f"{w}x{self._physical_h}")
+        compact=w<390 or self._physical_h<470
         head_y=21
         c.create_rectangle(0,0,w,36,fill=self.PANEL,outline="")
         c.create_line(0,1,w,1,fill=self.LINE)
@@ -3605,6 +3707,7 @@ class Overlay(FarmToolsUI, LevelingUI):
         show_mode=(self.settings_open or self.history_open) and button_left-header_x>=title_width+mode_width+20
         self.text(header_x,head_y,self.fit(title,max(25,button_left-header_x-(mode_width+16 if show_mode else 8)),16 if compact else 18,True,"Georgia"),self.WARM,16 if compact else 18,True,"w","Georgia")
         if show_mode:self.text(button_left-8,head_y,mode_label,"#e8d8ba",9,True,"e")
+        c.addtag_withtag("fixed_header","all")
         if self.settings_open:
             self.draw_settings()
             if self.preview:self.root.geometry(f"{w}x{h}")
@@ -3615,7 +3718,7 @@ class Overlay(FarmToolsUI, LevelingUI):
         if self.mode==7:
             self.draw_leveling(compact);self.draw_footer(compact);return
         if self.mode==6:
-            self.draw_farm(compact);self.draw_footer(compact);self.draw_farm_tooltip();return
+            self.draw_farm(compact);self.draw_footer(compact);return
         self.draw_role_tabs()
         if self.waiting_token:
             self.draw_wait(top=96);self.draw_footer(compact);return
@@ -3909,6 +4012,7 @@ class Overlay(FarmToolsUI, LevelingUI):
         return 8 if self.H>=350 else 4
     def draw_footer(self,compact,detail=False):
         c=self.canvas;w=self.W;h=self.H;extra=self.footer_extra();top=h-29-extra
+        previous=set(c.find_all())
         c.create_rectangle(0,top,w,h,fill=self.BG,outline="")
         footer=self.t("footer",prev=self.key_label(self.bindings["previous"]),next=self.key_label(self.bindings["next"]),toggle=self.key_label(self.bindings["toggle"]),quit=self.key_label(self.bindings["quit"]))
         self.rule(top,diamond=False)
@@ -3938,9 +4042,11 @@ class Overlay(FarmToolsUI, LevelingUI):
         if self.edit and not self.maximized:
             for i in (0,5,10):
                 c.create_line(w-18+i,h-4,w-4,h-18+i,fill=self.GOLD,width=1)
+        for i in c.find_all():
+            if i not in previous:c.addtag_withtag("fixed_footer",i)
         if self.inline_avatar() and not self.waiting_token and not self.history_open and self.mode<6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=88,gender=self.avatar_gender)
         self.avatar_frame=None
-        if self.preview:self.root.geometry(f"{w}x{h}")
+        if self.preview:self.root.geometry(f"{w}x{getattr(self,'_physical_h',h)}")
     def personal_rows(self,summary):
         if not summary:return []
         na=self.t("unavailable")
@@ -4153,6 +4259,11 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.u.SetWindowPos(self.hwnd,z,x,y,dw,dh,0x0010|0x0040|0x0020)
             if not self.visible:self.u.ShowWindow(self.hwnd,4)
             self.last_geom=geom;self.last_topmost=top;self.visible=True
+    def scroll_sprite(self,tag):
+        if getattr(self,"page_max",0):
+            self.canvas.move(tag,0,-self.page_scroll)
+            self.canvas.tag_raise("fixed_header");self.canvas.tag_raise("fixed_footer")
+
     def tick(self):
         if not self.preview and not self.keys():return
         now=time.monotonic()
@@ -4171,17 +4282,17 @@ class Overlay(FarmToolsUI, LevelingUI):
         if not self.minimized and self.waiting_token and self.show_avatar:
             frame=("wait",int(now*5)%4)
             if frame!=self.avatar_frame:
-                draw_waiting_sprite(self.canvas,frame[1],*self.wait_sprite_origin);self.avatar_frame=frame
+                draw_waiting_sprite(self.canvas,frame[1],*self.wait_sprite_origin);self.scroll_sprite("waiting_sprite");self.avatar_frame=frame
         elif not self.minimized and not self.settings_open and not self.history_open and self.mode==6 and not self.recipe_open and self.show_avatar:
             wall=time.time();frame=("farm",self.farm_job,self.farm_compare,self.avatar_gender,farm_pose(wall-self.farm_anim_start,wall))
             if frame!=self.avatar_frame:
-                self.draw_farm_avatar(time.time());self.avatar_frame=frame
+                self.draw_farm_avatar(time.time());self.scroll_sprite("farm_avatar");self.avatar_frame=frame
         if not self.minimized and not self.waiting_token and not self.settings_open and not self.history_open and self.mode<6 and self.inline_avatar():
             a=self.reader.avatar;wall=time.time()
             mode="ko" if a.dead else a.anim if wall<a.anim_until else "idle"
             frame=(a.job,self.avatar_gender,a.hp,a.maxhp,a.shield,mode,int(wall*2) if mode in ("idle","ko") else int((wall-a.anim_start)*15),tuple((k,int((wall-t)*15)) for k,t in a.active_effects(wall).items()))
             if frame!=self.avatar_frame:
-                draw_avatar(self.canvas,a,wall,self.W<390 or self.H<470,offset_y=88,gender=self.avatar_gender);self.avatar_frame=frame
+                draw_avatar(self.canvas,a,wall,self.W<390 or self.H<470,offset_y=88,gender=self.avatar_gender);self.scroll_sprite("avatar");self.avatar_frame=frame
         if not self.minimized:self.animate_loaders(now)
         if not self.preview:self.position()
         self.root.after(65,self.tick)
