@@ -8,13 +8,14 @@ import sys
 import tempfile
 import zipfile
 import unittest
+import io
+from contextlib import redirect_stdout
 from unittest.mock import patch, mock_open
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import setup_release as setup
 import package_release as package
 import check_python
-import prefer_launcher
 import subprocess
 
 class ReleaseSetupTests(unittest.TestCase):
@@ -58,34 +59,42 @@ class ReleaseSetupTests(unittest.TestCase):
             (root/"actions.json.gz").write_bytes(b"bad")
             self.assertFalse(setup.valid_catalogs(root))
 
-    def test_shortcut_uses_local_launcher_and_icon(self):
+    def test_setup_does_not_create_shortcut(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);(root/"Luciole.cmd").touch()
-            (root/"collector").mkdir();(root/"collector"/"Luciole-blue.ico").touch()
-            with patch.object(setup.subprocess,"run") as call:
-                self.assertEqual(setup.create_shortcut(root),root.resolve()/"Luciole.lnk")
-            args=call.call_args.args[0]
-            self.assertIn("Luciole.cmd",args[-1])
-            self.assertIn("Luciole-blue.ico",args[-1])
-            self.assertIn("$link.Arguments=''",args[-1])
-            self.assertNotIn("RunAs",args[-1])
-            self.assertNotIn("Bypass",args[-1])
-            self.assertEqual(call.call_args.kwargs["env"]["LUCIOLE_SHORTCUT_ROOT"],str(root.resolve()))
+            root=Path(tmp);(root/"VERSION").write_text("1.6.0")
+            collector=root/"collector";collector.mkdir();(collector/"Deucalion.exe").touch()
+            with patch.object(setup,"ROOT",root),patch.object(setup,"COLLECTOR",collector),patch.object(setup,"valid_catalogs",return_value=True),patch.object(setup,"valid_dll",return_value=True),patch.object(setup.sys,"argv",["setup_release.py"]),patch("builtins.input",return_value="yes"),redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(setup.main(),0)
+                self.assertIn("Open Luciole.exe",out.getvalue())
+            self.assertFalse(any(root.rglob("*.lnk")))
+            with patch.object(setup,"ROOT",root),patch.object(setup.sys,"argv",["setup_release.py","--shortcut"]),redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(setup.main(),0)
+                self.assertIn("Luciole.exe",out.getvalue())
+            self.assertFalse(any(root.rglob("*.lnk")))
 
-    def test_shortcut_prefers_native_launcher_if_present(self):
+    def test_shared_launcher_preferences(self):
+        from engine import launcher_preferences as pref
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)/"source";root.mkdir();(root/".git").mkdir()
-            (root/"Luciole.exe").touch()
-            self.assertEqual(prefer_launcher.launcher_target(root),root/"Luciole.exe")
-            package=Path(tmp)/"release";package.mkdir();app=package/"App";app.mkdir()
-            (package/"Luciole.exe").touch()
-            self.assertEqual(prefer_launcher.launcher_target(app),package/"Luciole.exe")
-            self.assertIsNone(prefer_launcher.launcher_target(Path(tmp)))
-            with patch.object(prefer_launcher.subprocess,"run") as call:
-                self.assertTrue(prefer_launcher.prefer_launcher(app))
-                env=call.call_args.kwargs["env"]
-                self.assertEqual(env["LUCIOLE_SHORTCUT_TARGET"],str(package/"Luciole.exe"))
-                self.assertEqual(env["LUCIOLE_SHORTCUT_ROOT"],str(app))
+            root=Path(tmp);settings=root/"DottyRaidMeterDirect.settings.json"
+            settings.write_text('{"language":"fr","farm_world":"Moogle","width":400}')
+            path=pref.preferences_path(settings);langs={"en","fr","de"}
+            self.assertEqual(pref.read_preferences(path,"en","",langs),("en",""))
+            pref.save_preferences(path,"fr","Moogle",langs)
+            self.assertEqual(pref.read_preferences(path,"en","",langs),("fr","Moogle"))
+            pref.save_preferences(path,"de","Other",langs,change="language")
+            self.assertEqual(pref.read_preferences(path,"en","",langs),("de","Moogle"))
+            pref.save_preferences(path,"fr","Ragnarok",langs,change="farm_world")
+            self.assertEqual(pref.read_preferences(path,"en","",langs),("de","Ragnarok"))
+            self.assertEqual(json.loads(settings.read_text())["width"],400)
+            path.write_text('{"language":"invalid","farm_world":"../bad"}')
+            self.assertEqual(pref.read_preferences(path,"en","Moogle",langs),("en","Moogle"))
+            pref.save_preferences(path,"fr","",langs)
+            self.assertEqual(pref.read_preferences(path,"en","Moogle",langs),("fr",""))
+        worlds=json.loads((Path(__file__).resolve().parents[1]/"engine"/"launcher_worlds.json").read_text(encoding="utf-8"))
+        self.assertIn("Moogle",worlds)
+        self.assertTrue(worlds["Moogle"].startswith("Chaos"))
+        self.assertGreater(len(worlds),100)
+        self.assertTrue(all(pref.valid_world(w) for w in worlds))
 
     def test_package_has_single_visible_launcher(self):
         with tempfile.TemporaryDirectory() as tmp:

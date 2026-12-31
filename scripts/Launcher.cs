@@ -9,6 +9,12 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Reflection;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
 
 [assembly: AssemblyTitle("Luciole")]
 [assembly: AssemblyDescription("Luciole launcher and downloads")]
@@ -125,45 +131,134 @@ internal sealed class Dependency
     }
 }
 
+internal sealed class Choice
+{
+    internal readonly string Value, Label;
+    internal Choice(string value,string label) {Value=value;Label=label;}
+    public override string ToString(){return Label;}
+}
+internal sealed class LauncherPreferences
+{
+    internal readonly List<Choice> Languages = new List<Choice>();
+    internal readonly List<Choice> Worlds = new List<Choice>();
+    internal string Language="en", World="";
+    internal bool HasSaved;
+    private readonly string path;
+    private static Dictionary<string,object> Read(string file)
+    {
+        try {
+            if(!File.Exists(file) || new FileInfo(file).Length>1048576)return null;
+            return new JavaScriptSerializer().DeserializeObject(File.ReadAllText(file,Encoding.UTF8)) as Dictionary<string,object>;
+        } catch {return null;}
+    }
+    private static string Get(Dictionary<string,object> data,string key)
+    {object value;return data!=null&&data.TryGetValue(key,out value)?value as string:null;}
+    internal static bool ValidWorld(string world)
+    {return world!=null && (world=="" || Regex.IsMatch(world,@"\A[\p{L}\p{N}][\p{L}\p{N}\p{M} '\-]{0,40}\z"));}
+    internal LauncherPreferences(string app,bool preview)
+    {
+        var languages=Read(Path.Combine(app,"engine","locales","languages.json"));
+        if(languages!=null) foreach(var item in languages)
+        {
+            var values=item.Value as IList;
+            if(values!=null && values.Count==2 && values[1] is string &&
+                Regex.IsMatch(item.Key,@"\A[a-z]{2,3}([_-][a-zA-Z0-9]{2,8})?\z"))
+                Languages.Add(new Choice(item.Key,(string)values[1]+" ("+item.Key.ToUpperInvariant()+")"));
+        }
+        foreach(var entry in new[]{new Choice("en","English (EN)"),new Choice("fr","Français (FR)"),new Choice("de","Deutsch (DE)"),new Choice("ja","日本語 (JA)")})
+            if(!Languages.Any(x=>x.Value==entry.Value)) Languages.Add(entry);
+        Languages.Sort((l,r)=>l.Value=="en"?(r.Value=="en"?0:-1):r.Value=="en"?1:String.Compare(l.Label,r.Label,StringComparison.CurrentCulture));
+        var worlds=Read(Path.Combine(app,"engine","launcher_worlds.json"));
+        if(worlds!=null) foreach(var item in worlds)
+        {
+            string center=item.Value as string;
+            if(ValidWorld(item.Key) && item.Key!="" && center!=null)
+                Worlds.Add(new Choice(item.Key,item.Key+"  —  "+center));
+        }
+        Worlds.Sort((l,r)=>String.Compare(l.Value,r.Value,StringComparison.OrdinalIgnoreCase));
+        string dir=Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        path=Path.Combine(dir,"Luciole.launcher.settings.json");
+        if(!preview) {
+            var legacy=Read(Path.Combine(dir,"DottyRaidMeterDirect.settings.json")) ?? Read(Path.Combine(dir,"DottyRaidMeter.settings.json"));
+            var current=Read(path); HasSaved=legacy!=null||current!=null;
+            Load(legacy); Load(current);
+        }
+        if(World!=""&&!Worlds.Any(x=>x.Value==World))Worlds.Add(new Choice(World,World));
+    }
+    private void Load(Dictionary<string,object> data)
+    {
+        string lang=Get(data,"language"),world=Get(data,"farm_world");
+        if(Languages.Any(x=>x.Value==lang))Language=lang;
+        if(ValidWorld(world))World=world;
+    }
+    internal bool Save()
+    {
+        string temp=null;
+        try {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            var values=new Dictionary<string,string>{{"language",Language},{"farm_world",World}};
+            File.WriteAllText(temp,new JavaScriptSerializer().Serialize(values),new UTF8Encoding(false));
+            if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
+            return true;
+        } catch {return false;}
+        finally {try {if(temp!=null&&File.Exists(temp))File.Delete(temp);}catch{}}
+    }
+}
 internal sealed class DownloadRow : Panel
 {
-    private readonly Label status;
+    private readonly Label status, name;
+    private readonly string titleEn,titleFr;
+    private string statusEn="",statusFr="";
+    private int percent;
+    private bool complete,error;
     private readonly Panel fill, track;
     private const int BarWidth=454;
-    internal DownloadRow(string title)
+    internal DownloadRow(string title,string french=null)
     {
+        titleEn=title;titleFr=french ?? title;
         Size=new Size(504,76);
         BackColor=Color.FromArgb(31,35,46);
-        var name=new Label {Text=title,ForeColor=Color.FromArgb(236,232,224),Font=new Font("Segoe UI Semibold",11),Location=new Point(16,10),Size=new Size(250,24)};
+        name=new Label {Text=title,ForeColor=Color.FromArgb(236,232,224),Font=new Font("Segoe UI Semibold",11),Location=new Point(16,10),Size=new Size(250,24)};
         status=new Label {Text="",ForeColor=Color.FromArgb(160,168,184),Font=new Font("Segoe UI",9),Location=new Point(16,37),Size=new Size(472,20),AutoEllipsis=true};
         track=new Panel {Location=new Point(16,61),Size=new Size(BarWidth,4),BackColor=Color.FromArgb(53,61,75)};
         fill=new Panel {BackColor=Color.FromArgb(229,190,115),Size=new Size(0,4)};
         track.Controls.Add(fill); Controls.AddRange(new Control[]{name,status,track});
     }
-    internal void Set(string message, int percent, bool complete=false, bool error=false)
+    internal void SetLocalized(string en,string french,int pct,bool done,bool failed,bool fr)
+    {statusEn=en;statusFr=french;percent=pct;complete=done;error=failed;RefreshLanguage(fr);}
+    internal void RefreshLanguage(bool fr)
     {
-        status.Text=message;
+        name.Text=fr?titleFr:titleEn;
+        status.Text=fr?statusFr:statusEn;
         status.ForeColor= error ? Color.FromArgb(239,145,145) : complete ? Color.FromArgb(125,215,169) : Color.FromArgb(186,193,206);
         fill.BackColor=status.ForeColor==Color.FromArgb(186,193,206) ? Color.FromArgb(229,190,115) : status.ForeColor;
         fill.Width=complete ? BarWidth : percent<0 ? 0 : (int)(BarWidth*Math.Min(100,percent)/100.0);
     }
+
 }
 
 internal sealed class LauncherWindow : Form
 {
     private readonly string app, version;
-    private readonly bool skipUpdate, preview, fr, sourceCheckout;
+    private readonly bool skipUpdate, preview, sourceCheckout;
+    private bool fr;
+    private readonly LauncherPreferences preferences;
+    private readonly ComboBox languageBox, worldBox;
+    private readonly Label languageLabel,worldLabel;
+    private string summaryEn="",summaryFr="",hintEn="",hintFr="";
     private readonly DownloadRow python, runtime, update, setup;
     private readonly Label summary, hint;
     private readonly Button action, close;
-    private bool busy, ready, handoff;
+    private bool busy, ready, handoff, started;
     private bool updateWarning, deferredUpdate;
     private string T(string en,string french) {return fr?french:en;}
 
     internal LauncherWindow(string app, bool skipUpdate, bool preview, bool sourceCheckout=false)
     {
         this.app=app; this.skipUpdate=skipUpdate; this.preview=preview; this.sourceCheckout=sourceCheckout;
-        fr=CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="fr";
+        preferences=new LauncherPreferences(app,preview);
+        fr=preferences.Language=="fr";
         version=File.Exists(Path.Combine(app,"VERSION")) ? File.ReadAllText(Path.Combine(app,"VERSION")).Trim() : "Preview";
         Text="Luciole  |  Launcher";
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -171,46 +266,95 @@ internal sealed class LauncherWindow : Form
         AutoScaleMode=AutoScaleMode.Font;
         StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
-        ClientSize=new Size(550,530);
+        ClientSize=new Size(550,606);
         BackColor=Color.FromArgb(18,21,29); ForeColor=Color.FromArgb(229,232,240);
         var logo=new PictureBox {Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom,Location=new Point(24,22),Size=new Size(42,42)};
         var title=new Label {Text="LUCIOLE",Font=new Font("Segoe UI Semibold",20),Location=new Point(76,15),Size=new Size(240,41),ForeColor=Color.FromArgb(229,190,115)};
         var badge=new Label {Text="v"+version,TextAlign=ContentAlignment.MiddleRight,Location=new Point(360,25),Size=new Size(162,26),ForeColor=Color.FromArgb(160,168,184)};
-        summary=new Label {Text=T("Preparing your application","Préparation de votre application"),Location=new Point(24,73),Size=new Size(504,24),Font=new Font("Segoe UI",10)};
+        languageLabel=new Label {Location=new Point(24,72),Size=new Size(238,20),Font=new Font("Segoe UI",9),ForeColor=Color.FromArgb(160,168,184)};
+        worldLabel=new Label {Location=new Point(278,72),Size=new Size(250,20),Font=new Font("Segoe UI",9),ForeColor=Color.FromArgb(160,168,184)};
+        languageBox=SelectBox(24,96,238);
+        worldBox=SelectBox(278,96,250);
+        foreach(var lang in preferences.Languages)languageBox.Items.Add(lang);
+        languageBox.SelectedItem=preferences.Languages.FirstOrDefault(x=>x.Value==preferences.Language);
+        worldBox.Items.Add(new Choice("","—"));
+        foreach(var world in preferences.Worlds)worldBox.Items.Add(world);
+        worldBox.SelectedItem=worldBox.Items.Cast<Choice>().FirstOrDefault(x=>x.Value==preferences.World);
+        languageBox.SelectedIndexChanged+=(a,b)=>{var selected=languageBox.SelectedItem as Choice;if(selected==null)return;preferences.Language=selected.Value;fr=selected.Value=="fr";RefreshLanguage();SavePreferences();};
+        worldBox.SelectedIndexChanged+=(a,b)=>{var selected=worldBox.SelectedItem as Choice;if(selected==null)return;preferences.World=selected.Value;SavePreferences();};
+        summary=new Label {Location=new Point(24,143),Size=new Size(504,24),Font=new Font("Segoe UI",10)};
         python=new DownloadRow("Python"); runtime=new DownloadRow(".NET Runtime");
-        update=new DownloadRow(T("Luciole updates","Mises à jour de Luciole"));
-        setup=new DownloadRow(T("Game data & setup","Données du jeu et configuration"));
+        update=new DownloadRow("Luciole updates","Mises à jour de Luciole");
+        setup=new DownloadRow("Game data & setup","Données du jeu et configuration");
         var rows=new[]{python,runtime,update,setup};
-        for(int i=0;i<rows.Length;i++) {rows[i].Location=new Point(24,106+i*84); rows[i].Set(T("Waiting","En attente"),0); Controls.Add(rows[i]);}
-        hint=new Label {Text=T("Downloads are verified before installation.","Les téléchargements sont vérifiés avant installation."),Location=new Point(24,445),Size=new Size(504,26),ForeColor=Color.FromArgb(160,168,184),Font=new Font("Segoe UI",9),AutoEllipsis=true};
-        action=new Button {Text=T("Checking…","Vérification…"),Location=new Point(333,480),Size=new Size(195,34),FlatStyle=FlatStyle.Flat,Enabled=false,BackColor=Color.FromArgb(229,190,115),ForeColor=Color.FromArgb(23,24,30)};
+        for(int i=0;i<rows.Length;i++) {rows[i].Location=new Point(24,178+i*84); rows[i].SetLocalized("Waiting","En attente",0,false,false,fr); Controls.Add(rows[i]);}
+        hint=new Label {Location=new Point(24,517),Size=new Size(504,26),ForeColor=Color.FromArgb(160,168,184),Font=new Font("Segoe UI",9),AutoEllipsis=true};
+        action=new Button {Text=T("Checking…","Vérification…"),Location=new Point(333,552),Size=new Size(195,34),FlatStyle=FlatStyle.Flat,Enabled=false,BackColor=Color.FromArgb(229,190,115),ForeColor=Color.FromArgb(23,24,30)};
         action.FlatAppearance.BorderSize=0;
-        close=new Button {Text=T("Close","Quitter"),Location=new Point(24,480),Size=new Size(100,34),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(31,35,46),ForeColor=ForeColor};
+        close=new Button {Text=T("Close","Quitter"),Location=new Point(24,552),Size=new Size(100,34),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(31,35,46),ForeColor=ForeColor};
         close.FlatAppearance.BorderColor=Color.FromArgb(53,61,75);
-        Controls.AddRange(new Control[]{logo,title,badge,summary,hint,action,close});
+        Controls.AddRange(new Control[]{logo,title,badge,languageLabel,worldLabel,languageBox,worldBox,summary,hint,action,close});
+        Summary("Preparing your application","Préparation de votre application");
+        Hint("Downloads are verified before installation.","Les téléchargements sont vérifiés avant installation.");
+        RefreshLanguage();
         action.Click+=(s,e)=> {if (preview) return; if (ready) StartLuciole(); else BeginChecks();};
         close.Click+=(s,e)=>Close();
         FormClosing+=(s,e)=>{if(busy && !handoff) e.Cancel=true;};
         Shown+=(s,e)=> {
             if (preview) {
-                python.Set(T("Compatible • installed","Compatible • installé"),100,true);
-                runtime.Set(T("Compatible • installed","Compatible • installé"),100,true);
-                update.Set(T("Downloading vNext • 4.2 / 8.0 MB (53%)","Téléchargement vNext • 4,2 / 8,0 Mo (53 %)"),53);
-                setup.Set(T("Waiting","En attente"),0);
-                summary.Text=T("Preview — no downloads or installation","Aperçu — aucun téléchargement ni installation");
-            } else BeginChecks();
+                Set(python,"Compatible • installed","Compatible • installé",100,true);
+                Set(runtime,"Compatible • installed","Compatible • installé",100,true);
+                Set(update,"Downloading vNext • 4.2 / 8.0 MB (53%)","Téléchargement vNext • 4,2 / 8,0 Mo (53 %)",53);
+                Set(setup,"Waiting","En attente",0);
+                Summary("Preview — no downloads or installation","Aperçu — aucun téléchargement ni installation");
+            } else if(preferences.HasSaved || skipUpdate) BeginChecks();
+            else {
+                Summary("Choose your language and world, then continue.","Choisissez votre langue et votre monde, puis continuez.");
+                action.Enabled=true;RefreshLanguage();
+            }
         };
+    }
+    private ComboBox SelectBox(int x,int y,int width)
+    {
+        var combo=new ComboBox {Location=new Point(x,y),Size=new Size(width,31),DropDownStyle=ComboBoxStyle.DropDownList,DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=23,
+            FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(31,35,46),ForeColor=Color.FromArgb(236,232,224),
+            Font=new Font("Segoe UI",10),IntegralHeight=false,DropDownHeight=260,DropDownWidth=Math.Max(width,350)};
+        combo.DrawItem+=(sender,e)=>{
+            if(e.Index<0)return;
+            bool selected=(e.State&DrawItemState.Selected)!=0;
+            var bg=selected?Color.FromArgb(78,66,42):Color.FromArgb(31,35,46);
+            using(var brush=new SolidBrush(bg))e.Graphics.FillRectangle(brush,e.Bounds);
+            var rect=new Rectangle(e.Bounds.X+5,e.Bounds.Y,e.Bounds.Width-10,e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics,combo.Items[e.Index].ToString(),combo.Font,rect,Color.FromArgb(236,232,224),
+                TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+        };
+        return combo;
+    }
+    private void Summary(string en,string french){summaryEn=en;summaryFr=french;summary.Text=T(en,french);}
+    private void Hint(string en,string french){hintEn=en;hintFr=french;hint.Text=T(en,french);}
+    private void SavePreferences()
+    {
+        if(!preview&&!preferences.Save())Hint("Could not save your preferences.","Impossible d'enregistrer vos préférences.");
+    }
+    private void RefreshLanguage()
+    {
+        languageLabel.Text=preferences.Language!="en"&&preferences.Language!="fr"?"Language (app; launcher EN)":T("Language","Langue");
+        worldLabel.Text=T("World / market server","Monde / serveur du marché");
+        close.Text=T("Close","Quitter");
+        action.Text=busy?T("Checking…","Vérification…"):ready?T("Launch Luciole","Lancer Luciole"):started?T("Retry checks","Réessayer"):T("Continue","Continuer");
+        summary.Text=T(summaryEn,summaryFr);hint.Text=T(hintEn,hintFr);
+        foreach(var row in new[]{python,runtime,update,setup})row.RefreshLanguage(fr);
     }
     private void UI(Action task) {if (InvokeRequired) Invoke(task); else task();}
     private void Set(DownloadRow row,string en,string french,int pct=-1,bool complete=false,bool error=false)
-    {UI(()=>row.Set(T(en,french),pct,complete,error));}
+    {UI(()=>row.SetLocalized(en,french,pct,complete,error,fr));}
     private void Progress(DownloadRow row,long done,long total)
     {
         int pct=total>0 ? (int)Math.Min(100,100.0*done/total) : -1;
-        string unit=T("MB","Mo");
+        string unit="MB";
         string size=(done/1048576.0).ToString("0.0") + (total>0?" / "+(total/1048576.0).ToString("0.0"):"")+" "+unit;
         string detail= size+(pct>=0?"  ("+pct+"%)":"");
-        Set(row,"Downloading • "+detail,"Téléchargement • "+detail,pct);
+        Set(row,"Downloading • "+detail,"Téléchargement • "+detail.Replace("MB","Mo"),pct);
     }
     private DialogResult Ask(string en,string french,MessageBoxButtons buttons=MessageBoxButtons.YesNo)
     {
@@ -306,6 +450,7 @@ internal sealed class LauncherWindow : Form
                 Set(update,"Verified • Luciole "+p[1]+" available","Vérifiée • Luciole "+p[1]+" disponible",100,true);
                 var accepted=Ask("Luciole "+p[1]+" is verified. Start the new version? Your existing files and history stay intact.",
                     "Luciole "+p[1]+" est vérifiée. Lancer la nouvelle version ? Vos fichiers et votre historique sont conservés.");
+                if(accepted==DialogResult.Yes)UI(()=>SavePreferences());
                 input.WriteLine(accepted==DialogResult.Yes?"yes":"no");input.Flush();
             }
         });
@@ -337,10 +482,10 @@ internal sealed class LauncherWindow : Form
     private async void BeginChecks()
     {
         if(busy)return;
-        busy=true;ready=false;action.Enabled=false;close.Enabled=false;
-        update.Set(T("Waiting","En attente"),0);
-        setup.Set(T("Waiting","En attente"),0);
-        action.Text=T("Checking…","Vérification…");summary.Text=T("Preparing your application","Préparation de votre application");
+        started=true;SavePreferences();busy=true;ready=false;action.Enabled=false;close.Enabled=false;
+        Set(update,"Waiting","En attente",0);
+        Set(setup,"Waiting","En attente",0);
+        action.Text=T("Checking…","Vérification…");Summary("Preparing your application","Préparation de votre application");
         try
         {
             await Task.Run(()=>{
@@ -355,12 +500,12 @@ internal sealed class LauncherWindow : Form
                 if(!handoff)ready=CheckSetup();
             });
             if(handoff){Close();return;}
-            summary.Text=ready?T("Luciole is ready","Luciole est prête"):T("Some components need attention","Des composants nécessitent votre attention");
-            hint.Text=ready?T("Your settings and history are preserved.","Vos réglages et votre historique sont conservés."):T("Finish installation or retry the checks.","Terminez l'installation ou relancez les vérifications.");
+            if(ready)Summary("Luciole is ready","Luciole est prête");else Summary("Some components need attention","Des composants nécessitent votre attention");
+            if(ready)Hint("Your settings and history are preserved.","Vos réglages et votre historique sont conservés.");else Hint("Finish installation or retry the checks.","Terminez l’installation ou relancez les vérifications.");
         }
         catch(Exception ex)
         {
-            summary.Text=T("Preparation failed","Échec de la préparation");
+            Summary("Preparation failed","Échec de la préparation");
             hint.Text=ex.Message;
         }
         finally
@@ -371,7 +516,7 @@ internal sealed class LauncherWindow : Form
     }
     private void StartLuciole()
     {
-        try {Launcher.Run(app,"Luciole.cmd",false);Close();}
+        try {SavePreferences();Launcher.Run(app,"Luciole.cmd",false);Close();}
         catch(Exception ex){hint.Text=ex.Message;}
     }
 }

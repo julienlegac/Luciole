@@ -19,7 +19,7 @@ def build_launcher(output: Path, root: Path = ROOT):
     if not compiler.is_file():
         raise SystemExit("Windows .NET Framework C# compiler required to build the launcher.")
     subprocess.run([str(compiler),"/nologo","/target:winexe","/platform:x64",
-                    "/reference:System.Windows.Forms.dll","/reference:System.Drawing.dll",f"/win32icon:{root/'collector'/'Luciole-blue.ico'}",
+                    "/reference:System.Windows.Forms.dll","/reference:System.Drawing.dll","/reference:System.Web.Extensions.dll",f"/win32icon:{root/'collector'/'Luciole-blue.ico'}",
                     f"/out:{output}",str(root/"scripts"/"Launcher.cs")],check=True)
     if not output.read_bytes().startswith(b"MZ"):
         raise ValueError("Invalid launcher executable")

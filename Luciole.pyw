@@ -1612,6 +1612,7 @@ class Overlay:
     BG="#13141a"; CARD="#202127"; MUTED="#a7a29a"; TEXT="#f2ebdd"
     GOLD="#c7aa72"; LINE="#49433a"; WARM="#e8d8ba"; OWN_BG="#393024"; OWN_BORDER="#e5be73"
     SETTINGS=Path(os.environ.get("LOCALAPPDATA",os.environ["APPDATA"]))/"DottyRaidMeterDirect.settings.json"
+    from engine import launcher_preferences as LAUNCHER_PREFS
     def __init__(self,reader,preview=False,smoke=False):
         self.reader=reader;self.preview=preview;self.smoke=smoke;self.mode=0;self.enabled=True
         self.minimized=False;self.maximized=False;self.normal_layout=None;self.window_boxes=[];self.wait_sprite_origin=(8,28)
@@ -1669,6 +1670,8 @@ class Overlay:
                         else:loaded[action]=default
                     if len(set(loaded.values()))==len(DEFAULT_KEYS):self.bindings=loaded
             except (OSError,ValueError,TypeError,KeyError):pass
+            self.language,self.farm_world=self.LAUNCHER_PREFS.read_preferences(
+                self.LAUNCHER_PREFS.preferences_path(self.SETTINGS),self.language,self.farm_world,LANGUAGES)
         set_luciole_app_id()
         self.root=tk.Tk();self.root.title("Luciole (FFXIV Meter)");self.root.configure(bg=self.BG)
         self.window_icons={};self.icon_target=None
@@ -1713,6 +1716,10 @@ class Overlay:
         self.draw()
         self.root.after(200,self.tick)
         if smoke:self.root.after(800,self.root.destroy)
+    def save_launcher_preferences(self,change):
+        if self.preview or self.smoke:return
+        self.LAUNCHER_PREFS.save_preferences(self.LAUNCHER_PREFS.preferences_path(self.SETTINGS),
+            self.language,self.farm_world,LANGUAGES,change=change)
     def save(self):
         if self.preview or self.smoke:return
         nw,nh,no=self.normal_layout if self.maximized and self.normal_layout else (self.W,self.H,self.offset)
@@ -1934,7 +1941,7 @@ class Overlay:
         tk.Label(win,textvariable=hover,bg=self.BG,fg="#e8d8ba",font=("Segoe UI",11,"bold")).pack(pady=5)
         tk.Label(win,text=self.t("game_data_note"),bg=self.BG,fg=self.MUTED,wraplength=510).pack(padx=10,pady=(0,8))
         def pick(lang):
-            self.language=lang;self.settings_notice="";self.cache_notice="";self.save();win.destroy();self.draw()
+            self.language=lang;self.settings_notice="";self.cache_notice="";self.save_launcher_preferences("language");self.save();win.destroy();self.draw()
         buttons=[]
         for lang,label in LANGUAGES.items():
             img=self.flag_icon(lang)
@@ -2602,8 +2609,8 @@ class Overlay:
                 names={n.casefold():n for n in names_of(dc.get())}
                 if value.casefold() not in names:return
                 value=names[value.casefold()]
-            elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 '\\-]{0,40}",value):return
-            self.farm_world=value;self.farm_compare=None;self.farm_scroll=0;self.save();win.destroy();self.draw()
+            elif not value or not self.LAUNCHER_PREFS.valid_world(value):return
+            self.farm_world=value;self.farm_compare=None;self.farm_scroll=0;self.save_launcher_preferences("farm_world");self.save();win.destroy();self.draw()
         dc.bind("<<ComboboxSelected>>",dc_change)
         ttk.Button(win,text=self.t("confirm"),command=confirm).pack(pady=9)
         choice.bind("<Return>",lambda _e:confirm());refresh();choice.focus_set()

@@ -7,8 +7,6 @@ import hashlib
 import json
 from pathlib import Path
 import sys
-import os
-import subprocess
 import urllib.request
 
 from build_catalogs import DATA_REF, build, build_duties, build_recipes, build_gatherables
@@ -57,37 +55,10 @@ def download_dll(path: Path = DLL) -> None:
     temp.write_bytes(data)
     temp.replace(path)
 
-def create_shortcut(root: Path = ROOT) -> Path:
-    """Create on the user's own Windows installation, never bundle a path from another PC."""
-    root=root.resolve()
-    target=root/"Luciole.cmd";icon=root/"collector"/"Luciole-blue.ico"
-    if not target.is_file() or not icon.is_file():
-        raise FileNotFoundError("Luciole launcher or icon missing")
-    env=dict(os.environ,LUCIOLE_SHORTCUT_ROOT=str(root))
-    command=(
-        "$ErrorActionPreference='Stop'; "
-        "$root=$env:LUCIOLE_SHORTCUT_ROOT; "
-        "$shell=New-Object -ComObject WScript.Shell; "
-        "$link=$shell.CreateShortcut((Join-Path $root 'Luciole.lnk')); "
-        "$link.TargetPath=(Join-Path $root 'Luciole.cmd'); "
-        "$link.WorkingDirectory=$root; "
-        "$link.IconLocation=(Join-Path $root 'collector/Luciole-blue.ico')+',0'; "
-        "$link.Description='Luciole - FFXIV Meter'; "
-        "$link.Arguments=''; $link.Save()"
-    )
-    subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",command],
-                   env=env,check=True)
-    return root/"Luciole.lnk"
-
-
 def main() -> int:
     if "--shortcut" in sys.argv:
-        try:
-            print("Created:",create_shortcut())
-            return 0
-        except (OSError,subprocess.CalledProcessError) as error:
-            print("Shortcut creation failed:",error)
-            return 1
+        print("Open Luciole.exe directly / Ouvrez directement Luciole.exe.")
+        return 0
     if "--check" in sys.argv:
         return 0 if valid_dll() and valid_catalogs() and (COLLECTOR / "Deucalion.exe").is_file() else 1
     print(f"LUCIOLE {(ROOT / 'VERSION').read_text().strip()} - One-time setup / Configuration initiale")
@@ -131,13 +102,8 @@ def main() -> int:
         print("Setup failed / Echec :", error)
         return 1
     print()
-    try:
-        create_shortcut()
-        print("Setup complete. Open the Luciole shortcut (with its logo) after installing the .NET 8 runtime.")
-        print("Configuration terminee. Ouvre le raccourci Luciole (avec son logo) apres avoir installe le runtime .NET 8.")
-    except (OSError,subprocess.CalledProcessError) as error:
-        print("Shortcut creation unavailable / Raccourci indisponible:",error)
-        print("Fallback / Alternative : Luciole.cmd")
+    print("Setup complete. Open Luciole.exe to launch Luciole.")
+    print("Configuration terminee. Ouvrez Luciole.exe pour lancer Luciole.")
     return 0
 
 if __name__ == "__main__":
