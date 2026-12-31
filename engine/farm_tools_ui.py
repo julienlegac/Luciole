@@ -10,6 +10,8 @@ from engine.recipes import Catalog, ResourceCatalog
 # Localized base strings; other UI languages fall back to English as usual.
 FARM_TOOLS_I18N={}
 def _lang(key,fr,en,de,ja):FARM_TOOLS_I18N["tool_"+key]=(fr,en,de,ja)
+_lang("home","Suivi","Tracker","Verlauf","記録")
+_lang("choose_recipe","Choisir une recette","Choose a recipe","Rezept auswählen","レシピ選択")
 _lang("opportunities","Opportunités","Opportunities","Chancen","商機")
 _lang("planner","Planifier","Plan craft","Planen","製作計画")
 _lang("craftcoach","Coach artisanat","Craft coach","Handwerkscoach","製作コーチ")
@@ -93,6 +95,7 @@ class FarmToolsUI:
     def init_farm_tools(self):
         self.farm_tool=None
         self.farm_tool_from_op=False
+        self.farm_recipe_purpose=None
         self.tool_fields={}
         self.tool_values={}
         self.tool_editing=False
@@ -164,6 +167,31 @@ class FarmToolsUI:
                 entry.place_forget()
     def stop_opportunities(self):
         if self.opp_scanner is not None:self.opp_scanner.cancel()
+    def reset_farm_navigation(self):
+        """Return to the ledger without changing tracked items or favorites."""
+        if self.farm_tool=="opportunities":self.stop_opportunities()
+        self.farm_tool=None;self.farm_tool_from_op=False;self.farm_recipe_purpose=None
+        self.recipe_open=False;self.recipe_id=None;self.recipe_job=None
+        self.farm_compare=None;self.farm_ingredient_back=None;self.farm_scroll=0
+        self.craft_coach_token=None
+        self.hide_tool_fields()
+
+    def open_farm_destination(self,destination):
+        self.reset_farm_navigation()
+        if destination=="home":return
+        if destination=="opportunities":
+            self.handle_farm_tool_action("tool_op_open",None)
+            return
+        if destination not in ("catalog","planner","craftcoach"):return
+        if self.recipe_catalog is None:self.recipe_catalog=Catalog()
+        self.recipe_open=True;self.recipe_category="craft";self.recipe_query=""
+        self.recipe_favorites_only=False;self.recipe_high_only=False
+        self.recipe_expanded.clear();self.recipe_auto_groups=set();self.recipe_group_query=None
+        self.farm_recipe_purpose=destination if destination in ("planner","craftcoach") else None
+        # Direct tools select the confirmed active artisan when possible.
+        if self.farm_recipe_purpose and getattr(self.reader,"job_confirmed",False) and self.farm_job in range(8,16):
+            self.recipe_job=self.farm_job
+
     def current_tool_recipe(self):
         return self.recipe_catalog.recipes.get(self.recipe_id) if self.recipe_catalog and self.recipe_id is not None else None
     def open_recipe_tool(self,kind):
@@ -211,6 +239,7 @@ class FarmToolsUI:
         if action=="tool_op_open":
             if self.recipe_catalog is None:self.recipe_catalog=Catalog()
             if self.resource_catalog is None:self.resource_catalog=ResourceCatalog()
+            self.farm_recipe_purpose=None;self.farm_tool_from_op=False
             self.recipe_open=True;self.farm_tool="opportunities";self.recipe_id=None;self.farm_scroll=0
             if self.farm_job in JOBS:
                 self.opp_job=self.farm_job
@@ -218,8 +247,12 @@ class FarmToolsUI:
                 if getattr(self.reader.avatar,"level",None):self.tool_set("opp_level",self.reader.avatar.level)
         elif action=="tool_open_recipe":self.open_recipe_tool(value)
         elif action=="tool_back":
-            if self.farm_tool=="opportunities":self.stop_opportunities()
-            self.farm_tool=None;self.farm_scroll=0;self.hide_tool_fields()
+            if self.farm_tool=="opportunities":
+                self.reset_farm_navigation()
+            else:
+                self.farm_tool=None;self.farm_scroll=0;self.hide_tool_fields()
+                if self.farm_recipe_purpose:self.recipe_id=None
+                self.craft_coach_token=None
         elif action=="tool_opp_select":
             if value not in JOBS or value==self.opp_job:return True
             if self.opp_progress and not self.opp_progress.done:self.stop_opportunities()

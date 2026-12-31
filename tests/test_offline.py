@@ -23,7 +23,7 @@ class OfflineTests(unittest.TestCase):
         from types import SimpleNamespace
         o=object.__new__(APP["Overlay"])
         o.canvas=Mock();o.W=400;o.H=330;o.language="en"
-        o.recipe_job=9;o.recipe_id=None;o.recipe_query="";o.recipe_favorites_only=False
+        o.recipe_job=9;o.recipe_id=None;o.recipe_query="";o.recipe_favorites_only=False;o.farm_recipe_purpose=None
         o.recipe_high_only=False;o.recipe_expanded={41};o.recipe_auto_groups={41}
         o.farm_world="Moogle";o.recipe_group_query=("",False,False,"Moogle",9)
         o.farm_scroll=0;o.recipe_favorites=set();o.farm_boxes=[];o.farm_name_boxes=[]

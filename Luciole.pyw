@@ -3013,10 +3013,8 @@ class Overlay(FarmToolsUI, LevelingUI):
         self.finish_recipe_search()
     def farm_action(self,action,value):
         if action.startswith("tool_") and self.handle_farm_tool_action(action,value):return
-        if action=="recipes":
-            self.farm_tool=None;self.farm_tool_from_op=False
-            self.recipe_open=True;self.recipe_category="craft";self.recipe_favorites_only=False;self.recipe_high_only=False;self.recipe_auto_groups=set();self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_compare=None;self.farm_scroll=0
-            if self.recipe_catalog is None:self.recipe_catalog=RecipeCatalog()
+        if action in ("farm_nav","farm_home","recipes"):
+            self.open_farm_destination("catalog" if action=="recipes" else "home" if action=="farm_home" else value)
         elif action=="recipe_category":
             self.recipe_category=value;self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_scroll=0
             if value=="gather" and self.resource_catalog is None:self.resource_catalog=ResourceCatalog()
@@ -3027,7 +3025,10 @@ class Overlay(FarmToolsUI, LevelingUI):
         elif action=="recipe_favorites_only":self.recipe_favorites_only=not self.recipe_favorites_only;self.recipe_group_query=None;self.farm_scroll=0
         elif action=="recipe_high_only":self.recipe_high_only=not self.recipe_high_only;self.recipe_group_query=None;self.farm_scroll=0
         elif action=="recipe_job":self.recipe_job=value;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_scroll=0
-        elif action=="recipe_detail":self.recipe_id=value;self.recipe_quality="NQ";self.farm_scroll=0;self.farm_chart_visible=True;self.farm_chart_world=None
+        elif action=="recipe_detail":
+            self.recipe_id=value;self.recipe_quality="NQ";self.farm_scroll=0
+            self.farm_chart_visible=True;self.farm_chart_world=None
+            if self.farm_recipe_purpose:self.open_recipe_tool(self.farm_recipe_purpose)
         elif action=="recipe_clear":
             self.recipe_query="";self.farm_scroll=0;self.recipe_expanded.clear();self.recipe_group_query=None
             if self.recipe_search_timer is not None:self.root.after_cancel(self.recipe_search_timer);self.recipe_search_timer=None
@@ -3040,7 +3041,7 @@ class Overlay(FarmToolsUI, LevelingUI):
                 self.farm_tool_from_op=False;self.farm_tool="opportunities";self.recipe_id=None
             elif self.recipe_id is not None:self.recipe_id=None
             elif self.recipe_job is not None:self.recipe_job=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None
-            else:self.recipe_open=False
+            else:self.reset_farm_navigation()
             self.farm_scroll=0
         elif action=="world":self.choose_farm_world()
         elif action=="reset":
@@ -3067,21 +3068,24 @@ class Overlay(FarmToolsUI, LevelingUI):
     @staticmethod
     def farm_num(n):
         return f"{n:,.0f}".replace(","," ")
+    def farm_home_offset(self):
+        return 36 if self.W>=520 else 67
     def draw_farm_avatar(self,now):
         c=self.canvas;c.delete("farm_avatar")
         if not self.show_avatar or self.farm_compare or self.recipe_open or self.farm_job not in GATHER.JOB_CODES:return
+        offset=self.farm_home_offset()
         elapsed=now-self.farm_anim_start
         pose=farm_pose(elapsed,now)
         art=avatar_sprite(c,JOBS[self.farm_job],self.avatar_gender,32,pose)
         if art:
-            c.create_image(28,114,image=art,tags=("farm_avatar",))
+            c.create_image(28,114+offset,image=art,tags=("farm_avatar",))
             if 0<=elapsed<.9:
-                c.create_line(37,100,37,106,fill=self.GOLD,width=2,tags=("farm_avatar",))
-                c.create_line(34,103,40,103,fill=self.GOLD,width=2,tags=("farm_avatar",))
+                c.create_line(37,100+offset,37,106+offset,fill=self.GOLD,width=2,tags=("farm_avatar",))
+                c.create_line(34,103+offset,40,103+offset,fill=self.GOLD,width=2,tags=("farm_avatar",))
         else:
             pixels=pixel_sprite(JOBS[self.farm_job]);dy=int(now*2)%2
             for (x,y),color in pixels.items():
-                c.create_rectangle(12+x,98+y-dy,13+x,99+y-dy,fill=color,outline="",tags=("farm_avatar",))
+                c.create_rectangle(12+x,98+y-dy+offset,13+x,99+y-dy+offset,fill=color,outline="",tags=("farm_avatar",))
     def draw_farm_tooltip(self):
         c=self.canvas;c.delete("farm_tooltip")
         if self.waiting_token or self.settings_open or self.history_open or self.mode!=6 or not self.farm_hover_pos:return
@@ -3174,13 +3178,17 @@ class Overlay(FarmToolsUI, LevelingUI):
             # Navigation tabs: shared baseline and active gold underline, not
             # the bordered action-button style used by the world/job controls.
             c.create_line(12,118,w-12,118,fill=self.LINE)
-            for target,token,x1,x2 in (("craft","recipe_catalog",12,12+(w-24)/3),("gather","recipe_resources",12+(w-24)/3,12+2*(w-24)/3),("opp","tool_opportunities",12+2*(w-24)/3,w-12)):
-                active=self.recipe_category==target
-                if active:
-                    self.surface(x1+2,95,x2-2,118,self.SELECTED,radius=5)
-                    c.create_line(x1+4,118,x2-4,118,fill=self.GOLD,width=2)
-                self.text((x1+x2)/2,106,self.fit(self.t(token).upper(),x2-x1-10,10,active),self.WARM if active else self.MUTED,10,active,"center")
-                self.farm_boxes.append(("tool_op_open" if target=="opp" else "recipe_category",target,x1,94,x2,118))
+            if self.farm_recipe_purpose:
+                title=self.tool_t(self.farm_recipe_purpose)+" | "+self.tool_t("choose_recipe")
+                self.text(12,107,self.fit(title,w-24,10,True),self.WARM,10,True)
+            else:
+                for target,token,x1,x2 in (("craft","recipe_catalog",12,w/2),("gather","recipe_resources",w/2,w-12)):
+                    active=self.recipe_category==target
+                    if active:
+                        self.surface(x1+2,95,x2-2,118,self.SELECTED,radius=5)
+                        c.create_line(x1+4,118,x2-4,118,fill=self.GOLD,width=2)
+                    self.text((x1+x2)/2,106,self.fit(self.t(token).upper(),x2-x1-10,10,active),self.WARM if active else self.MUTED,10,active,"center")
+                    self.farm_boxes.append(("recipe_category",target,x1,94,x2,118))
             for i,job in enumerate(range(16,19) if self.recipe_category=="gather" else range(8,16)):
                 x=12+i%2*(width+8);y=125+i//2*24
                 label=GATHER.JOB_CODES[job]+" | "+self.t("recipe_job_"+str(job))
@@ -3206,14 +3214,15 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.text(12,107,self.fit(self.t("recipe_search"),73,8,True),self.WARM,8,True)
             self.surface(89,96,w-41,118,self.CARD,outline=self.LINE,radius=5)
             self.render_recipe_search();button(w-37,96,w-12,"x","recipe_clear")
-            summary=job_label+" | "+self.t(count_token,n=len(rows))
+            summary=(self.tool_t(self.farm_recipe_purpose)+" | " if self.farm_recipe_purpose else "")+job_label+" | "+self.t(count_token,n=len(rows))
             if progress is not None:
                 checked,total,failed,found=progress
                 summary=self.t("recipe_demand_progress",done=checked,total=total,n=found) if self.farm_world else self.t("farm_pick_world")
                 self.farm_name_boxes.append((summary+(" | "+self.t("recipe_demand_failed",n=failed) if failed else ""),12,120,w-166,142))
             analyzing=progress is not None and bool(self.farm_world) and progress[0]+progress[2]<progress[1] and bool(self.market.demand_pending or self.market.screen_pending)
             if analyzing:self.draw_loader(18,131)
-            self.text(30 if analyzing else 12,131,self.fit(summary,w-(192 if analyzing else 174),8,True),self.WARM,8,True)
+            reserved=96 if self.farm_recipe_purpose else 192 if analyzing else 174
+            self.text(30 if analyzing else 12,131,self.fit(summary,w-reserved,8,True),self.WARM,8,True)
             button(w-164,120,w-90,("✓ " if self.recipe_high_only else "")+self.t("recipe_demand_filter"),"recipe_high_only")
             button(w-88,120,w-12,("★ " if self.recipe_favorites_only else "☆ ")+self.t("recipe_favorites"),"recipe_favorites_only")
             top=145;step=self.row_step(32);cap=max(1,(h-31-top)//step)
@@ -3231,19 +3240,22 @@ class Overlay(FarmToolsUI, LevelingUI):
                 x=31
                 if self.image_icon("item",r.result,36,y+14+self.row_pad(),22):x=52
                 label=catalog.name(r.result,lang);fav=r.id in self.recipe_favorites
-                demand=None if r.result in catalog.untradeable else self.market.demand(self.farm_world,r.result)
-                self.text(x,y+9+self.row_pad(),self.fit(label,w-x-111,9,True),self.TEXT,9,True)
+                picker=bool(self.farm_recipe_purpose)
+                demand=None if picker or r.result in catalog.untradeable else self.market.demand(self.farm_world,r.result)
+                label_width=w-x-(48 if picker else 111)
+                self.text(x,y+9+self.row_pad(),self.fit(label,label_width,9,True),self.TEXT,9,True)
                 detail=self.t("recipe_level",n=r.level)
-                # Fetch only visible rows; the shared market cache deduplicates quotes.
-                q=None if r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
-                price=self.farm_num(q.mean)+" Gils/u" if q and q.mean is not None else self.t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
-                if self.recipe_category=="craft" and r.hq and q and q.mean is not None:price="NQ "+price
-                detail+=" | "+price
-                self.text(x,y+23+self.row_pad(),self.fit(detail,w-x-111,8),self.MUTED,8)
+                if not picker:
+                    # Fetch only visible rows; the shared market cache deduplicates quotes.
+                    q=None if r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
+                    price=self.farm_num(q.mean)+" Gils/u" if q and q.mean is not None else self.t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
+                    if self.recipe_category=="craft" and r.hq and q and q.mean is not None:price="NQ "+price
+                    detail+=" | "+price
+                self.text(x,y+23+self.row_pad(),self.fit(detail,label_width,8),self.MUTED,8)
                 if demand and demand.high:
                     self.surface(w-106,y+7+self.row_pad(),w-42,y+25+self.row_pad(),"#243b32",radius=5)
                     self.text(w-74,y+16+self.row_pad(),self.fit(self.t("recipe_demand_high"),60,7,True),"#73ddae",7,True,"center")
-                elif demand is None and (self.farm_world,r.result) in self.market.demand_pending:self.draw_loader(w-64,y+16+self.row_pad())
+                elif not picker and demand is None and (self.farm_world,r.result) in self.market.demand_pending:self.draw_loader(w-64,y+16+self.row_pad())
                 self.surface(w-37,y+4+self.row_pad(),w-14,y+28+self.row_pad(),self.SELECTED if fav else self.PANEL,radius=5)
                 self.text(w-25.5,y+16+self.row_pad(),"★" if fav else "☆",self.GOLD if fav else self.MUTED,13,True,"center")
                 self.farm_boxes.append(("recipe_favorite",r.id,w-37,y+3+self.row_pad(),w-12,y+29+self.row_pad()))
@@ -3344,12 +3356,12 @@ class Overlay(FarmToolsUI, LevelingUI):
     def draw_farm(self,compact):
         c=self.canvas;w=self.W;h=self.H-self.footer_extra();self.farm_boxes=[];self.farm_name_boxes=[]
         def button(x1,y,x2,label,action,value=None):
-            extra=(12 if action=="tool_open_recipe" else 4 if y==70 or y>=200 else 0) if self.desktop_type_boost() else 0
+            extra=(6 if action=="farm_nav" else 12 if action=="tool_open_recipe" else 4 if y==70 or y>=200 else 0) if self.desktop_type_boost() else 0
             bh=22+extra;cy=y+bh/2
             if action in ("recipe_back","tool_back","back"):
                 self.draw_back_button(x1,y,x2,y+bh);self.farm_boxes.append((action,value,x1,y,x2,y+bh));return
             selected=(action=="recipe_high_only" and self.recipe_high_only) or (action=="recipe_favorites_only" and self.recipe_favorites_only)
-            prominent=action=="recipes" or selected
+            prominent=action in ("recipes","farm_nav","farm_home") or selected
             self.surface(x1,y,x2,y+bh,self.SELECTED if prominent else self.CARD,outline=self.LINE if action=="world" else "",radius=5)
             if action=="recipe_job" and value in GATHER.JOB_CODES and x2-x1>90:
                 self.job_badge(GATHER.JOB_CODES[value],x1+4,y+2,self.GOLD,18)
@@ -3360,7 +3372,9 @@ class Overlay(FarmToolsUI, LevelingUI):
         wid=self.market.worlds.get(self.farm_world)
         dc=next((n for n,ids in self.market.centers.items() if wid is not None and wid in ids),"")
         world=self.farm_world+(" · "+dc if dc else "") if self.farm_world else self.t("farm_pick_world")
-        button(12,70,max(90,w*.55) if self.farm_compare or self.recipe_open else w*.44,self.t("farm_world")+" : "+world,"world")
+        nested=self.farm_compare or self.recipe_open
+        button(12,70,w*.40 if nested else w*.55,self.t("farm_world")+" : "+world,"world")
+        if nested:button(w*.42,70,w*.56,self.tool_t("home"),"farm_home")
         if self.recipe_open:
             if getattr(self,"farm_tool",None):self.draw_farm_tool(button,compact);return
             self.draw_recipes(button);return
@@ -3405,10 +3419,15 @@ class Overlay(FarmToolsUI, LevelingUI):
             if not worlds:self.text(12,row_top+8,self.t("farm_pick_world"),self.MUTED,9)
             self.draw_scrollbar("farm_scroll",w-9,row_top,h-31,len(quotes),cap)
             return
-        button(w*.46,70,w*.70,self.t("recipe_library"),"recipes")
-        button(w*.72,70,w-12,self.t("farm_confirm_reset") if time.monotonic()<self.farm_reset_until else self.t("farm_reset"),"reset")
+        button(w*.58,70,w-12,self.t("farm_confirm_reset") if time.monotonic()<self.farm_reset_until else self.t("farm_reset"),"reset")
+        columns=4 if w>=520 else 2
+        cell=(w-24-(columns-1)*6)/columns
+        for i,(destination,label) in enumerate((("catalog",self.t("recipe_library")),("opportunities",self.tool_t("opportunities")),("planner",self.tool_t("planner")),("craftcoach",self.tool_t("craftcoach")))):
+            x=12+(i%columns)*(cell+6);y=97+(i//columns)*31
+            button(x,y,x+cell,label,"farm_nav",destination)
+        offset=self.farm_home_offset()
         if self.waiting_token:
-            self.draw_wait(top=96);return
+            self.draw_wait(top=96+offset);return
         job=JOBS.get(self.farm_job,"?") if self.farm_job in GATHER.JOB_CODES else "-"
         if job!="-" and not self.reader.job_confirmed:job+="?"
         rows=self.farm.resource_rows()
@@ -3419,27 +3438,27 @@ class Overlay(FarmToolsUI, LevelingUI):
         total=sum(row.quantity*q.mean for row,q in priced if q and q.mean is not None)
         unpriced=sum(1 for row,q in priced if not q or q.mean is None)
         label_x=52 if self.show_avatar and self.farm_job in GATHER.JOB_CODES else 12
-        self.surface(12,97,w-12,143,self.PANEL,radius=7)
+        self.surface(12,97+offset,w-12,143+offset,self.PANEL,radius=7)
         suffix=f" (+{unpriced} ?)" if unpriced else ""
         unit_label=self.farm_num(sum(row.quantity for row in rows))+" "+self.t("farm_units")
         split=label_x+(w-label_x-20)*.42
-        self.text(label_x,107,self.fit(self.t("farm_job",job=job),split-label_x-6,8,True),self.MUTED,8,True)
-        self.text(label_x,125,self.fit(unit_label,split-label_x-6,10,True),self.TEXT,10,True)
-        self.text(split+4,107,self.fit(self.t("farm_value"),w-split-20,8,True),self.MUTED,8,True)
+        self.text(label_x,107+offset,self.fit(self.t("farm_job",job=job),split-label_x-6,8,True),self.MUTED,8,True)
+        self.text(label_x,125+offset,self.fit(unit_label,split-label_x-6,10,True),self.TEXT,10,True)
+        self.text(split+4,107+offset,self.fit(self.t("farm_value"),w-split-20,8,True),self.MUTED,8,True)
         amount=self.farm_num(total)+" Gils"+suffix
         amount_size=12
         while amount_size>7 and self.font(amount_size,True).measure(amount)>w-split-20:amount_size-=1
-        self.text(split+4,125,self.fit(amount,w-split-20,amount_size,True),self.GOLD,amount_size,True)
-        self.farm_name_boxes.append((amount,split+4,97,w-12,143))
+        self.text(split+4,125+offset,self.fit(amount,w-split-20,amount_size,True),self.GOLD,amount_size,True)
+        self.farm_name_boxes.append((amount,split+4,97+offset,w-12,143+offset))
         when=dt.datetime.fromtimestamp(self.farm.last_write).strftime("%H:%M:%S") if self.farm.last_write else "-"
         if self.farm.last_direct:
             direct=dt.datetime.fromtimestamp(self.farm.last_direct/1000).strftime("%H:%M:%S")
             label=self.t("farm_direct",when=direct)
         else:label=self.t("farm_native_deferred")
         dense=h<320
-        if not dense:self.text(12,151,self.fit(label,w-24,8),self.MUTED,8)
+        if not dense:self.text(12,151+offset,self.fit(label,w-24,8),self.MUTED,8)
         self.draw_farm_avatar(time.time())
-        row_top=167 if dense else 184
+        row_top=(167 if dense else 184)+offset
         cols=(.46,.16,.10,.13,.15) if w<500 else (.43,.19,.11,.12,.15);names=(self.t("farm_resource"),self.t("farm_trade"),self.t("farm_qty"),"Gils/u",self.t("farm_total"))
         self.surface(12,row_top-23,w-12,row_top-1,self.CARD,radius=5)
         columns=[];x=12
@@ -3601,7 +3620,7 @@ class Overlay(FarmToolsUI, LevelingUI):
         return (self.mode,self.history_open,self.settings_open,self.detail_key,
                 self.history_id,self.history_actor,self.coach_open,self.coach_choose,
                 self.farm_compare,self.recipe_open,self.recipe_category,self.recipe_job,
-                self.recipe_id,getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
+                self.recipe_id,getattr(self,"farm_recipe_purpose",None),getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
                 getattr(self,"lv_category",None))
 
     def draw(self):
