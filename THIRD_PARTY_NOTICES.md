@@ -11,6 +11,7 @@ Luciole's original code is provided under GPL-3.0, with the original copyright n
 | Universalis | Public market data API | [Documentation](https://docs.universalis.app/) |
 | XIVAPI v2 | Public localized item names API | [Documentation](https://v2.xivapi.com/docs/welcome/) |
 | XIVAPI FFXIV Datamining | Source CSVs for locally generated game catalogs | [Repository](https://github.com/xivapi/ffxiv-datamining); no general redistribution license is stated in the repository. Generated tables are excluded from Git and explicitly generated on the local machine. |
+| Lucide Icons 0.468.0 / Feather | Navigation pictograms (swords, pickaxe, arrow-up) | [Pinned upstream](https://github.com/lucide-icons/lucide/tree/0.468.0); [ISC notice](engine/nav_icons/LUCIDE-LICENSE.txt), [Feather MIT notice](engine/nav_icons/FEATHER-LICENSE.txt). Unmodified source SVGs bundled locally. |
 | Flagpedia / Flagcdn | Country flags | Public-domain flag images according to [Flagpedia](https://flagpedia.net/about); [source](https://flagcdn.com/) |
 | Google Translate | Assisted generic UI translations at development time | [Google Translate](https://translate.google.com/); local language files only, no runtime use |
 

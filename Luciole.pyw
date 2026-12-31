@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string, base64, math
 from engine.icons import IconCache
+from engine.nav_icons import draw_icon as draw_navigation_icon
 from engine.game_version import running_client, version_matches
 from engine.coach import analyse as analyse_coach
 from engine.farm_tools_ui import FarmToolsUI, FARM_TOOLS_I18N
@@ -3575,29 +3576,7 @@ class Overlay(FarmToolsUI, LevelingUI):
         if job in range(8,19):return self.t("recipe_job_"+str(job))
         return JOBS.get(job,str(job))
     def draw_tab_icon(self,target,x,y,size,color):
-        # Small vector pictograms, independent of OS emoji/fonts.
-        c=self.canvas;unit=size/16
-        def line(*points,weight=1.5):
-            coords=[v for px,py in zip(points[::2],points[1::2]) for v in (x+px*unit,y+py*unit)]
-            c.create_line(*coords,fill=color,width=max(1,weight*unit),capstyle="round",joinstyle="round")
-        if target=="combat":
-            for direction in (-1,1):
-                line(direction*-5,-6,direction*5,4,weight=2)
-                line(direction*1,5,direction*6,0)
-                line(direction*5,4,direction*7,6,weight=2)
-        elif target=="farm":
-            # A curved, pointed pick head over a diagonal handle, not a
-            # hammer or an ambiguous zigzag at small overlay sizes.
-            line(-5.5,6.5,2,-4,weight=2.6)
-            head=(-7,-2.5,-4.5,-6.5,-1,-7,2,-6.2,5,-4.1,7,-.5,
-                  7,2,4.7,-1.7,1.3,-4,-1.3,-4.6,-4.3,-4.2)
-            c.create_polygon(*[v for px,py in zip(head[::2],head[1::2])
-                                for v in (x+px*unit,y+py*unit)],fill=color,outline="")
-        else:
-            # One strong upward arrow reads at 14 px without a chart's
-            # tiny bends or a baseline competing for attention.
-            line(0,6,0,-4,weight=2.5)
-            line(-5,-1,0,-6,5,-1,weight=2.5)
+        draw_navigation_icon(self.canvas,target,x,y,size,color)
     def draw_main_tabs(self):
         c=self.canvas;w=self.W;self.main_tab_boxes=[]
         self.surface(12,38,w-12,65,self.PANEL,radius=7)
@@ -3609,7 +3588,7 @@ class Overlay(FarmToolsUI, LevelingUI):
                 self.surface(x1+2,39,x2-2,64,self.SELECTED,radius=6)
                 c.create_line(x1+12,61,x2-12,61,fill=self.GOLD,width=2,capstyle="round")
             label=self.t("tab_"+target)
-            size=9;icon=14 if w<390 else 16 if not self.desktop_type_boost() else 18;gap=5
+            size=9;icon=17 if w<390 else 19 if not self.desktop_type_boost() else 21;gap=4
             available=x2-x1-8-icon-gap
             if self.font(size,True).measure(label)>available and w<390:size=8
             caption=self.fit(label,available,size,True)
