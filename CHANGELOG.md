@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0 - graphical Windows launcher
+
+- Dedicated native Windows launcher as the primary entry point with installed Python and .NET versions, actual download progress, setup status and a Launch Luciole button.
+- Optional official prerequisite installers are downloaded over HTTPS, verified against pinned SHA-256 hashes and opened with normal installation prompts; official sites remain available as fallback.
+- GitHub updater reports downloaded bytes, verification and extraction in the launcher; explicit update consent, previous version and local data retention remain unchanged.
+
 ## 1.5.2 - customizable combat rankings
 
 - Highlight the confirmed local player in combat rankings and saved combat history, independent of sorting and score.

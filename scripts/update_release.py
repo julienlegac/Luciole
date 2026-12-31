@@ -51,7 +51,7 @@ class GithubRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(url, limit):
+def fetch(url, limit, progress=None, expected_size=None):
     if not allowed_url(url):
         raise ValueError("Unexpected update URL")
     request = urllib.request.Request(url, headers={"User-Agent": "Luciole-updater",
@@ -59,7 +59,23 @@ def fetch(url, limit):
     with urllib.request.build_opener(GithubRedirect()).open(request, timeout=8) as response:
         if not allowed_url(response.geturl()):
             raise ValueError("Unexpected download destination")
-        data = response.read(limit + 1)
+        if progress is None:
+            data = response.read(limit + 1)
+        else:
+            chunks = []
+            done = 0
+            total = expected_size if expected_size is not None else -1
+            progress(0, total)
+            while True:
+                chunk = response.read(min(65536, limit + 1 - done))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                done += len(chunk)
+                if done > limit or (total >= 0 and done > total):
+                    raise ValueError("Update exceeds expected size")
+                progress(done, total)
+            data = b"".join(chunks)
     if len(data) > limit:
         raise ValueError("Update exceeds size limit")
     return data
@@ -152,7 +168,9 @@ def validated_archive(path, v, name):
     return True
 
 
-def download_latest(current, cache, get=fetch):
+def download_latest(current, cache, get=fetch, *, status=None, progress=None):
+    status = status or (lambda state: None)
+    status("checking")
     info = release_info(json.loads(get(API, 512000)), current)
     if info is None:
         return None
@@ -167,11 +185,19 @@ def download_latest(current, cache, get=fetch):
     if path.is_file() and path.stat().st_size == zip_asset["size"]:
         try:
             verify_blob(path.read_bytes(), zip_asset)
+            if progress: progress(zip_asset["size"], zip_asset["size"])
+            status("verify")
             validated_archive(path,v,name)
             return v,name,path,sha
         except (ValueError,OSError,zipfile.BadZipFile):
             pass
-    data = get(zip_asset["browser_download_url"], MAX_ZIP)
+    status("download")
+    if get is fetch and progress is not None:
+        data = get(zip_asset["browser_download_url"], MAX_ZIP, progress, zip_asset["size"])
+    else:
+        data = get(zip_asset["browser_download_url"], MAX_ZIP)
+        if progress: progress(len(data), zip_asset["size"])
+    status("verify")
     verify_blob(data, zip_asset)
     # A unique temporary file avoids interfering with another download.
     with tempfile.NamedTemporaryFile(dir=cache,suffix=".partial.zip",delete=False) as handle:
@@ -263,11 +289,17 @@ def remember_selected(cache,root,v,sha,exe):
 
 
 def launch(exe):
-    subprocess.Popen([str(exe),"--skip-update"],cwd=exe.parent)
+    subprocess.Popen([str(exe),"--skip-update"],cwd=exe.parent,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return 10
 
 
 def main():
+    launcher_mode = "--launcher" in sys.argv
+    def status(state):
+        if launcher_mode: print("STATUS|" + state, flush=True)
+    def progress(done, total):
+        if launcher_mode: print(f"PROGRESS|{done}|{total}", flush=True)
     # A developer checkout must not be silently replaced by a public release.
     if (ROOT/".git").exists() or not (ROOT.parent/"Luciole.exe").is_file():
         return 0
@@ -275,36 +307,46 @@ def main():
     cache = Path(os.environ["LOCALAPPDATA"])/"Luciole.updates"
     selected=load_selected(cache,ROOT,current)
     try:
-        update=download_latest(selected[0] if selected else current,cache)
+        update=download_latest(selected[0] if selected else current,cache, status=status, progress=progress if launcher_mode else None)
         if update is not None:
             v,name,path,sha = update
-            import tkinter as tk
-            from tkinter import messagebox
-            window = tk.Tk()
-            window.withdraw()
-            window.attributes("-topmost",True)
-            try:
-                accepted = messagebox.askyesno("Luciole "+v,
-                    f"Luciole {v} has been downloaded and verified. Start the new version now?\n"
-                    "Your history, favorites and settings remain unchanged. The previous version stays available.\n\n"
-                    f"Luciole {v} a été téléchargée et vérifiée. Lancer la nouvelle version ?\n"
-                    "Votre historique, favoris et réglages sont conservés. L'ancienne version reste disponible.",
-                    parent=window)
-                if accepted:
-                    exe = stage_release(path,v,name,cache,sha)
-                    try:
-                        reuse_setup(exe.parent/"App")
-                    except (OSError,ValueError,TypeError):
-                        pass
-                    result=launch(exe)
-                    try:remember_selected(cache,ROOT,v,sha,exe)
-                    except OSError:pass # Already launched; do not launch the older app too.
-                    return result
-            finally:
-                window.destroy()
+            if launcher_mode:
+                print("PROMPT|" + v, flush=True)
+                accepted = sys.stdin.readline().strip() == "yes"
+            else:
+                import tkinter as tk
+                from tkinter import messagebox
+                window = tk.Tk()
+                window.withdraw()
+                window.attributes("-topmost",True)
+                try:
+                    accepted = messagebox.askyesno("Luciole "+v,
+                        f"Luciole {v} has been downloaded and verified. Start the new version now?\n"
+                        "Your history, favorites and settings remain unchanged. The previous version stays available.\n\n"
+                        f"Luciole {v} a été téléchargée et vérifiée. Lancer la nouvelle version ?\n"
+                        "Votre historique, favoris et réglages sont conservés. L'ancienne version reste disponible.",
+                        parent=window)
+                finally:
+                    window.destroy()
+            if accepted:
+                status("stage")
+                exe = stage_release(path,v,name,cache,sha)
+                try:
+                    reuse_setup(exe.parent/"App")
+                except (OSError,ValueError,TypeError):
+                    pass
+                result=launch(exe)
+                try:remember_selected(cache,ROOT,v,sha,exe)
+                except OSError:pass # Already launched; do not launch the older app too.
+                return result
+            status("later")
+        else:
+            status("current")
     except (OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile,RuntimeError) as e:
+        status("offline")
         print("Update unavailable; current version retained:",type(e).__name__,file=sys.stderr)
     if selected:
+        status("selected")
         try:return launch(selected[1])
         except OSError:pass
     return 0

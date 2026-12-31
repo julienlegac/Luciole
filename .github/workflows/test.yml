@@ -19,6 +19,9 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Synthetic tests
         run: python -m unittest discover -s tests -v
+      - name: Build native launcher (no game access)
+        if: matrix.python == '3.13'
+        run: python -c "from pathlib import Path; from scripts.package_release import build_launcher; build_launcher(Path('Luciole.exe').resolve())"
       - name: Build collector (no game access)
         if: matrix.python == '3.13'
         run: dotnet build collector/src/Collector.csproj --configuration Release

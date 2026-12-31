@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import setup_release as setup
 import package_release as package
 import check_python
+import prefer_launcher
 import subprocess
 
 class ReleaseSetupTests(unittest.TestCase):
@@ -30,15 +31,20 @@ class ReleaseSetupTests(unittest.TestCase):
         self.assertEqual(Path(result.stdout.strip()).resolve(),Path(sys.executable).resolve())
 
     def test_prerequisite_installer_opt_in_contract(self):
-        launcher=(Path(__file__).resolve().parents[1]/"scripts"/"Launcher.cs").read_text(encoding="utf-8")
-        self.assertIn("install --id Python.Python.3.15 --exact --source winget --architecture x64 --scope user --installer-type burn --no-upgrade",launcher)
-        self.assertIn("install --id Microsoft.DotNet.Runtime.10 --exact --source winget --architecture x64 --installer-type burn --no-upgrade",launcher)
+        launcher=(Path(__file__).resolve().parents[1]/"scripts"/"Launcher.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("https://www.python.org/ftp/python/3.15.3/python-3.15.3-amd64.exe",launcher)
+        self.assertIn("dotnet-runtime-10.0.16-win-x64.exe",launcher)
+        self.assertIn("FE13FF24929B14629D05DF373260205465162C847E940ECD00AFE7A30B182403",launcher)
+        self.assertIn("259DA996C3C0A53E785602978964F4DED48EDA3E108CEF27B3B0C0D8D74BEFA1",launcher)
         self.assertIn("MessageBoxButtons.YesNoCancel",launcher)
-        self.assertIn("if (choice==DialogResult.Yes)",launcher)
-        self.assertNotIn("--ignore-security-hash",launcher)
-        self.assertNotIn("--accept-package-agreements",launcher)
-        self.assertLess(launcher.index("if (checkOnly) return"),launcher.index("if (!python) OfferInstall"))
-        self.assertIn("python = Run(app,\"Luciole.cmd --python-check\"",launcher)
+        self.assertIn("if(choice==DialogResult.Yes)",launcher)
+        self.assertIn("Installer SHA-256 mismatch",launcher)
+        self.assertIn("request.AllowAutoRedirect=false",launcher)
+        self.assertLess(launcher.index("dep.Download(path"),launcher.index("ProcessStartInfo(path,dep.Args)"))
+        self.assertIn('if (checkOnly) return Run(app, "Luciole.cmd --check", true)',launcher)
+        self.assertEqual(launcher.count('Launcher.Run(app,"Luciole.cmd "+dep.Check,true)'),2)
+        self.assertNotIn("RunAs",launcher)
+        self.assertNotIn("/quiet",launcher)
 
     def test_invalid_catalogs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,6 +71,21 @@ class ReleaseSetupTests(unittest.TestCase):
             self.assertNotIn("RunAs",args[-1])
             self.assertNotIn("Bypass",args[-1])
             self.assertEqual(call.call_args.kwargs["env"]["LUCIOLE_SHORTCUT_ROOT"],str(root.resolve()))
+
+    def test_shortcut_prefers_native_launcher_if_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"source";root.mkdir();(root/".git").mkdir()
+            (root/"Luciole.exe").touch()
+            self.assertEqual(prefer_launcher.launcher_target(root),root/"Luciole.exe")
+            package=Path(tmp)/"release";package.mkdir();app=package/"App";app.mkdir()
+            (package/"Luciole.exe").touch()
+            self.assertEqual(prefer_launcher.launcher_target(app),package/"Luciole.exe")
+            self.assertIsNone(prefer_launcher.launcher_target(Path(tmp)))
+            with patch.object(prefer_launcher.subprocess,"run") as call:
+                self.assertTrue(prefer_launcher.prefer_launcher(app))
+                env=call.call_args.kwargs["env"]
+                self.assertEqual(env["LUCIOLE_SHORTCUT_TARGET"],str(package/"Luciole.exe"))
+                self.assertEqual(env["LUCIOLE_SHORTCUT_ROOT"],str(app))
 
     def test_package_has_single_visible_launcher(self):
         with tempfile.TemporaryDirectory() as tmp:

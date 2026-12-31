@@ -7,6 +7,8 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from contextlib import redirect_stdout, redirect_stderr
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
@@ -84,6 +86,40 @@ class UpdateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     update.download_latest("1.0.0",cache,lambda u,l:responses[u])
                 self.assertFalse((cache/(name+".zip")).exists())
+
+    def test_stream_progress_reports_real_bytes(self):
+        class Response(io.BytesIO):
+            def geturl(self): return update.BASE+"v1.10.0/test.zip"
+        body=b"x"*150000
+        calls=[]
+        with patch.object(update.urllib.request,"build_opener") as opener:
+            opener.return_value.open.return_value=Response(body)
+            self.assertEqual(update.fetch(update.BASE+"v1.10.0/test.zip",200000,lambda n,t:calls.append((n,t)),len(body)),body)
+        self.assertEqual(calls[0],(0,len(body)))
+        self.assertEqual(calls[-1],(len(body),len(body)))
+        self.assertGreater(len(calls),3)
+        self.assertEqual([n for n,_ in calls],sorted(n for n,_ in calls))
+
+    def test_launcher_protocol_requires_consent_and_handles_offline(self):
+        name,data,responses=self.fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"App";root.mkdir()
+            (root/"VERSION").write_text("1.0.0")
+            (root.parent/"Luciole.exe").touch()
+            original_download=update.download_latest
+            def mock_real(current,cache,*,status,progress):
+                return original_download(current,cache,lambda u,l:responses[u],status=status,progress=progress)
+            for answer,expected in (("no",0),("",0),("yes",10)):
+                out=io.StringIO()
+                with patch.object(update,"ROOT",root), patch.dict(update.os.environ,LOCALAPPDATA=tmp), patch.object(update.sys,"argv",["update_release.py","--launcher"]), patch.object(update.sys,"stdin",io.StringIO(answer)), patch.object(update,"download_latest",side_effect=lambda current,cache,**kw: mock_real(current,cache,**kw)), patch.object(update,"reuse_setup"), patch.object(update,"load_selected",return_value=None), patch.object(update,"launch",return_value=10) as launch,redirect_stdout(out):
+                    self.assertEqual(update.main(),expected)
+                    self.assertEqual(launch.called,answer=="yes")
+                self.assertIn("PROMPT|1.10.0",out.getvalue())
+                self.assertIn("STATUS|stage" if answer=="yes" else "STATUS|later",out.getvalue())
+            out=io.StringIO()
+            with patch.object(update,"ROOT",root),patch.dict(update.os.environ,LOCALAPPDATA=tmp),patch.object(update.sys,"argv",["update_release.py","--launcher"]),patch.object(update,"download_latest",side_effect=OSError("offline")),patch.object(update,"load_selected",return_value=None),redirect_stdout(out),redirect_stderr(io.StringIO()):
+                self.assertEqual(update.main(),0)
+            self.assertIn("STATUS|offline",out.getvalue())
 
     def test_url_allowlist(self):
         self.assertTrue(update.allowed_url("https://release-assets.githubusercontent.com/download"))

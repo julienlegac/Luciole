@@ -7,6 +7,7 @@ if errorlevel 1 goto :python_missing
 if /i "%~1"=="--diagnose" goto :diagnose
 if /i "%~1"=="--python-check" exit /b 0
 if /i "%~1"=="--update" goto :update
+if /i "%~1"=="--update-launcher" goto :update_launcher
 if not exist "%~dp0collector\bin\Deucalion.exe" goto :setup_missing
 if not exist "%~dp0collector\bin\deucalion-1.5.1.dll" goto :setup_missing
 for %%F in (item_jobs actions collectable_ids monsters zones duties recipes gatherables game_names_en game_names_fr game_names_de game_names_ja) do if not exist "%~dp0engine\%%F.json.gz" goto :setup_missing
@@ -34,6 +35,9 @@ exit /b %errorlevel%
 :update
 "%LUCIOLE_PY%" -B "%~dp0scripts\update_release.py"
 exit /b %errorlevel%
+:update_launcher
+"%LUCIOLE_PY%" -B -u "%~dp0scripts\update_release.py" --launcher
+exit /b %errorlevel%
 :python_missing
 echo Python 3.13, 3.14 or 3.15 x64 with Tkinter is required. See README.md.
 goto :failed
@@ -46,5 +50,6 @@ echo Luciole is not prepared yet. Run Setup.cmd, or follow README.md if building
 if /i "%~1"=="--diagnose" exit /b 1
 if /i "%~1"=="--python-check" exit /b 1
 if /i "%~1"=="--update" exit /b 1
+if /i "%~1"=="--update-launcher" exit /b 1
 if /i not "%~1"=="--check" pause
 exit /b 1
