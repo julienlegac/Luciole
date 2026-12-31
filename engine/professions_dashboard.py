@@ -152,7 +152,12 @@ class ProfessionsDashboard:
             # At short desktop heights keep all routes above footer.
             if wide and h<730:yy=(118+37*i if i<3 else 272+(i-3)*37)
             if not wide and h<600:yy=64+min(48,(h-170)/7)*i
-            active=target=="farm";x1=16 if wide else 12;x2=side-x1;bh=40 if wide else min(36,(h-170)/7-4)
+            current="history" if self.history_open else "settings" if self.settings_open else "farm" if self.mode==6 else "leveling" if self.mode==7 else "combat"
+            if self.mode==6:
+                tool=getattr(self,"farm_recipe_purpose",None) or getattr(self,"farm_tool",None)
+                if tool is None and self.recipe_open:tool="opportunities" if self.farm_tool_from_op else "catalog"
+            else:tool=None
+            active=(target==current or (current=="farm" and target==tool));x1=16 if wide else 12;x2=side-x1;bh=40 if wide else min(36,(h-170)/7-4)
             if wide:
                 if active:self.surface(x1,yy,x2,yy+bh,SELECTED,radius=8)
                 self.dash_text(44,yy+bh/2,label,15 if i<3 else 14,GOLD if active else MUTED,active,width=x2-48)
@@ -160,16 +165,56 @@ class ProfessionsDashboard:
                 self.surface(x1,yy,x2,yy+bh,SELECTED if active else BUTTON,radius=5)
                 if group=="tab":self.draw_tab_icon(target,side/2,yy+bh/2,19,GOLD if active else MUTED)
                 else:self.dash_text(side/2,yy+bh/2,short,14,GOLD if active else MUTED,active,"center")
-                self.farm_name_boxes.append((label,x1,yy,x2,yy+bh))
+                self.shell_nav_labels.append((label,x1,yy,x2,yy+bh))
             if group=="tab":self.main_tab_boxes.append((target,x1,yy,x2,yy+bh))
-            else:self.farm_boxes.append(("farm_nav",target,x1,yy,x2,yy+bh))
+            else:
+                self.farm_boxes.append(("farm_nav",target,x1,yy,x2,yy+bh))
+                self.shell_nav_boxes.append((target,x1,yy,x2,yy+bh))
         for i,(action,label,short) in enumerate((("history",t("dash_history"),"Hist."),("settings",t("dash_settings"),"Param."))):
             yy=h-(115 if wide else 100)+i*44
             if wide:
-                self.dash_text(44,yy+12,label,14,MUTED,width=side-52)
+                selected=(action=="history" and self.history_open) or (action=="settings" and self.settings_open)
+                if selected:self.surface(16,yy,side-16,yy+32,SELECTED,radius=7)
+                self.dash_text(44,yy+12,label,14,GOLD if selected else MUTED,selected,width=side-52)
                 self.window_boxes.append((action,16,yy,side-16,yy+32))
-            else:self.dash_button(8,yy,side-8,yy+32,short,action,group="window",size=11)
+            else:self.dash_button(8,yy,side-8,yy+32,short,action,group="window",size=11,active=(action=="history" and self.history_open) or (action=="settings" and self.settings_open))
         if wide:self.dash_text(28,h-20,t("dash_author"),10,MUTED,width=side-40)
+
+    def draw_shared_shell(self,variant,draw_content):
+        """Draw the common sidebar and native controls; host existing views in a local viewport."""
+        c=self.canvas;full=self.W;wide=variant=="wide"
+        side=224 if wide else 64;pad=32 if wide else 20
+        self.dash_sidebar(variant,side)
+        controls=self.dash_window_controls()
+        title=self.t("dash_history") if self.history_open else self.t("dash_settings") if self.settings_open else self.t("tab_farm") if self.mode==6 else self.t("tab_leveling") if self.mode==7 else self.t("tab_combat")
+        self.dash_text(side+pad,28,"Luciole / "+title,13,GOLD,True,width=controls-side-pad-10)
+        before=set(c.find_all())
+        old_windows=list(self.window_boxes);old_names=list(self.farm_name_boxes)
+        self.window_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[];self.history_boxes=[]
+        offset=side+pad-12;view_width=full-offset-(pad-12)
+        self.shell_content_offset=offset;self.shell_view_width=view_width
+        self.W=view_width
+        try:draw_content()
+        finally:self.W=full
+        for ident in set(c.find_all())-before:c.move(ident,offset,0)
+        def shift(box):
+            *prefix,x1,y1,x2,y2=box
+            return (*prefix,x1+offset,y1,x2+offset,y2)
+        for key in ("farm_boxes","farm_name_boxes","history_boxes","role_tab_boxes","global_sort_boxes","row_boxes","rank_regions","credit_boxes","breadcrumb_boxes","window_boxes"):
+            if hasattr(self,key):setattr(self,key,[shift(b) for b in getattr(self,key)])
+        self.window_boxes=old_windows+self.window_boxes
+        self.farm_name_boxes=old_names+self.farm_name_boxes
+        if self.detail_back:self.detail_back=shift(self.detail_back)
+        self.sale_points=[(x+offset,y,*r) for x,y,*r in self.sale_points]
+        self.scrollbars=[(key,x1+offset,y1,x2+offset,y2,ty,th,m) for key,x1,y1,x2,y2,ty,th,m in self.scrollbars]
+        if self.waiting_token:self.wait_sprite_origin=(self.wait_sprite_origin[0]+offset,self.wait_sprite_origin[1])
+        widgets=[e for e,_ in self.tool_fields.values()]
+        if self.recipe_entry:widgets.append(self.recipe_entry)
+        for widget in widgets:
+            info=widget.place_info()
+            if info:widget.place_configure(x=int(info["x"])+offset)
+        c.configure(width=full,height=self._physical_h)
+        if self.preview:self.root.geometry(f"{full}x{self._physical_h}")
 
     def dash_card(self,x,y,w,h,label,value,sub,gold=False,avatar=False,big=32):
         self.surface(x,y,x+w,y+h,CARD,outline=LINE if h>=100 else "",radius=12 if h>=100 else 8)

@@ -8,7 +8,7 @@ from engine.game_version import running_client, version_matches
 from engine.coach import analyse as analyse_coach
 from engine.farm_tools_ui import FarmToolsUI, FARM_TOOLS_I18N
 from engine.breadcrumbs import BreadcrumbUI, BREADCRUMB_I18N
-from engine.professions_dashboard import ProfessionsDashboard, DASH_I18N
+from engine.professions_dashboard import ProfessionsDashboard, DASH_I18N, dashboard_variant
 from engine.leveling_ui import LevelingUI, LEVEL_I18N
 from engine.recipes import Catalog as RecipeCatalog, ResourceCatalog, value as recipe_value, level_groups, accordion_rows
 from engine.avatars import sprite as avatar_sprite, combat_motion, combat_fx, status_fx, ANIMATION_LENGTH, FX_LENGTH, farm_pose, waiting_sprite
@@ -1845,9 +1845,9 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
     W=400
     # Luciole's visual system: restrained warm dark surfaces, gold only for
     # selection and emphasis, role colors only for data.
-    BG="#12141a"; CARD="#1e2129"; PANEL="#191c23"; ROW="#1a1d24"; MUTED="#a6a8b2"; TEXT="#f1eee8"
-    GOLD="#c7aa72"; LINE="#343640"; WARM="#e8d8ba"; OWN_BG="#332c24"; OWN_BORDER="#e5be73"
-    SELECTED="#302a23"; TRACK="#30343e"; SUCCESS="#75d9ab"; DANGER="#ee8991"
+    BG="#101113"; CARD="#24262a"; PANEL="#181a1d"; ROW="#181a1d"; MUTED="#969ba5"; TEXT="#f3f0ea"
+    GOLD="#d9bc85"; LINE="#292c30"; WARM="#d9bc85"; OWN_BG="#302a22"; OWN_BORDER="#d9bc85"
+    SELECTED="#302a22"; TRACK="#292c30"; SUCCESS="#75d9ab"; DANGER="#ee8991"
     SETTINGS=Path(os.environ.get("LOCALAPPDATA",os.environ["APPDATA"]))/"DottyRaidMeterDirect.settings.json"
     from engine import launcher_preferences as LAUNCHER_PREFS
     def __init__(self,reader,preview=False,smoke=False):
@@ -2294,7 +2294,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in self.window_boxes):cur="hand2"
         elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in getattr(self,"credit_boxes",[])):cur="hand2"
         elif self.bar_at(e.x,e.y):cur="hand2"
-        elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in self.main_tab_boxes+self.role_tab_boxes+self.global_sort_boxes):cur="hand2"
+        elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in self.main_tab_boxes+self.role_tab_boxes+self.global_sort_boxes+getattr(self,"shell_nav_boxes",[])+getattr(self,"breadcrumb_boxes",[])):cur="hand2"
         elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,x1,y1,x2,y2 in self.row_boxes):cur="hand2"
         elif any(x1<=e.x<=x2 and y1<=e.y<=y2 for _,_,x1,y1,x2,y2 in self.farm_boxes):cur="hand2"
         elif self.settings_open and e.y>=50:cur="hand2"
@@ -2314,6 +2314,10 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             for url,x1,y1,x2,y2 in getattr(self,"credit_boxes",[]):
                 if x1<=e.x<=x2 and y1<=e.y<=y2:
                     webbrowser.open(url);return
+        for target,x1,y1,x2,y2 in getattr(self,"shell_nav_boxes",[]):
+            if x1<=e.x<=x2 and y1<=e.y<=y2:
+                self.select_tab("farm")
+                self.open_farm_destination(target);self.draw();return
         for action,x1,y1,x2,y2 in getattr(self,"breadcrumb_boxes",[]):
             if x1<=e.x<=x2 and y1<=e.y<=y2:self.breadcrumb_action(action);return
         bar=self.bar_at(e.x,e.y)
@@ -2323,7 +2327,9 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.scroll_drag=(key,grab)
             self.move_scroll(e.y);return
         for target,x1,y1,x2,y2 in self.main_tab_boxes:
-            if x1<=e.x<=x2 and y1<=e.y<=y2:self.select_tab(target);return
+            if x1<=e.x<=x2 and y1<=e.y<=y2:
+                if target=="farm" and self.mode==6 and (self.recipe_open or self.farm_compare):self.reset_farm_navigation()
+                self.select_tab(target);return
         for target,x1,y1,x2,y2 in self.role_tab_boxes:
             if x1<=e.x<=x2 and y1<=e.y<=y2:
                 self.role_drag={"mode":target,"x":e.x,"y":e.y,"active":False,"index":None};return
@@ -2332,38 +2338,40 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
                 self.global_desc=not self.global_desc if self.global_sort==target else target!="name"
                 self.global_sort=target;self.set_scroll_value("rank:GLOBAL",0);self.draw();return
         if self.settings_open:
-            if 43<=e.y<=65 and 12<=e.x<=self.W-12:
+            sx=e.x-getattr(self,"shell_content_offset",0);sw=getattr(self,"shell_view_width",self.W)
+            if not 0<=sx<=sw:return
+            if 43<=e.y<=65 and 12<=sx<=sw-12:
                 for tab,x1,x2 in self.setting_tabs:
-                    if x1<=e.x<=x2:self.settings_tab=tab;break
+                    if x1<=sx<=x2:self.settings_tab=tab;break
                 self.capture=None;self.capture_prev=None;self.settings_notice="";self.cache_clear_until=0;self.cache_notice="";self.draw();return
             if self.settings_tab=="general":
                 left,track_y,right=self.opacity_track
-                if left-10<=e.x<=right+10 and abs(e.y-track_y)<=12:
-                    self.opacity_drag=True;self.set_opacity(e.x);return
-                if 119<=e.y<=149 and 12<=e.x<=self.W-12:
+                if left-10<=sx<=right+10 and abs(e.y-track_y)<=12:
+                    self.opacity_drag=True;self.set_opacity(sx);return
+                if 119<=e.y<=149 and 12<=sx<=sw-12:
                     for i,gender in enumerate(("m","f")):
-                        x=self.W-166+32*i
-                        if x<=e.x<=x+28:
+                        x=sw-166+32*i
+                        if x<=sx<=x+28:
                             self.avatar_gender=gender;self.avatar_frame=None;self.save();self.draw();return
-                    if e.x>=self.W-100 or e.x<self.W-170:
+                    if sx>=sw-100 or sx<sw-170:
                         self.show_avatar=not self.show_avatar;self.save();self.draw()
                     return
-                if 177<=e.y<=207 and 12<=e.x<=self.W-12:
+                if 177<=e.y<=207 and 12<=sx<=sw-12:
                     self.choose_language();return
             elif self.settings_tab=="cache_tab":
-                if 134<=e.y<=166 and 12<=e.x<=self.W-12:self.clear_cache();return
+                if 134<=e.y<=166 and 12<=sx<=sw-12:self.clear_cache();return
             elif self.settings_tab=="updates":
-                if 181<=e.y<=207 and 12<=e.x<=self.W-12:
+                if 181<=e.y<=207 and 12<=sx<=sw-12:
                     self.release.refresh();self.luciole_release.refresh();self.draw();return
             elif self.settings_tab=="stats_tab":
                 for key,x1,y1,x2,y2 in self.display_boxes:
-                    if x1<=e.x<=x2 and y1<=e.y<=y2:
+                    if x1<=sx<=x2 and y1<=e.y<=y2:
                         self.display[key]=not self.display[key]
                         if not self.display["show_details"]:self.detail_key=None;self.detail_session=None
                         if not self.display["show_mvp"] and self.mode==5:self.mode=0
                         self.save();self.draw();return
             else:
-                if e.y>=self.H-24 and e.x<self.W//2:
+                if e.y>=self.H-24 and sx<sw//2:
                     self.bindings=dict(DEFAULT_KEYS);self.capture=None;self.settings_notice=self.t("reset_done")
                     self.save();self.draw();return
                 top,step=getattr(self,"settings_rows",(72,32))
@@ -2454,7 +2462,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
     def mouse_move(self,e):
         if self.role_drag:self.move_role_drag(e);return
         if self.scroll_drag:self.move_scroll(e.y);return
-        if self.opacity_drag:self.set_opacity(e.x);return
+        if self.opacity_drag:self.set_opacity(e.x-getattr(self,"shell_content_offset",0));return
         if not self.edit or not self.drag or self.maximized or self.minimized:return
         kind,sx,sy,w,h,off=self.drag
         dx=e.x_root-sx;dy=e.y_root-sy
@@ -3101,10 +3109,12 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
                 c.create_rectangle(12+x,98+y-dy+offset,13+x,99+y-dy+offset,fill=color,outline="",tags=("farm_avatar",))
     def draw_farm_tooltip(self):
         c=self.canvas;c.delete("farm_tooltip")
-        if self.waiting_token or self.settings_open or self.history_open or self.mode!=6 or not self.farm_hover_pos:return
+        if not self.farm_hover_pos:return
         x,y=self.farm_hover_pos
-        boxes=self.farm_name_boxes
-        points=getattr(self,"sale_points",[])
+        boxes=list(getattr(self,"shell_nav_labels",[]))
+        farm_active=not self.waiting_token and not self.settings_open and not self.history_open and self.mode==6
+        if farm_active:boxes+=self.farm_name_boxes
+        points=getattr(self,"sale_points",[]) if farm_active else []
         if points:
             nearest=min(points,key=lambda point:(x-point[0])**2+(y-point[1])**2)
             px,py,stamp,price,qty=nearest
@@ -3369,7 +3379,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
     def draw_farm(self,compact):
         c=self.canvas;w=self.W;h=self.H-self.footer_extra();self.farm_boxes=[];self.farm_name_boxes=[]
         def button(x1,y,x2,label,action,value=None):
-            extra=(6 if action=="farm_nav" else 12 if action=="tool_open_recipe" else 4 if y==70 or y>=200 else 0) if self.desktop_type_boost() else 0
+            extra=(6 if action=="farm_nav" else 12 if action=="tool_open_recipe" else 4 if y>=200 else 0) if self.desktop_type_boost() else 0
             bh=22+extra;cy=y+bh/2
             if action in ("recipe_back","tool_back","back"):
                 self.draw_back_button(x1,y,x2,y+bh);self.farm_boxes.append((action,value,x1,y,x2,y+bh));return
@@ -3653,7 +3663,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         self.page_context=self.page_context_key()
         if virtual!=actual:self.compact_viewport(virtual,actual)
         else:self.page_scroll=0
-        if not self.settings_open and not self.history_open and self.mode==6:self.draw_farm_tooltip()
+        self.draw_farm_tooltip()
 
     def compact_viewport(self,virtual,actual):
         c=self.canvas;virtual_footer=29+(8 if virtual>=350 else 4)
@@ -3698,7 +3708,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
     def _draw_layout(self):
         if self.minimized:return
         tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None) or self.dash_is_home()) and not self.minimized and not self.settings_open and not self.history_open
-        self.dashboard_active=False
+        self.dashboard_active=False;self.shell_content_offset=0;self.shell_view_width=self.W;self.shell_nav_boxes=[];self.shell_nav_labels=[]
         if not tools_active and hasattr(self,"tool_fields"):self.hide_tool_fields()
         if not (self.mode==6 and self.recipe_open and not getattr(self,"farm_tool",None) and self.recipe_job is not None and self.recipe_id is None and not self.minimized and not self.settings_open and not self.history_open):self.hide_recipe_search()
         c=self.canvas;c.delete("all");w=self.W;h=self.H
@@ -3709,33 +3719,41 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         if self.preview:self.root.geometry(f"{w}x{self._physical_h}")
         if self.dash_is_home():
             self.draw_professions_dashboard();return
+        variant=dashboard_variant(w,self._physical_h)
+        if variant!="compact":
+            self.draw_shared_shell(variant,lambda:self._draw_content(False,shared=True));return
         compact=w<390 or self._physical_h<470
         head_y=21
-        c.create_rectangle(0,0,w,36,fill=self.PANEL,outline="")
-        c.create_line(0,1,w,1,fill=self.LINE)
-        c.create_line(12,1,66,1,fill=self.GOLD,width=2)
-        c.create_line(12,36,w-12,36,fill=self.LINE)
+        c.create_rectangle(0,0,w,36,fill=self.BG,outline="")
         mode=("TOP","DPS","TANK","HEAL","COMP","MVP","FARM","LEVELING")[self.mode]
         header_x=12
         if self.brand_icon:
             c.create_image(24,head_y,image=self.brand_icon);header_x=42
-        button_left=self.draw_window_buttons(w)
+        button_left=self.draw_window_buttons(w) if self.settings_open or self.history_open else self.dash_window_controls()
         mode_label=self.t("settings" if self.settings_open else "history" if self.history_open else "mode_detail" if self.detail_key is not None else "mode_"+mode)
         from tkinter import font
         title="Luciole"
         mode_width=self.font(9,True).measure(mode_label)
         title_width=self.font(16 if compact else 18,True,"Georgia").measure(title)
         show_mode=(self.settings_open or self.history_open) and button_left-header_x>=title_width+mode_width+20
-        self.text(header_x,head_y,self.fit(title,max(25,button_left-header_x-(mode_width+16 if show_mode else 8)),16 if compact else 18,True,"Georgia"),self.WARM,16 if compact else 18,True,"w","Georgia")
+        self.dash_text(header_x,head_y,title,18,self.GOLD,True,width=max(25,button_left-header_x-(mode_width+16 if show_mode else 8)))
         if show_mode:self.text(button_left-8,head_y,mode_label,"#e8d8ba",9,True,"e")
         c.addtag_withtag("fixed_header","all")
+        self._draw_content(compact,shared=False)
+
+    def _draw_content(self,compact,shared=False):
+        c=self.canvas;w=self.W;h=self.H
+        mode=("TOP","DPS","TANK","HEAL","COMP","MVP","FARM","LEVELING")[self.mode]
         if self.settings_open:
             self.draw_settings()
             if self.preview:self.root.geometry(f"{w}x{h}")
             return
         if self.history_open:
             self.draw_breadcrumb_section(self.history_trail(),38,lambda:self.draw_history(compact),"history");self.draw_footer(compact);return
-        self.draw_main_tabs()
+        if not shared:
+            cell=(w-22)/3
+            for i,k in enumerate(("combat","farm","leveling")):
+                x=8+i*(cell+3);self.dash_button(x,42,x+cell,68,self.t("tab_"+k),k,active=k==("farm" if self.mode==6 else "leveling" if self.mode==7 else "combat"),group="tab",size=11)
         if self.mode==7:
             self.draw_leveling(compact);self.draw_footer(compact);return
         if self.mode==6:
@@ -4038,7 +4056,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         footer=self.t("footer",prev=self.key_label(self.bindings["previous"]),next=self.key_label(self.bindings["next"]),toggle=self.key_label(self.bindings["toggle"]),quit=self.key_label(self.bindings["quit"]))
         self.rule(top,diamond=False)
         by=top+4;bh=16 if extra==8 else 14
-        for action,x1,x2,label in (("history",12,84,self.t("history")),("settings",w-88,w-12,self.t("settings"))):
+        for action,x1,x2,label in (() if getattr(self,"shell_content_offset",0) else (("history",12,84,self.t("history")),("settings",w-88,w-12,self.t("settings")))):
             self.surface(x1,by,x2,by+bh,self.CARD,radius=4)
             self.text((x1+x2)/2,by+bh/2,self.fit(label,x2-x1-5,7,True),self.WARM,7,True,"center")
             self.window_boxes.append((action,x1,by,x2,by+bh))
@@ -4296,6 +4314,8 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             if not self.visible:self.u.ShowWindow(self.hwnd,4)
             self.last_geom=geom;self.last_topmost=top;self.visible=True
     def scroll_sprite(self,tag):
+        if tag=="avatar" and getattr(self,"shell_content_offset",0):
+            self.canvas.move(tag,self.shell_content_offset,0)
         if getattr(self,"page_max",0):
             self.canvas.move(tag,0,-self.page_scroll)
             self.canvas.tag_raise("fixed_header");self.canvas.tag_raise("fixed_footer")
