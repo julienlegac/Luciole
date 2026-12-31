@@ -900,6 +900,16 @@ class OfflineTests(unittest.TestCase):
         finally:reader.history.close()
 
     def test_auto_aggro_capture_excludes_other_targeted_actions(self):
+        # The real game catalogs are generated locally and deliberately
+        # excluded from Git. Exercise the same lookup against a tiny synthetic
+        # catalog so the exact test also runs on a clean offline checkout.
+        classify=APP["enemy_auto_action"]
+        classify.cache_clear()
+        self.addCleanup(classify.cache_clear)
+        fixture={"actions":{"4190":"Attack","870":"Attack","4191":"Tankbuster","999":"Targeted mechanic"}}
+        catalog_patch=patch.dict(APP["game_lookup"].__globals__,{"game_catalog":lambda lang:fixture})
+        catalog_patch.start()
+        self.addCleanup(catalog_patch.stop)
         reader=APP["Reader"](offline=True)
         a,b,npc=0x10000001,0x10000002,0x40000001
         try:
