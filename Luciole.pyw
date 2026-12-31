@@ -1848,7 +1848,7 @@ class Overlay(FarmToolsUI, LevelingUI):
     def __init__(self,reader,preview=False,smoke=False):
         self.reader=reader;self.preview=preview;self.smoke=smoke;self.mode=0;self.enabled=True
         self.minimized=False;self.maximized=False;self.normal_layout=None;self.window_boxes=[];self.wait_sprite_origin=(8,28)
-        self.detached=True;self.desktop_pos=None;self.topmost_requested=False;self.last_topmost=None
+        self.detached=True;self.desktop_pos=None;self.topmost_requested=False;self.last_topmost=None;self.startup_pending=not preview and not smoke
         self.edit=True;self.drag=None;self.scroll_drag=None;self.scrollbars=[];self.rank_regions=[];self.rank_scroll={};self.rank_session=None;self.mvp_scroll=0;self.offset=None;self.game_bounds=None;self.game_hwnd=None
         self.W=400;self.H=600
         self.bindings=dict(DEFAULT_KEYS);self.settings_open=False;self.capture=None;self.capture_prev=None;self.settings_notice=""
@@ -1943,6 +1943,7 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.u.SetWindowLongW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_long]
             self.u.SetWindowPos.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_uint]
             self.u.ShowWindow.argtypes=[ctypes.c_void_p,ctypes.c_int]
+            self.u.SetForegroundWindow.argtypes=[ctypes.c_void_p];self.u.SetForegroundWindow.restype=ctypes.c_int
             self.u.IsIconic.argtypes=[ctypes.c_void_p];self.u.IsIconic.restype=ctypes.c_int
             self.hwnd=self.u.GetParent(self.root.winfo_id()) or self.root.winfo_id()
             try:self.window_icons=load_window_icons(self.u,Path(__file__).with_name("collector")/"Luciole-blue.ico")
@@ -4223,7 +4224,10 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.hotkeys[action]=v
         return True
     def position(self):
-        self.sync_native_minimize()
+        # A launcher can inherit a minimized startup state. Restore explicitly
+        # on first show, not on subsequent taskbar minimizations.
+        if not getattr(self,"startup_pending",False):self.sync_native_minimize()
+        else:self.minimized=False
         if self.minimized:return
         fg=self.u.GetForegroundWindow();name=ctypes.create_unicode_buffer(256)
         self.u.GetWindowTextW(fg,name,len(name))
@@ -4253,7 +4257,19 @@ class Overlay(FarmToolsUI, LevelingUI):
         self.apply_geometry(x,y,dw,dh)
     def apply_geometry(self,x,y,dw,dh):
         geom=(x,y,dw,dh);top=bool(self.topmost_requested)
-        if geom!=self.last_geom or top!=self.last_topmost or not self.visible:
+        if getattr(self,"startup_pending",False):
+            self.nofocus()
+            # Place the hidden window first, then restore and activate it once.
+            # HWND_TOP is sufficient for a normal desktop window; only the
+            # FFXIV foreground policy may request permanent topmost.
+            z=ctypes.c_void_p(-1 if top else 0)
+            self.u.SetWindowPos(self.hwnd,z,x,y,dw,dh,0x0010|0x0020)
+            self.u.ShowWindow(self.hwnd,9) # SW_RESTORE, never SW_SHOWNOACTIVATE
+            self.u.SetWindowPos(self.hwnd,z,x,y,dw,dh,0x0040|0x0020)
+            self.u.SetForegroundWindow(self.hwnd)
+            self.startup_pending=False;self.minimized=False
+            self.last_geom=geom;self.last_topmost=top;self.visible=True
+        elif geom!=self.last_geom or top!=self.last_topmost or not self.visible:
             self.nofocus()
             z=ctypes.c_void_p(-1 if top else -2)
             self.u.SetWindowPos(self.hwnd,z,x,y,dw,dh,0x0010|0x0040|0x0020)

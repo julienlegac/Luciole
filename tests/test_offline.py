@@ -405,6 +405,22 @@ class OfflineTests(unittest.TestCase):
         self.assertIsNone(o.last_geom);self.assertIsNone(o.last_topmost)
         o.W,o.H=400,600;self.assertEqual(o.display_size(),(400,600))
 
+    def test_launch_restores_and_activates_once(self):
+        o=object.__new__(APP["Overlay"])
+        o.hwnd=10;o.last_geom=None;o.last_topmost=None;o.visible=False
+        o.u=Mock();o.nofocus=Mock();o.topmost_requested=False
+        o.minimized=True;o.startup_pending=True
+        o.apply_geometry(40,40,400,600)
+        o.u.ShowWindow.assert_called_once_with(10,9)
+        o.u.SetForegroundWindow.assert_called_once_with(10)
+        self.assertEqual(o.u.SetWindowPos.call_args.args[1].value,None) # HWND_TOP
+        self.assertFalse(o.minimized);self.assertFalse(o.startup_pending);self.assertTrue(o.visible)
+        o.apply_geometry(40,40,400,600)
+        o.u.SetForegroundWindow.assert_called_once_with(10)
+        o.topmost_requested=True
+        o.apply_geometry(40,40,400,600)
+        o.u.SetForegroundWindow.assert_called_once_with(10)
+
     def test_foreground_policy_without_geometry_change(self):
         o=object.__new__(APP["Overlay"])
         o.hwnd=10;o.last_geom=(40,40,400,600);o.last_topmost=False;o.visible=True
