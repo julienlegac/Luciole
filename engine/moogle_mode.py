@@ -2,6 +2,7 @@
 """Session-only Konami code easter egg; no global keyboard hooks or settings."""
 from collections import deque
 from pathlib import Path
+from random import choice
 
 KONAMI = ("up", "up", "down", "down", "left", "right", "left", "right", "b", "a")
 
@@ -11,6 +12,7 @@ class MoogleMode:
         self.enabled = False
         self.keys = deque(maxlen=len(KONAMI))
         self.path = Path(path) if path is not None else Path(__file__).with_name("moogle.wav")
+        self.last_sound = None
         if player is None:
             try:
                 import winsound as player
@@ -27,6 +29,7 @@ class MoogleMode:
             return False
         self.reset_keys()
         self.enabled = not self.enabled
+        self.last_sound = None
         if self.enabled:
             self.click()
         elif self.player is not None:
@@ -37,10 +40,19 @@ class MoogleMode:
         return True
 
     def click(self):
-        if not self.enabled or self.player is None or not self.path.is_file():
+        if not self.enabled or self.player is None:
             return
+        candidates = [self.path, *(self.path.with_name(f"{self.path.stem}-{n}{self.path.suffix}")
+                                  for n in range(2, 6))]
+        available = [p for p in candidates if p.is_file()]
+        if not available:
+            return
+        # Avoid immediate repeats when several clips are available.
+        pool = [p for p in available if p != self.last_sound] or available
+        sound = choice(pool)
         try:
-            self.player.PlaySound(str(self.path), self.player.SND_FILENAME |
+            self.player.PlaySound(str(sound), self.player.SND_FILENAME |
                                   self.player.SND_ASYNC | self.player.SND_NODEFAULT)
+            self.last_sound = sound
         except (OSError, RuntimeError):
             pass

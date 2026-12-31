@@ -39,6 +39,24 @@ class MoogleModeTests(unittest.TestCase):
         self.assertEqual(self.player.PlaySound.call_count,3)
         self.assertFalse(MoogleMode(self.path,self.player).enabled)
 
+    def test_random_variants_avoid_consecutive_repeats(self):
+        sounds=[self.path]+[self.path.with_name(f"moogle-{n}.wav") for n in range(2,6)]
+        for sound in sounds:
+            sound.touch()
+        with patch("engine.moogle_mode.choice", side_effect=lambda pool: pool[-1]) as pick:
+            self.toggle()
+            self.assertEqual(pick.call_args.args[0],sounds)
+            self.assertEqual(self.mode.last_sound,sounds[-1])
+            self.mode.click()
+            self.assertNotIn(sounds[-1],pick.call_args.args[0])
+            self.assertEqual(self.mode.last_sound,sounds[-2])
+        for sound in sounds[:-1]:
+            sound.unlink()
+        self.mode.click()
+        self.mode.click()
+        self.assertEqual(self.mode.last_sound,sounds[-1])
+        self.assertEqual(self.player.PlaySound.call_args.args[0],str(sounds[-1]))
+
     def test_wrong_code_and_focus_reset(self):
         for key in KONAMI[:-1]+("x",):
             self.assertFalse(self.mode.feed(key))
