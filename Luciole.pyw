@@ -2169,8 +2169,15 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.language_window.lift();return
         win=tk.Toplevel(self.root);self.language_window=win;win.title("Luciole - "+self.t("language_choose"))
         win.configure(bg=self.BG);win.attributes("-topmost",True);win.geometry("560x440");win.minsize(340,280)
-        tk.Label(win,text=self.t("flag_hint"),bg=self.BG,fg=self.TEXT,wraplength=510).pack(pady=(8,4))
-        frame=tk.Frame(win,bg=self.BG);frame.pack(fill="both",expand=True,padx=10,pady=4)
+        header=tk.Frame(win,bg=self.BG);header.pack(fill="x",padx=16,pady=(14,8))
+        tk.Label(header,text=self.t("language_choose"),bg=self.BG,fg=self.GOLD,font=("Segoe UI",18,"bold"),anchor="w").pack(fill="x")
+        tk.Label(header,text=self.t("flag_hint"),bg=self.BG,fg=self.MUTED,wraplength=510,anchor="w").pack(fill="x",pady=(4,0))
+        search=tk.StringVar(master=win)
+        search_row=tk.Frame(win,bg=self.PANEL);search_row.pack(fill="x",padx=16,pady=(0,8))
+        tk.Label(search_row,text=self.t("recipe_search"),bg=self.PANEL,fg=self.MUTED,font=("Segoe UI",10)).pack(side="left",padx=10,pady=7)
+        field=tk.Entry(search_row,textvariable=search,bg=self.CARD,fg=self.TEXT,insertbackground=self.GOLD,relief="flat",font=("Segoe UI",11))
+        field.pack(side="left",fill="x",expand=True,padx=(0,8),pady=6,ipady=4)
+        frame=tk.Frame(win,bg=self.BG);frame.pack(fill="both",expand=True,padx=16,pady=4)
         cn=tk.Canvas(frame,bg=self.BG,highlightthickness=0)
         bar=tk.Scrollbar(frame,orient="vertical",command=cn.yview);bar.pack(side="right",fill="y");cn.configure(yscrollcommand=bar.set);cn.pack(side="left",fill="both",expand=True)
         grid=tk.Frame(cn,bg=self.BG);item=cn.create_window((0,0),window=grid,anchor="nw")
@@ -2185,89 +2192,176 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             btn=tk.Button(grid,image=img or "",text=lang.upper(),compound="top",width=58 if img else 7,height=43 if img else 2,bg="#35302a" if lang==self.language else self.CARD,fg=self.TEXT,activebackground="#c7aa72",activeforeground=self.TEXT,relief="solid" if lang==self.language else "flat",borderwidth=2,cursor="hand2",command=lambda lang=lang:pick(lang))
             btn.bind("<Enter>",lambda e,label=label:hover.set(label));btn.bind("<FocusIn>",lambda e,label=label:hover.set(label))
             btn.bind("<MouseWheel>",lambda e:cn.yview_scroll(-int(e.delta/120),"units"))
-            buttons.append(btn)
+            buttons.append((lang,label,btn))
         def layout(e=None):
-            cols=max(4,cn.winfo_width()//68)
-            for i,btn in enumerate(buttons):btn.grid(row=i//cols,column=i%cols,padx=3,pady=3,sticky="nsew")
-            grid.update_idletasks();cn.configure(scrollregion=cn.bbox("all"))
+            cols=max(3,cn.winfo_width()//68);query=search.get().casefold().strip();i=0
+            for lang,label,btn in buttons:
+                if query and query not in lang.casefold() and query not in label.casefold():
+                    btn.grid_remove();continue
+                btn.grid(row=i//cols,column=i%cols,padx=3,pady=3,sticky="nsew");i+=1
+            grid.update_idletasks();cn.configure(scrollregion=cn.bbox("all") or (0,0,1,1))
+        def filter_languages(*_a):layout();cn.yview_moveto(0)
+        search.trace_add("write",filter_languages)
         cn.bind("<Configure>",layout);cn.bind("<MouseWheel>",lambda e:cn.yview_scroll(-int(e.delta/120),"units"))
         win.bind("<Escape>",lambda e:win.destroy());win.after_idle(layout)
+    def setting_control(self,x,y,x2,y2,label,action,value=None,active=False,size=12,danger=False):
+        self.surface(x,y,x2,y2,"#572d3b" if danger else self.SELECTED if active else self.CARD,outline=self.GOLD if active else self.LINE if danger else "",radius=7)
+        self.dash_text((x+x2)/2,(y+y2)/2,label,size,self.GOLD if active else self.TEXT,True,"center",x2-x-10)
+        self.settings_boxes.append((action,value,x,y,x2,y2))
+
+    def settings_toggle(self,x,y,on):
+        c=self.canvas;ww=42;hh=22
+        self.surface(x,y,x+ww,y+hh,"#254538" if on else self.CARD,radius=11)
+        cx=x+ww-11 if on else x+11
+        c.create_oval(cx-8,y+3,cx+8,y+19,fill="#9bdeb7" if on else self.MUTED,outline="")
+
     def draw_settings(self):
-        c=self.canvas;w=self.W;h=self.H
-        tabs=("general","shortcuts","stats_tab","updates","cache_tab");self.setting_tabs=[]
-        for i,tab in enumerate(tabs):
-            x1=12+i*(w-24)/len(tabs)+2;x2=12+(i+1)*(w-24)/len(tabs)-2
-            self.setting_tabs.append((tab,x1,x2))
-            active=self.settings_tab==tab
-            self.surface(x1,43,x2,65,self.SELECTED if active else self.PANEL,radius=5)
-            if active:c.create_line(x1+7,64,x2-7,64,fill=self.GOLD,width=2,capstyle="round")
-            self.text((x1+x2)/2,54,self.fit(self.t(tab),x2-x1-5,9,True),"#e8d8ba",9,True,"center")
-        if self.settings_tab=="general":
-            self.text(12,82,self.t("opacity"),self.TEXT,10,True)
-            self.text(w-12,82,f"{self.opacity*100:.0f} %","#e8d8ba",10,True,"e")
-            left,right,track_y=20,w-20,99
-            self.opacity_track=(left,track_y,right)
-            c.create_line(left,track_y,right,track_y,fill="#49433a",width=5,capstyle="round")
-            knob=left+(right-left)*(self.opacity-0.25)/0.75
-            c.create_line(left,track_y,knob,track_y,fill="#c7aa72",width=5,capstyle="round")
-            c.create_oval(knob-6,track_y-6,knob+6,track_y+6,fill="#e1d6ff",outline="#c7aa72")
-            self.surface(12,117,w-12,151,self.CARD,radius=6)
-            self.text(20,134,self.fit(self.t("avatar"),w-184,10,True),size=10,bold=True)
-            for i,(gender,symbol) in enumerate((("m","\u2642"),("f","\u2640"))):
-                x=w-166+32*i;active=self.avatar_gender==gender
-                self.surface(x,123,x+28,145,self.SELECTED if active else self.PANEL,outline=self.GOLD if active else "",radius=5)
-                self.text(x+14,134,symbol,self.WARM if active else self.MUTED,12,True,"center")
-            self.surface(w-100,123,w-20,145,"#234237" if self.show_avatar else self.TRACK,radius=10)
-            self.text(w-60,134,self.t("on" if self.show_avatar else "off"),"#a5ffd1" if self.show_avatar else self.MUTED,9,True,"center")
-            self.text(12,164,self.t("language"),size=10,bold=True)
-            self.surface(12,177,w-12,207,self.CARD,outline=self.LINE,radius=6)
-            icon=self.flag_icon(self.language)
-            if icon:c.create_image(37,192,image=icon)
-            else:self.text(37,192,self.language.upper(),"#e8d8ba",9,True,"center")
-            self.text(63,192,self.fit(LANGUAGES.get(self.language,"English"),w-100,10,True),self.TEXT,10,True)
-            self.text(w-25,192,"▼","#e8d8ba",10,True,"center")
-            self.text(12,h-27,self.fit(self.t("autosave"),w-24,8),self.MUTED,8)
-        elif self.settings_tab=="cache_tab":
-            self.draw_cache_settings()
-        elif self.settings_tab=="updates":
-            for y,title,check in ((75,"LUCIOLE",self.luciole_release),(135,"DEUCALION",self.release)):
-                self.text(12,y,title,self.WARM,10,True)
-                half=(w-30)/2
-                self.text(12,y+17,self.fit(self.t("version_installed",v=check.installed),half,8),self.TEXT,8)
-                self.text(w/2,y+17,self.fit(self.t("version_latest",v=check.latest or "-"),half,8),self.TEXT,8)
-                state=check.state
-                token="luciole_update_"+state if title=="LUCIOLE" and state in ("current","newer") else "update_"+state
-                self.text(12,y+34,self.fit(self.t(token),w-24,9,True),"#73ddae" if state=="current" else "#e8c77d",9,True)
-            self.surface(12,181,w-12,207,self.SELECTED,outline=self.LINE,radius=6)
-            self.text(w/2,194,self.t("update_refresh"),"#e8d8ba",10,True,"center")
-            self.text(12,h-27,self.fit(self.t("autosave"),w-24,8),self.MUTED,8)
-        elif self.settings_tab=="stats_tab":
-            self.display_boxes=[]
-            step=min(42,max(23,(h-107)//5))
-            for i,key in enumerate(DISPLAY_DEFAULTS):
-                col=i%2;row=i//2;x=12+col*(w-20)/2
-                ww=(w-32)/2;y=72+row*step
-                self.surface(x,y,x+ww,y+step-4,self.CARD,radius=5)
-                on=self.display[key]
-                c.create_rectangle(x+5,y+5,x+15,y+15,fill="#70d49f" if on else "#49433a",outline="")
-                self.text(x+20,y+(step-4)/2,self.fit(self.t(key),ww-25,9),size=9)
-                self.display_boxes.append((key,x,y,x+ww,y+step-4))
-            self.text(12,h-27,self.fit(self.t("autosave"),w-24,8),self.MUTED,8)
+        c=self.canvas;w=self.W;h=self.H;t=self.t
+        wide=getattr(self,"shell_content_offset",0)>=200;small=not getattr(self,"shell_content_offset",0)
+        left=10 if small else 12;right=w-left;span=right-left
+        tight=not small and h<600
+        self.setting_tabs=[];self.settings_boxes=[];self.display_boxes=[]
+        self.opacity_track=(left,0,right)
+        if small:
+            tabs_y=42;tab_h=27;cols=3
         else:
-            y=72;step=min(38,max(23,(h-121)//4))
-            for i,action in enumerate(ACTION_NAMES):
-                top=y+i*step
-                active=self.capture==action
-                self.surface(12,top,w-12,top+step-4,self.SELECTED if active else self.CARD,radius=5)
-                val=self.t("press") if active else self.key_label(self.bindings[action])
-                val=self.fit(val,(w-41)*.43,9,True)
-                self.text(21,top+(step-4)/2,self.fit(self.t(action),(w-41)*.54,9),size=9)
-                self.text(w-20,top+(step-4)/2,val,"#e8c77d" if active else "#e8d8ba",9,True,"e")
-            self.settings_rows=(y,step)
-            note=self.settings_notice or self.t("hint_capture" if self.capture else "hint_keys")
-            self.text(12,h-34,self.fit(note,w-24,8),self.MUTED,8)
-            self.text(12,h-17,self.fit(self.t("reset"),w//2-24,8,True),"#c7aa72",8,True)
-            self.text(w-12,h-17,self.t("close"),self.MUTED,8,False,"e")
+            self.dash_text(left,58 if tight else 68,t("settings_title"),34 if wide else 26,self.TEXT,True,width=span-100)
+            self.setting_control(right-80,42 if tight else 52,right,74 if tight else 84,t("back"),"close_settings")
+            self.dash_text(left,83 if tight else 98,t("settings_subtitle"),12,self.MUTED,width=span)
+            tabs_y=99 if tight else 121;tab_h=29 if tight else 34;cols=5
+        tabs=("general","shortcuts","stats_tab","updates","cache_tab");gap=5 if small else 8
+        bw=(span-(cols-1)*gap)/cols
+        for i,k in enumerate(tabs):
+            x=left+(i%cols)*(bw+gap);y=tabs_y+(i//cols)*(tab_h+5)
+            selected=self.settings_tab==k
+            label=t("settings_update_abbr" if small and k=="updates" else "settings_stats_abbr" if small and k=="stats_tab" else k)
+            self.surface(x,y,x+bw,y+tab_h,self.SELECTED if selected else self.CARD,radius=6)
+            self.dash_text(x+bw/2,y+tab_h/2,label,11 if small else 12,self.GOLD if selected else self.MUTED,selected,"center",bw-8)
+            self.setting_tabs.append((k,x,x+bw))
+            self.settings_boxes.append(("tab",k,x,y,x+bw,y+tab_h))
+        top=tabs_y+((len(tabs)+cols-1)//cols)*(tab_h+5)+10
+        def paragraph(x,y,width,label,size=11,bold=False,color=None):
+            c.create_text(x,y,text=label,font=self.dash_font(size,bold),fill=color or self.MUTED,width=max(30,width),anchor="nw")
+        def section(label,desc=None):
+            nonlocal top
+            self.dash_text(left,top+9,label,16 if small else 20,self.TEXT,True,width=span)
+            top+=24
+            if desc:
+                paragraph(left,top,span,desc,11)
+                top+=29 if small else 24
+        def row(label,desc=None,rh=64):
+            nonlocal top
+            y=top;self.surface(left,y,right,y+rh,self.PANEL,outline=self.LINE,radius=9)
+            self.dash_text(left+13,y+18,label,13 if small else 15,self.TEXT,True,width=span-80)
+            if desc:self.dash_text(left+13,y+rh-16,desc,10 if small else 12,self.MUTED,width=span-28)
+            top+=rh+(6 if tight else 9)
+            return y,rh
+        if self.settings_tab=="general":
+            section(t("settings_appearance"))
+            y,rh=row(t("opacity"),None,68 if tight else 72 if small else 90)
+            self.dash_text(right-13,y+18,f"{self.opacity*100:.0f} %",14 if small else 18,self.GOLD,True,"e")
+            self.dash_text(left+13,y+36,t("settings_opacity_desc"),10 if small else 12,self.MUTED,width=span-26)
+            x1=left+17;x2=right-17;ty=y+rh-13
+            self.opacity_track=(x1,ty,x2)
+            c.create_line(x1,ty,x2,ty,fill=self.LINE,width=5,capstyle="round")
+            knob=x1+(x2-x1)*(self.opacity-.25)/.75
+            c.create_line(x1,ty,knob,ty,fill=self.GOLD,width=5,capstyle="round")
+            c.create_oval(knob-6,ty-6,knob+6,ty+6,fill=self.TEXT,outline=self.GOLD,width=2)
+            self.settings_boxes.append(("opacity",None,x1-8,ty-11,x2+8,ty+11))
+            y,rh=row(t("avatar"),t("settings_avatar_desc"),58 if tight else 62 if small else 76)
+            self.settings_toggle(right-58,y+7,self.show_avatar)
+            self.settings_boxes.append(("avatar",None,left,y,right,y+rh))
+            y,rh=row(t("settings_avatar_style"),None,60 if tight else 65 if small else 75)
+            for i,(gender,k,symbol) in enumerate((("m","settings_male","♂"),("f","settings_female","♀"))):
+                cw=(span-32)/2;xx=left+13+i*(cw+6)
+                self.setting_control(xx,y+34,xx+cw,y+rh-7,symbol+"  "+t(k),"gender",gender,self.avatar_gender==gender,11 if small else 12)
+            y,rh=row(t("language"),None,64 if tight else 74 if small else 88)
+            icon=self.flag_icon(self.language)
+            if icon:c.create_image(left+27,y+rh-21,image=icon)
+            else:self.dash_text(left+27,y+rh-21,self.language.upper(),11,self.GOLD,True,"center")
+            self.dash_text(left+50,y+rh-21,LANGUAGES.get(self.language,"English"),13,self.GOLD,True,width=span-120)
+            self.setting_control(right-83,y+rh-36,right-12,y+rh-7,t("settings_change"),"language",size=11 if small else 12)
+            self.settings_boxes.append(("language",None,left,y,right,y+rh))
+        elif self.settings_tab=="shortcuts":
+            section(t("shortcuts"),t("settings_shortcut_desc"))
+            for k in ACTION_NAMES:
+                active=self.capture==k;y=top;rh=38 if tight else 46 if small else 58
+                self.surface(left,y,right,y+rh,self.SELECTED if active else self.PANEL,outline=self.GOLD if active else self.LINE,radius=8)
+                self.dash_text(left+12,y+rh/2,t(k),12 if small else 14,self.TEXT,True,width=span*.57-12)
+                key_label=t("press") if active else self.key_label(self.bindings[k])
+                bw=min(170,span*.38)
+                self.setting_control(right-bw-8,y+8,right-8,y+rh-8,key_label,"shortcut",k,active,11 if small else 13)
+                self.settings_boxes.append(("shortcut",k,left,y,right,y+rh));top+=rh+(6 if tight else 8)
+            note=self.settings_notice or t("hint_capture" if self.capture else "hint_keys")
+            paragraph(left,top,span,note,11);top+=36 if small else 22 if tight else 26
+            self.setting_control(left,top,left+min(span,240),top+32,t("reset"),"reset_shortcuts",size=11);top+=40
+        elif self.settings_tab=="stats_tab":
+            section(t("stats_tab"),t("settings_stats_desc"))
+            pairs=(("settings_combat_options",tuple(DISPLAY_DEFAULTS)[:4]),("settings_detail_options",tuple(DISPLAY_DEFAULTS)[4:]))
+            for heading,keys in pairs:
+                self.dash_text(left,top+9,t(heading),13 if small else 16,self.GOLD,True,width=span);top+=20 if tight else 25
+                ncols=1 if small else 2;cw=(span-(ncols-1)*8)/ncols;rh=36 if tight else 39 if small else 52
+                for i,key in enumerate(keys):
+                    x=left+(i%ncols)*(cw+8);y=top+(i//ncols)*(rh+7)
+                    self.surface(x,y,x+cw,y+rh,self.PANEL,outline=self.LINE,radius=7)
+                    self.dash_text(x+12,y+rh/2,t(key),12 if small else 13,self.TEXT,True,width=cw-68)
+                    self.settings_toggle(x+cw-52,y+(rh-22)/2,self.display[key])
+                    self.display_boxes.append((key,x,y,x+cw,y+rh))
+                    self.settings_boxes.append(("display",key,x,y,x+cw,y+rh))
+                top+=((len(keys)+ncols-1)//ncols)*(rh+7)+(6 if tight else 10)
+        elif self.settings_tab=="updates":
+            section(t("updates"),t("settings_update_desc"))
+            rh=82 if small else 92 if tight else 100;ncols=2 if wide or tight else 1;cw=(span-(ncols-1)*12)/ncols
+            for i,(title,check) in enumerate((("LUCIOLE",self.luciole_release),("DEUCALION",self.release))):
+                x=left+(i%ncols)*(cw+12);y=top+(i//ncols)*(rh+9)
+                self.surface(x,y,x+cw,y+rh,self.PANEL,outline=self.LINE,radius=9)
+                self.dash_text(x+13,y+16,title,13 if small else 16,self.GOLD,True)
+                self.dash_text(x+13,y+36,t("version_installed",v=check.installed),11 if small else 13,self.TEXT,width=cw/2-16)
+                self.dash_text(x+cw-13,y+36,t("version_latest",v=check.latest or "—"),11 if small else 13,self.TEXT,anchor="e",width=cw/2-10)
+                state=check.state;token="luciole_update_"+state if title=="LUCIOLE" and state in ("current","newer") else "update_"+state
+                paragraph(x+13,y+49,cw-26,t(token),11,color=self.SUCCESS if state=="current" else self.GOLD)
+            top+=((2+ncols-1)//ncols)*(rh+9)+3
+            self.setting_control(left,top,left+min(260,span),top+34,t("update_refresh"),"refresh_updates",active=True,size=12);top+=42
+        elif self.settings_tab=="cache_tab":
+            section(t("cache_tab"),t("settings_cache_desc"))
+            disk,ram=self.cache_size();cw=(span-8)/2;rh=66 if small or tight else 90
+            for i,(label,n) in enumerate(((t("cache_disk"),disk),(t("cache_memory"),ram))):
+                x=left+i*(cw+8)
+                self.surface(x,top,x+cw,top+rh,self.PANEL,outline=self.LINE,radius=8)
+                self.dash_text(x+12,top+15,label,10 if small else 12,self.MUTED,width=cw-24)
+                self.dash_text(x+12,top+rh*.59,self.byte_label(n),20 if small else 26,self.GOLD,True,width=cw-24)
+            top+=rh+12
+            self.surface(left,top,right,top+76,self.PANEL,outline=self.LINE,radius=9)
+            self.dash_text(left+12,top+15,t("settings_data_notice"),13,self.TEXT,True,width=span-24)
+            paragraph(left+12,top+29,span-24,t("cache_safe"),11)
+            top+=85
+            pending=time.monotonic()<self.cache_clear_until
+            self.setting_control(left,top,left+min(span,260),top+34,t("cache_confirm" if pending else "cache_clear"),"clear_cache",active=not pending,danger=pending,size=12)
+            top+=42
+            if self.cache_notice:paragraph(left,top,span,self.cache_notice,11,color=self.SUCCESS);top+=25
+        self.dash_text(left,top+9,t("autosave"),11,self.MUTED,width=span)
+
+    def settings_action(self,action,value=None,x=None):
+        if action=="tab":
+            self.settings_tab=value;self.capture=None;self.capture_prev=None;self.settings_notice="";self.cache_clear_until=0;self.cache_notice="";self.page_scroll=0
+        elif action=="close_settings":self.toggle_settings();return
+        elif action=="opacity":
+            self.opacity_drag=True;self.set_opacity(x);return
+        elif action=="avatar":self.show_avatar=not self.show_avatar;self.avatar_frame=None;self.save()
+        elif action=="gender":self.avatar_gender=value;self.avatar_frame=None;self.save()
+        elif action=="language":self.choose_language();return
+        elif action=="clear_cache":self.clear_cache();return
+        elif action=="refresh_updates":self.release.refresh();self.luciole_release.refresh()
+        elif action=="display":
+            self.display[value]=not self.display[value]
+            if not self.display["show_details"]:self.detail_key=None;self.detail_session=None
+            if not self.display["show_mvp"] and self.mode==5:self.mode=0
+            self.save()
+        elif action=="shortcut":self.capture=value;self.capture_prev=None;self.settings_notice=""
+        elif action=="reset_shortcuts":
+            self.bindings=dict(DEFAULT_KEYS);self.capture=None;self.settings_notice=self.t("reset_done");self.save()
+        self.draw()
+
     def preview_key(self,e):
         if self.recipe_editing or getattr(self,"tool_editing",False):return
         if not self.settings_open:return
@@ -2340,46 +2434,10 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         if self.settings_open:
             sx=e.x-getattr(self,"shell_content_offset",0);sw=getattr(self,"shell_view_width",self.W)
             if not 0<=sx<=sw:return
-            if 43<=e.y<=65 and 12<=sx<=sw-12:
-                for tab,x1,x2 in self.setting_tabs:
-                    if x1<=sx<=x2:self.settings_tab=tab;break
-                self.capture=None;self.capture_prev=None;self.settings_notice="";self.cache_clear_until=0;self.cache_notice="";self.draw();return
-            if self.settings_tab=="general":
-                left,track_y,right=self.opacity_track
-                if left-10<=sx<=right+10 and abs(e.y-track_y)<=12:
-                    self.opacity_drag=True;self.set_opacity(sx);return
-                if 119<=e.y<=149 and 12<=sx<=sw-12:
-                    for i,gender in enumerate(("m","f")):
-                        x=sw-166+32*i
-                        if x<=sx<=x+28:
-                            self.avatar_gender=gender;self.avatar_frame=None;self.save();self.draw();return
-                    if sx>=sw-100 or sx<sw-170:
-                        self.show_avatar=not self.show_avatar;self.save();self.draw()
-                    return
-                if 177<=e.y<=207 and 12<=sx<=sw-12:
-                    self.choose_language();return
-            elif self.settings_tab=="cache_tab":
-                if 134<=e.y<=166 and 12<=sx<=sw-12:self.clear_cache();return
-            elif self.settings_tab=="updates":
-                if 181<=e.y<=207 and 12<=sx<=sw-12:
-                    self.release.refresh();self.luciole_release.refresh();self.draw();return
-            elif self.settings_tab=="stats_tab":
-                for key,x1,y1,x2,y2 in self.display_boxes:
-                    if x1<=sx<=x2 and y1<=e.y<=y2:
-                        self.display[key]=not self.display[key]
-                        if not self.display["show_details"]:self.detail_key=None;self.detail_session=None
-                        if not self.display["show_mvp"] and self.mode==5:self.mode=0
-                        self.save();self.draw();return
-            else:
-                if e.y>=self.H-24 and sx<sw//2:
-                    self.bindings=dict(DEFAULT_KEYS);self.capture=None;self.settings_notice=self.t("reset_done")
-                    self.save();self.draw();return
-                top,step=getattr(self,"settings_rows",(72,32))
-                if top<=e.y<top+4*step:
-                    i=(e.y-top)//step
-                    self.capture=list(ACTION_NAMES)[i]
-                    self.capture_prev=None;self.settings_notice="";self.draw();return
-            if e.y>=42:return
+            for action,value,x1,y1,x2,y2 in getattr(self,"settings_boxes",[]):
+                if x1<=sx<=x2 and y1<=e.y<=y2:
+                    self.settings_action(action,value,sx);return
+            if e.y>=36:return
         if self.history_open:
             for action,value,x1,y1,x2,y2 in self.history_boxes:
                 if x1<=e.x<=x2 and y1<=e.y<=y2:
@@ -3769,7 +3827,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
                 self.history_id,self.history_actor,self.coach_open,self.coach_choose,getattr(self,"coach_report",None),
                 self.farm_compare,self.recipe_open,self.recipe_category,self.recipe_job,
                 self.recipe_id,getattr(self,"farm_recipe_purpose",None),getattr(self,"farm_from_leveling",False),getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
-                getattr(self,"lv_category",None))
+                getattr(self,"lv_category",None),self.settings_tab if self.settings_open else None)
 
     def draw(self):
         if self.minimized:return
@@ -3782,7 +3840,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         self.page_max=0
         self._physical_h=actual
         market_view=self.mode==6 and self.farm_compare and not self.recipe_open and not self.history_open and not self.settings_open
-        virtual=max(actual,1150) if market_view and dashboard_variant(self.W,actual)=="compact" else max(actual,500) if not self.settings_open else actual
+        virtual=max(actual,780) if self.settings_open and dashboard_variant(self.W,actual)=="compact" else max(actual,1150) if market_view and dashboard_variant(self.W,actual)=="compact" else max(actual,500)
         self.H=virtual
         try:self._draw_layout()
         finally:self.H=actual
@@ -3809,9 +3867,11 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             y1=max(top,y1-offset);y2=min(bottom,y2-offset)
             return (*prefix,x1,y1,x2,y2) if y1<y2 else None
         for attr in ("main_tab_boxes","role_tab_boxes","global_sort_boxes","row_boxes",
-                     "farm_boxes","farm_name_boxes","history_boxes","rank_regions","breadcrumb_boxes"):
+                     "farm_boxes","farm_name_boxes","history_boxes","rank_regions","breadcrumb_boxes","settings_boxes"):
             if hasattr(self,attr):setattr(self,attr,[b for box in getattr(self,attr) if (b:=clip(box))])
         if self.detail_back:self.detail_back=clip(self.detail_back)
+        if getattr(self,"settings_open",False) and hasattr(self,"opacity_track"):
+            x1,ty,x2=self.opacity_track;self.opacity_track=(x1,ty-offset,x2)
         self.sale_points=[(x,y-offset,stamp,price,qty) for x,y,stamp,price,qty in self.sale_points if top<=y-offset<bottom]
         self.window_boxes=[(a,x1,y1+(actual-virtual if y1>=virtual-virtual_footer else 0),x2,
                             y2+(actual-virtual if y1>=virtual-virtual_footer else 0)) for a,x1,y1,x2,y2 in self.window_boxes]
@@ -3873,8 +3933,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         c=self.canvas;w=self.W;h=self.H
         mode=("TOP","DPS","TANK","HEAL","COMP","MVP","FARM","LEVELING")[self.mode]
         if self.settings_open:
-            self.draw_settings()
-            if self.preview:self.root.geometry(f"{w}x{h}")
+            self.draw_settings();self.draw_footer(compact)
             return
         if self.history_open:
             self.draw_breadcrumb_section(self.history_trail(),38,lambda:self.draw_history(compact),"history");self.draw_footer(compact);return
@@ -3884,6 +3943,8 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.draw_catalogue_list(compact);self.draw_footer(compact);return
         if self.mode==6 and self.recipe_open and self.recipe_id is not None and not self.farm_tool and not self.farm_compare:
             self.draw_catalogue_detail(compact);self.draw_footer(compact);return
+        if self.mode==6 and self.farm_tool=="opportunities" and hasattr(self,"draw_opportunities_dashboard"):
+            self.draw_opportunities_dashboard(compact);self.draw_footer(compact);return
         if not shared:
             cell=(w-22)/3
             for i,k in enumerate(("combat","farm","leveling")):
@@ -4217,7 +4278,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
                 c.create_line(w-18+i,h-4,w-4,h-18+i,fill=self.GOLD,width=1)
         for i in c.find_all():
             if i not in previous:c.addtag_withtag("fixed_footer",i)
-        if self.inline_avatar() and not self.waiting_token and not self.history_open and self.mode<6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=88,gender=self.avatar_gender)
+        if self.inline_avatar() and not self.waiting_token and not self.settings_open and not self.history_open and self.mode<6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=88,gender=self.avatar_gender)
         self.avatar_frame=None
         if self.preview:self.root.geometry(f"{w}x{getattr(self,'_physical_h',h)}")
     def personal_rows(self,summary):

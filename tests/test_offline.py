@@ -211,17 +211,18 @@ class OfflineTests(unittest.TestCase):
 
     def test_update_panel_fits_minimum_window(self):
         o=object.__new__(APP["Overlay"])
-        o.canvas=Mock();o.W=300;o.H=250;o.language="fr";o.settings_tab="updates"
-        o.text=Mock();o.fit=lambda label,*args:label
+        o.canvas=Mock();o.W=300;o.H=780;o.language="fr";o.settings_tab="updates"
+        o.dash_text=Mock();o.dash_font=Mock();o.dash_font.return_value.measure.return_value=60
         o.release=APP["ReleaseCheck"]();o.release.latest="1.5.1";o.release.state="current"
         o.luciole_release=APP["ReleaseCheck"]("1.4.1",APP["LUCIOLE_RELEASE_API"])
         o.luciole_release.latest="1.5.0";o.luciole_release.state="newer"
         o.draw_settings()
-        labels=[x.args[2] for x in o.text.call_args_list]
+        labels=[x.args[2] for x in o.dash_text.call_args_list]
         self.assertIn("LUCIOLE",labels);self.assertIn("DEUCALION",labels)
         self.assertTrue(any("1.5.0" in str(x) for x in labels))
-        self.assertTrue(any("Luciole.exe" in str(x) for x in labels))
-        self.assertLess(max(x.args[1] for x in o.text.call_args_list),o.H)
+        self.assertTrue(any("Luciole.exe" in str(x.kwargs.get("text")) for x in o.canvas.create_text.call_args_list))
+        self.assertLess(max(x.args[1] for x in o.dash_text.call_args_list),o.H)
+        self.assertTrue(any(b[0]=="refresh_updates" for b in o.settings_boxes))
 
     def test_complete_locales(self):
         self.assertEqual(len(APP["LANGUAGES"]),100)

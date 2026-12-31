@@ -22,6 +22,15 @@ _lang("search","Analyser","Analyze","Analysieren","分析")
 _lang("cancel","Arrêter","Stop","Stopp","停止")
 _lang("sample","Échantillon · marge brute hors taxes et temps.","Sample · gross margin before tax/time.","Stichprobe · Marge vor Steuern/Zeit.","サンプル・税/時間除外。")
 _lang("op_empty","Lance l'analyse pour comparer les ventes réelles.","Start analysis to compare actual sales.","Analyse für tatsächliche Verkäufe starten.","分析して実際の売上を比較。")
+_lang("opp_sample_short","Échantillon","Sample","Stichprobe","標本")
+_lang("opp_done","Analyse terminée","Analysis complete","Analyse abgeschlossen","分析完了")
+_lang("opp_count","{n} opportunités","{n} opportunities","{n} Chancen","{n}件の機会")
+_lang("opp_gross","Marge brute / craft","Gross margin / craft","Bruttomarge / Herstellung","粗利益 / 製作")
+_lang("opp_unit","Valeur / unité","Value / unit","Wert / Stück","単価")
+_lang("opp_find","Recherche des recettes rentables","Finding profitable recipes","Rentable Rezepte werden gesucht","有益なレシピを検索中")
+_lang("opp_finding_gather","Recherche des ressources rentables","Finding profitable resources","Rentable Ressourcen werden gesucht","有益な素材を検索中")
+_lang("opp_wait","Les résultats apparaîtront au fil des vérifications.","Results appear as items are checked.","Ergebnisse erscheinen während der Prüfung.","確認しながら結果を表示します。")
+_lang("opp_short_progress","{checked}/{shortlisted} vérifiés","{checked}/{shortlisted} checked","{checked}/{shortlisted} geprüft","{checked}/{shortlisted} 確認")
 _lang("op_progress","Présélection {screened}/{eligible} · vérifiés {checked}/{shortlisted}","Screened {screened}/{eligible} · checked {checked}/{shortlisted}","Auswahl {screened}/{eligible} · geprüft {checked}/{shortlisted}","候補 {screened}/{eligible} · 確認 {checked}/{shortlisted}")
 _lang("op_sales","Ventes 7 j / 7 j précéd. : {now} / {prev}","Sales 7d / prior 7d: {now} / {prev}","Verkäufe 7 T / davor: {now} / {prev}","販売7日/前7日: {now} / {prev}")
 _lang("op_margin","Marge brute/craft : {value}","Gross margin/craft: {value}","Marge/Herst.: {value}","製作利益: {value}")
@@ -253,7 +262,11 @@ class FarmToolsUI:
                 self.farm_tool=None;self.farm_scroll=0;self.hide_tool_fields()
                 if self.farm_recipe_purpose:self.recipe_id=None
                 self.craft_coach_token=None
+        elif action=="tool_opp_jobs":
+            self.opp_jobs_open=not getattr(self,"opp_jobs_open",False)
+            self.farm_scroll=0
         elif action=="tool_opp_select":
+            self.opp_jobs_open=False
             if value not in JOBS or value==self.opp_job:return True
             if self.opp_progress and not self.opp_progress.done:self.stop_opportunities()
             self.opp_job=value;self.farm_scroll=0
@@ -352,79 +365,158 @@ class FarmToolsUI:
         elif self.farm_tool=="planner":self.draw_craft_plan(button,active)
         elif self.farm_tool=="craftcoach":self.draw_craft_coach(button,active)
         self.hide_tool_fields(active)
-    def draw_opportunities(self,button,active):
+    def draw_opportunities_dashboard(self,compact):
+        """Dedicated responsive view with the application's shared shell."""
+        self.farm_boxes=[];self.farm_name_boxes=[]
+        active=set()
+        self.draw_opportunities(None,active,compact=compact)
+        self.hide_tool_fields(active)
+    def draw_opportunities(self,button,active,compact=None):
         w=self.W;h=self.H-self.footer_extra()
-        self.text(12,104,self.tool_t("opportunities"),self.WARM,11,True)
-        label=self.t("recipe_job_"+str(self.opp_job))
-        self.text(w-12,104,self.fit(label,w-150,8,True),self.GOLD,8,True,"e")
-        dense=h<380
-        # A compact icon strip at 300px; larger targets whenever space allows.
-        gap=4 if w>=390 else 3
-        cell=min(40,(w-24-gap*10)/11);start=(w-(11*cell+10*gap))/2
-        icon_h=26 if dense else 31
-        for i,(job,code) in enumerate(JOBS.items()):
-            x=start+i*(cell+gap);selected=job==self.opp_job
-            self.surface(x,116,x+cell,116+icon_h,self.SELECTED if selected else self.CARD,outline=self.GOLD if selected else self.LINE,radius=5)
-            if not self.image_icon("job",code,x+cell/2,116+icon_h/2,min(26,int(cell-3),icon_h-5)):
-                self.text(x+cell/2,116+icon_h/2,code,self.GOLD if selected else self.MUTED,8 if cell>=28 else 7,True,"center")
-            self.farm_boxes.append(("tool_opp_select",job,x,116,x+cell,116+icon_h))
-            self.farm_name_boxes.append((self.t("recipe_job_"+str(job)),x,116,x+cell,116+icon_h))
-        default_level=getattr(self.reader.avatar,"level",None) or 100 if self.reader.avatar.job==self.opp_job else 100
-        if dense:
-            # Bigger numbers and labels on one row preserve a result at overlay minimum.
-            self.text(12,158,self.fit(self.tool_t("level"),w*.27-14,9,True),self.WARM,9,True)
-            self.tool_field("opp_level",default_level,w*.28,146,46,active,height=25,font_size=10)
-            self.text(w*.45,158,self.fit(self.tool_t("minsales"),w*.55-60,9,True),self.WARM,9,True)
-            self.tool_field("opp_min",5,w-55,146,43,active,height=25,font_size=10)
-            controls_y=178
+        small=bool(compact) if compact is not None else (w<420 or h<470)
+        wide=w>=900 and not small
+        left=8 if small else 12;right=w-left
+        width=right-left
+        c=self.canvas
+        pad=6 if small else 12
+        # The same palette and text primitives as the other Figma-based screens.
+        card="#20242a";status_card=self.PANEL
+        button_h=24 if small else 34
+        top=40 if small else 50
+        title_y=top+12 if small else top+24
+        back_w=58 if small else 80
+        back_x=right-back_w
+        self.draw_back_button(back_x,top,right,top+button_h)
+        self.farm_boxes.append(("tool_back",None,back_x,top,right,top+button_h))
+        self.dash_text(left,title_y,self.tool_t("opportunities"),17 if small else 30,self.TEXT,True,width=width-back_w-8)
+        wid=self.market.worlds.get(self.farm_world)
+        dc=next((name for name,ids in self.market.centers.items() if wid is not None and wid in ids),"")
+        world=(self.farm_world+(" · "+dc if dc else "")) if self.farm_world else self.t("farm_pick_world")
+        if small:
+            world_y=top+29
+            self.dash_text(right,world_y,world,10,self.MUTED,False,"e",width)
+            self.farm_boxes.append(("world",None,left,world_y-8,right,world_y+8))
+            y=world_y+11
         else:
-            field_w=min(90,(w-32)/4)
-            self.text(12,161,self.tool_t("level"),self.WARM,10,True)
-            self.text(w/2+8,161,self.fit(self.tool_t("minsales"),w/2-20,10,True),self.WARM,10,True)
-            field_h=34 if self.desktop_type_boost() else 28
-            self.tool_field("opp_level",default_level,12,174,field_w,active,height=field_h,font_size=11)
-            self.tool_field("opp_min",5,w/2+8,174,field_w,active,height=field_h,font_size=11)
-            controls_y=174+field_h+12
-        button(12,controls_y,w*.27,self.tool_t("auto") if self.opp_quality=="AUTO" else self.opp_quality,"tool_opp_quality")
-        busy=self.opp_progress is not None and not self.opp_progress.done
-        button(w*.29,controls_y,w*.69,self.tool_t("search") if not busy else "…","tool_opp_start")
-        if busy:button(w*.71,controls_y,w-12,self.tool_t("cancel"),"tool_opp_stop")
-        notice_y=controls_y+29;progress_y=controls_y+44;rows_top=controls_y+55
+            world_right=back_x-12
+            world_left=left+min(width*.5,300)
+            self.dash_text(world_right,title_y,world,13,self.MUTED,False,"e",max(30,world_right-world_left))
+            self.farm_boxes.append(("world",None,world_left,top,world_right,top+button_h+12))
+            y=top+58
+        icon_open=not small or getattr(self,"opp_jobs_open",False)
+        if icon_open:
+            gap=4 if small else 5
+            size=min(48 if not small else 28,(width-10*gap)/(11 if small else 12))
+            ih=26 if small else 34
+            for i,(job,code) in enumerate(JOBS.items()):
+                x=left+i*(size+gap);selected=job==self.opp_job
+                self.surface(x,y,x+size,y+ih,self.SELECTED if selected else self.CARD,
+                             outline=self.GOLD if selected else "",radius=6)
+                if not self.image_icon("job",code,x+size/2,y+ih/2,min(26,int(size-4),ih-5)):
+                    self.dash_text(x+size/2,y+ih/2,code,9 if small else 11,self.GOLD if selected else self.MUTED,True,"center",size-3)
+                self.farm_boxes.append(("tool_opp_select",job,x,y,x+size,y+ih))
+                self.farm_name_boxes.append((self.t("recipe_job_"+str(job)),x,y,x+size,y+ih))
+            if not small:
+                x=left+11*(size+gap)
+                self.dash_button(x,y,min(right,x+max(55,size+10)),y+ih,self.tool_t("home"),"farm_home",size=11)
+            y+=ih+(5 if small else 18)
+        # Three values in one defined card; the level and min sales remain editable.
+        field_h=34 if small else 76
+        col=(width-2*pad)/3
+        self.surface(left,y,right,y+field_h,card,radius=8)
+        label_size=9 if small else 12
+        field_label_y=y+(9 if small else 20)
+        value_y=y+(25 if small else 44)
+        label=self.t("recipe_job_"+str(self.opp_job))
+        for i,k in enumerate(("job","level","minsales")):
+            x=left+pad+i*col
+            self.dash_text(x,field_label_y,self.tool_t(k),label_size,self.MUTED,width=col-4)
+        ix=left+pad+(8 if small else 11)
+        icon=15 if small else 22
+        has_icon=self.image_icon("job",JOBS[self.opp_job],ix,value_y,icon)
+        job_x=ix+icon/2+4 if has_icon else left+pad
+        self.dash_text(job_x,value_y,label+(" ▾" if small else ""),12 if small else 18,self.TEXT,True,width=max(20,left+pad+col-job_x-4))
+        if small:self.farm_boxes.append(("tool_opp_jobs",None,left,y,left+pad+col,y+field_h))
+        default_level=(getattr(self.reader.avatar,"level",None) or 100) if self.reader.avatar.job==self.opp_job else 100
+        for i,key,default in ((1,"opp_level",default_level),(2,"opp_min",5)):
+            self.tool_field(key,default,left+pad+i*col,value_y-(9 if small else 14),col-8,active,height=17 if small else 28,font_size=9 if small else 14)
+            entry,_=self.tool_fields[key]
+            entry.configure(bg=card,fg=self.TEXT,insertbackground=self.TEXT,justify="left",font=self.dash_font(12 if small else 18,True))
+        y+=field_h+(5 if small else 14)
         p=self.opp_progress
+        busy=p is not None and not p.done
+        quality=self.tool_t("auto") if self.opp_quality=="AUTO" else self.opp_quality
+        qwidth=55 if small else 100
+        self.dash_button(left,y,left+qwidth,y+button_h,quality,"tool_opp_quality",size=11)
+        self.dash_button(left+qwidth+6,y,min(right,left+qwidth+6+(100 if small else 160)),y+button_h,self.tool_t("cancel" if busy else "search"),"tool_opp_stop" if busy else "tool_opp_start",size=11)
+        if small and width>=186:
+            self.dash_text(right,y+button_h/2,self.tool_t("opp_sample_short"),9,self.MUTED,False,"e",max(12,width-qwidth-112))
+        y+=button_h+(4 if small else 22)
+        try:key=(self.farm_world,self.opp_job,self.tool_integer("opp_level",100,1,100),self.tool_integer("opp_min",5,1,100),self.opp_quality if self.opp_job<16 else "NQ")
+        except ValueError:key=None
+        stale=p is not None and key!=self.opp_key
         notice=self.tool_notice or self.tool_t("sample")
-        if p and any(row.partial for row in p.rows):notice=self.tool_t("op_incomplete")
-        self.text(12,notice_y,self.fit(notice,w-24,8),self.MUTED,8)
-        if p is None:
-            self.text(12,progress_y,self.fit(self.tool_t("op_empty"),w-24,8),self.TEXT,8);return
-        try:current=(self.farm_world,self.opp_job,self.tool_integer("opp_level",100,1,100),self.tool_integer("opp_min",5,1,100),self.opp_quality if self.opp_job<16 else "NQ")
-        except ValueError:current=None
-        if current!=self.opp_key:
-            self.text(12,progress_y,self.fit(self.tool_t("op_stale"),w-24,8),self.GOLD,8);return
-        progress=self.tool_t("op_progress",screened=p.screened,eligible=p.eligible,checked=p.checked,shortlisted=p.shortlisted)
-        if p.failed:progress+=" | "+self.tool_t("op_errors",n=p.failed)
-        if p.phase=="error":progress=self.tool_t("op_error")+" · "+progress
-        if p.phase=="cancelled":progress=self.tool_t("op_paused")
-        self.text(29 if busy else 12,progress_y,self.fit(progress,w-(41 if busy else 24),8),self.MUTED,8)
-        if busy:self.draw_loader(18,progress_y)
+        if p and not stale and any(row.partial for row in p.rows):notice=self.tool_t("sample")+" · "+self.tool_t("op_incomplete")
+        if not small:
+            self.dash_text(left,y,notice,12,self.MUTED,width=width)
+            y+=17
+        # Always expose the sample disclosure, including in the compact viewport.
+        status_h=45 if small else 100
+        self.surface(left,y,right,y+status_h,status_card,radius=8)
+        self.farm_name_boxes.append((notice,left,y,right,y+status_h))
+        if p is None or stale:
+            status=self.tool_t("op_stale" if stale else "op_empty")
+            self.dash_text(left+pad,y+status_h/2,status,12 if small else 16,self.GOLD if stale else self.TEXT,True,width=width-2*pad)
+            return
+        phase=p.phase
+        title=self.tool_t("op_busy" if busy else "op_error" if phase=="error" else "op_paused" if phase=="cancelled" else "opp_done")
+        title_color=self.GOLD if busy or phase=="cancelled" else self.DANGER if phase=="error" else self.SUCCESS
+        self.dash_text(left+pad,y+(12 if small else 22),title,12 if small else 17,title_color,True,width=width-2*pad)
+        progress=self.tool_t("opp_short_progress",checked=p.checked,shortlisted=p.shortlisted) if small and p.shortlisted else self.tool_t("op_progress",screened=p.screened,eligible=p.eligible,checked=p.checked,shortlisted=p.shortlisted)
+        if p.failed:progress+=" · "+self.tool_t("op_errors",n=p.failed)
+        self.dash_text(left+pad,y+(27 if small else 47),progress,9 if small else 12,self.MUTED,width=width-2*pad)
+        if busy:
+            frac=(p.checked/max(1,p.shortlisted)) if p.shortlisted else p.screened/max(1,p.eligible)
+            track_y=y+(36 if small else 67);th=4 if small else 8
+            self.surface(left+pad,track_y,right-pad,track_y+th,self.TRACK,radius=th/2)
+            if frac>0:self.surface(left+pad,track_y,left+pad+max(3,(width-2*pad)*min(1,frac)),track_y+th,self.GOLD,radius=th/2)
         rows=p.rows
+        y+=status_h+(5 if small else 14)
         if not rows:
-            self.text(12,rows_top+8,self.fit(self.tool_t("op_none" if p.done else "op_busy"),w-24,9),self.TEXT,9);return
-        top=rows_top;step=self.row_step(49);cap=max(1,(h-31-top)//step)
+            if not small:
+                center_y=min(y+65,h-56)
+                self.dash_text(w/2,center_y,self.tool_t(("opp_find" if self.opp_job<16 else "opp_finding_gather") if busy else "op_none"),18,self.TEXT,True,"center",width)
+                if busy:self.dash_text(w/2,center_y+26,self.tool_t("opp_wait"),13,self.MUTED,False,"center",width)
+            elif p.done:self.dash_text(left,y+8,self.tool_t("op_none"),10,self.MUTED,width=width)
+            return
+        self.dash_text(left,y+(6 if small else 9),self.tool_t("opp_count",n=len(rows)),11 if small else 15,self.TEXT,True,width=width)
+        top=y+(15 if small else 25);rh=40 if small else 78;gap=5 if small else 14
+        step=rh+gap
+        cap=max(1,int((h-30-top+gap)//step))
         self.farm_scroll=min(self.farm_scroll,max(0,len(rows)-cap))
         catalog=self.recipe_catalog if self.opp_job<16 else self.resource_catalog
         for i,row in enumerate(rows[self.farm_scroll:self.farm_scroll+cap]):
-            y=top+i*step
-            if y+step>h-29:break
-            self.surface(12,y,w-12,y+step-3,self.ROW,radius=5)
+            yy=top+i*step
+            if yy+rh>h-27:break
+            self.surface(left,yy,right,yy+rh,card,radius=7)
+            ico=20 if small else 32
+            ix=left+pad+ico/2
+            icon_found=self.image_icon("item",row.item,ix,yy+rh/2,ico)
+            name_x=ix+ico/2+4 if icon_found else left+pad
+            margin_x=left+width*(.50 if small else .48)
+            quality_x=left+width*(.79 if small else .82)
             name=catalog.name(row.item,self.language)
-            self.text(19,y+10+self.row_pad(),self.fit(name,w-107,9,True),self.TEXT,9,True)
-            self.text(w-19,y+10+self.row_pad(),f"Lv {row.level}",self.MUTED,8,False,"e")
-            quality_x=w-24-self.font(8).measure(f"Lv {row.level}")
-            self.text(quality_x,y+10+self.row_pad(),row.quality,self.GOLD if row.quality=="HQ" else self.MUTED,8,row.quality=="HQ","e")
-            self.text(19,y+24+self.row_pad(),self.fit(self.tool_t("op_margin",value=self.tool_money(row.margin)) if self.opp_job<16 else self.tool_t("op_value",value=self.tool_money(row.unit_price)),w-38,9,True),self.SUCCESS if row.margin is not None and row.margin>0 else self.WARM,9,True)
-            self.text(19,y+36+self.row_pad(),self.fit(self.tool_t("op_sales",now=str(row.sales_week)+("+" if row.partial else ""),prev=str(row.previous_week)+("+" if row.partial else "")),w-38,8),self.MUTED,8)
-            self.farm_boxes.append(("tool_opp_result",(row.recipe_id,row.quality),12,y,w-12,y+step-3))
-        self.draw_scrollbar("farm_scroll",w-9,top,h-29,len(rows),cap)
+            self.dash_text(name_x,yy+(11 if small else 25),name,10 if small else 15,self.TEXT,True,width=max(10,margin_x-name_x-6))
+            sale_num=lambda n:str(n)+("+" if row.partial else "")
+            sales=(sale_num(row.sales_week)+" / "+sale_num(row.previous_week)) if small else self.tool_t("op_sales",now=sale_num(row.sales_week),prev=sale_num(row.previous_week))
+            self.dash_text(name_x,yy+(27 if small else 45),sales,9 if small else 12,self.MUTED,width=max(10,margin_x-name_x-6))
+            self.dash_text(margin_x,yy+(11 if small else 24),self.tool_t("opp_gross" if self.opp_job<16 else "opp_unit"),8 if small else 12,self.MUTED,width=quality_x-margin_x-4)
+            self.dash_text(margin_x,yy+(27 if small else 51),self.tool_money(row.margin if self.opp_job<16 else row.unit_price),12 if small else 22,self.SUCCESS,True,width=quality_x-margin_x-4)
+            self.dash_text(quality_x,yy+(11 if small else 25),row.quality,11 if small else 14,self.GOLD if row.quality=="HQ" else self.MUTED,True)
+            self.dash_text(quality_x,yy+(27 if small else 45),f"Lv {row.level}",10 if small else 12,self.MUTED)
+            self.farm_boxes.append(("tool_opp_result",(row.recipe_id,row.quality),left,yy,right,yy+rh))
+            self.farm_name_boxes.append((name+" · "+self.tool_t("op_sales",now=sale_num(row.sales_week),prev=sale_num(row.previous_week))+" · "+self.tool_money(row.margin if self.opp_job<16 else row.unit_price),left,yy,right,yy+rh))
+        self.draw_scrollbar("farm_scroll",w-6,top,h-29,len(rows),cap)
     def draw_craft_plan(self,button,active):
         w=self.W;h=self.H-self.footer_extra();r=self.current_tool_recipe()
         if not r:return
