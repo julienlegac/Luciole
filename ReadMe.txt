@@ -1,4 +1,5 @@
-LUCIOLE (FFXIV METER)
+LUCIOLE (FFXIV METER) — 2.0.0 / Obsidian & Champagne
+Windows x64 / version stable : https://github.com/julienlegac/Luciole/releases/tag/v2.0.0
 Developed by Ozzlo
 GitHub: https://github.com/julienlegac
 X: https://x.com/Ozzlo_
@@ -33,7 +34,7 @@ INTERFACE AND CONTROLS
 - Luciole is always independently movable; drag it to any monitor and maximize it there. It remains above FFXIV when the game is foreground, but not above unrelated applications.
 - End: exit. Page Up / Page Down: switch combat categories.
 - Combat and Professions tabs remain accessible while waiting for data.
-- The square window button maximizes within the game area; press again to restore the previous size.
+- The square window button maximizes within the monitor work area, preserving taskbar access; press again to restore the previous size.
 - Minimizing does not stop collection. Long lists can be scrolled with the mouse wheel or vertical scrollbar.
 - The first launch defaults to English. Choose from 100 interface languages using the flags in Settings. Translations are machine-assisted; game names use official translations where available, otherwise English.
 
@@ -43,9 +44,9 @@ COMBAT
 - Healer: raw HPS, total healing, DPS and KOs. Overheal is exact only with all healing confirmed; a partial sample shows its actual percentage and coverage. N/A means no confirmed heal. Effective HPS stays unavailable on incomplete data.
 - Global MVP: DPS 100% damage; tank 35% shared aggro proxy, 15% individual participation, 30% verified mitigation, 20% damage; healer 80% effective healing and verified shield absorption, 20% damage. Same KO penalty for all roles. Unavailable data displays N/A and partial scores carry ~. See README.md.
 - Duty sessions retain the entire run across pulls and internal zoning; only live session identities are retained.
-- Combat history and player details show recorded statistics and abilities.
+- History: chronological fight cards, sortable fight-detail metrics with column pages, and clickable actor details. The Coach is separate from the fight table; all screens preserve recorded data. On narrow windows, use column arrows or Shift + mouse wheel for more metrics.
 - Confirmed job summons contribute outgoing damage and healing to their player owner, never their own KOs or action cadence. Chocobos remain separate; unresolved ownership is not inferred.
-- History > Coach: select your character when needed, filter by job, view observed actions/min, gaps and KOs. Old records without timing show only recorded values; this is not a rotation score.
+- History > Coach: choose your character and job, review observed actions, combos, GCD interruptions, cooldown opportunities and utility/defensive/healing actions. Advice respects observable job level and duty sync; missing gauges/actions are never guessed. Old records without sequences remain informational; no absolute grade.
 - Counting starts without changing zones. Player identity, job and territory are confirmed only from current-session events, never from old identity caches. If information is incomplete, change zones to fully initialize it.
 
 PROFESSIONS
@@ -56,10 +57,10 @@ PROFESSIONS
 - Resources: browse gathering jobs by level and search for items. Click row stars to save/remove favorites. Demand uses observed 14-day histories on the selected World: at least 50 units and 5 transactions per day on at least 10 days. Filter by favorites and/or confirmed demand; verification is progressive, not a guarantee of sales.
 - Clickable breadcrumbs in nested views: jump straight back to a parent instead of retracing each screen.
 - Responsive Obsidian & Champagne Professions dashboard, with session value, quantities and last receipt, searchable/filterable inventory and the original resource pictograms.
-- Four direct Professions shortcuts: Catalog (recipes/resources), Opportunities, Plan craft and Craft coach. Select a recipe directly in either tool; Tracker returns to the ledger.
+- Four direct Professions shortcuts: Catalog (recipes/resources), Opportunities, Plan craft and Craft coach. Both craft tools share the Plan & Craft coach job/recipe picker. Tracker returns to the ledger.
 - Professions > Opportunities: screen recipes or gatherable items by job, level, quality and minimum observed transactions in each of two rolling seven-day periods. Ranks a bounded sample (up to 24 exact history checks) by estimated gross margin and demand; not an exhaustive market ranking or a sales guarantee.
 - Professions > Plan craft (or recipe detail): enter desired output, NQ stock and estimated buy/sell tax rates. Calculate required materials, missing quantities, cash outlay and estimated net margin including stock replacement value. Actual stack sizes and fees vary; missing quotes remain unknown. Copy the shopping list.
-- Professions > Craft coach (or recipe detail): enter job level, Craftsmanship, Control, CP, initial quality and whether Manipulation is unlocked. Suggest a manually executed rotation with simulated progress, quality, durability and CP at each step. Durability may reach zero on the finishing action only; otherwise the craft fails. Normal conditions only; expert/adjustable recipes are unsupported. Verify in trial synthesis; no game automation.
+- Professions > Craft coach (or recipe detail): confirmed live crafting stats can prefill the editable inputs; enter job level, Craftsmanship, Control, CP, initial quality and whether Manipulation is unlocked. Suggest a manually executed rotation with simulated progress, quality, durability and CP at each step. Durability may reach zero on the finishing action only; otherwise the craft fails. Normal conditions only; expert/adjustable recipes are unsupported. Verify in trial synthesis; no game automation.
 - Direct receipts are tracked while FFXIV runs; native logs are reconciled only after game and launcher exit. Some fallback receipts are deferred.
 - Select your World to estimate market value. Universalis provides market data. The weighted unit-price average uses the latest 50 available sales of the selected quality (within the last 7 days), regardless of stack size.
 - Click an item to compare Worlds within the same data center (listing price, average sale price and gross price difference to your selected World). Taxes, availability and actual sale volume are not guaranteed.
@@ -135,7 +136,7 @@ INTERFACE ET COMMANDES
 - Inser : réduire/restaurer dans la barre des tâches Windows ; cliquer sur l'icône pour restaurer.
 - Fin : quitter. Page haut / Page bas : changer de catégorie de combat.
 - Les onglets Combat et Métiers restent accessibles pendant l'attente de données.
-- Le bouton carré agrandit la fenêtre sur le moniteur choisi ; appuyer de nouveau restaure la taille précédente.
+- Le bouton carré agrandit la fenêtre à la zone de travail du moniteur choisi, sans masquer la barre des tâches ; appuyer de nouveau restaure la taille précédente.
 - Luciole est toujours déplaçable sur l’écran voulu. Elle reste au premier plan lorsque FFXIV est actif, sans recouvrir les autres applications.
 - La collecte continue pendant la réduction. Les listes longues sont défilables avec la molette ou la barre verticale.
 - L'anglais est utilisé au premier lancement. Choisir parmi 100 langues d'interface via les drapeaux dans les paramètres. Les traductions sont assistées automatiquement ; les noms du jeu utilisent les traductions officielles disponibles, sinon l'anglais.
@@ -148,7 +149,8 @@ COMBAT
 - Les invocations de job identifiées contribuent aux dégâts et soins de leur propriétaire, sans lui compter leurs K.O. ni leurs actions dans Coach. Les chocobos restent séparés ; aucun lien ambigu n'est déduit.
 - Les sessions en donjon cumulent les combats et transitions internes ; seules les identités de la session en cours sont conservées.
 - L'historique des combats et les fiches des joueurs présentent les statistiques et compétences enregistrées.
-- Historique > Coach : sélectionner son personnage si nécessaire et le job. Cadence d’actions observées, intervalles et K.O. ; anciennes données disponibles uniquement, sans note de rotation.
+- Historique : cartes de combats chronologiques, détail du combat triable, colonnes paginées et fiches des acteurs. En fenêtre étroite, utiliser les flèches ou Maj + molette pour changer de colonnes.
+- Historique > Coach : choisir son personnage et le job ; examiner les actions observées, combos, interruptions de GCD, temps de recharge conditionnels et actions de soutien/défense/soins. Conseils compatibles avec le niveau et le contenu lorsque connus ; anciennes données sans séquence informatives, pas de note absolue.
 - Le comptage commence sans changement de zone. L'identité, le métier et la zone sont confirmés uniquement à partir des événements de la session actuelle, jamais d'anciens caches d'identité. Si les données restent partielles, changer de zone pour terminer l'initialisation.
 
 MÉTIERS
@@ -159,10 +161,10 @@ MÉTIERS
 - Ressources : parcourir les métiers de récolte par niveau et rechercher un objet. Les étoiles des lignes ajoutent ou retirent des favoris. Demande : au moins 50 unités et 5 transactions par jour sur au moins 10 des 14 derniers jours glissants, sur le monde choisi. Filtres cumulables, vérification progressive, sans garantie de vente.
 - Fil d'Ariane cliquable dans les vues imbriquées : retour direct au niveau choisi.
 - Accueil Métiers Obsidian & Champagne : barre latérale en grand, résumé en compact, valeur, quantités et dernier gain ; inventaire avec recherche, filtre de métier et icônes originales.
-- Quatre raccourcis directs dans Métiers : Catalogue (recettes/ressources), Opportunités, Planifier et Coach artisanat. Choisir directement une recette dans les deux outils ; Suivi ramène au tableau.
+- Quatre raccourcis directs dans Métiers : Catalogue (recettes/ressources), Opportunités, Planifier et Coach artisanat. Les deux outils partagent le sélecteur Planifier & Coach artisanat. Suivi ramène au tableau.
 - Métiers > Opportunités : filtrer recettes ou ressources par métier, niveau, qualité et nombre minimal de transactions observées sur chacune de deux semaines glissantes. Classement sur un échantillon limité (24 historiques vérifiés au plus), selon la marge brute estimée et la demande ; aucune garantie de vente.
 - Métiers > Planifier (ou fiche recette) : saisir la quantité souhaitée, le stock NQ et les frais d'achat/vente estimés. Calcul des composants nécessaires, quantités manquantes, dépense et marge nette estimée en incluant la valeur du stock. Lots et frais réels variables ; prix absents non estimés. Liste de courses copiable.
-- Métiers > Coach artisanat (ou fiche recette) : saisir niveau, habileté, contrôle, PS, qualité initiale et déblocage de Manipulation. Rotation manuelle proposée avec progression, qualité, solidité et PS simulés à chaque action. La solidité peut atteindre 0 uniquement sur l'action qui termine la synthèse ; avant cela, c'est un échec. États normaux uniquement ; recettes expertes/ajustables non prises en charge. Vérifier en synthèse d'essai ; aucune automatisation du jeu.
+- Métiers > Coach artisanat (ou fiche recette) : les statistiques confirmées peuvent préremplir les champs modifiables ; saisir niveau, habileté, contrôle, PS, qualité initiale et déblocage de Manipulation. Rotation manuelle proposée avec progression, qualité, solidité et PS simulés à chaque action. La solidité peut atteindre 0 uniquement sur l'action qui termine la synthèse ; avant cela, c'est un échec. États normaux uniquement ; recettes expertes/ajustables non prises en charge. Vérifier en synthèse d'essai ; aucune automatisation du jeu.
 - Le suivi direct reste actif en jeu ; les journaux natifs sont réconciliés uniquement après fermeture du jeu et de son lanceur. Certaines remontées complémentaires sont différées.
 - Choisir son monde avant d'estimer la valeur marchande. Les prix proviennent d'Universalis. Le prix moyen unitaire est pondéré par quantité sur les 50 dernières ventes disponibles de la qualité choisie (7 derniers jours), sans filtre de taille des lots.
 - Cliquer sur un objet pour comparer les mondes du même centre de données (prix des annonces, moyenne de vente et écart brut vers le monde choisi). Taxes, disponibilité et volume réel des ventes ne sont pas garantis.

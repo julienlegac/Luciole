@@ -1,10 +1,10 @@
 # Changelog
 
-## 2.0.0 - graphical launcher and refreshed interface
+## 2.0.0 — Obsidian & Champagne (stable)
 
 - Native Windows taskbar minimize/restore replaces the old floating badge; collection continues while minimized. Maximizing uses the monitor work area, preserving access to the taskbar.
 - Always independent desktop positioning, with foreground-aware topmost behavior over FFXIV and no attach/detach toggle.
-- Clear gold-accented Back controls, grouped job icons and larger filters, responsive desktop typography, larger actions, dashboard cards and chart spacing while preserving compact mode.
+- Consistent neutral Back controls, grouped job icons and larger filters, responsive desktop typography, larger actions, dashboard cards and chart spacing while preserving compact mode.
 - A calmer dark-and-gold interface with shared surfaces, clearer navigation, team KPI cards, compact rankings, responsive extra combat columns, and refreshed Professions, recipes, history, Coach and settings.
 - Combat finishes the Obsidian & Champagne redesign: centered idle card with original animated waiting sprite, responsive live player and team metric cards, consistent rank/detail surfaces, and compact scrolling; calculations and tab reordering remain intact.
 - Actual character name above the labeled location in the live combat header; more room between role rows and inside the footer.
@@ -21,7 +21,7 @@
 - Rework all five Settings tabs in the shared visual direction: responsive controls, searchable language picker, shortcut capture, display toggles, separate update cards and cache confirmation.
 - Responsive Opportunities dashboard from Figma, using real profession icons, parameter cards, live analysis progress and aligned result cards; compact results remain scrollable.
 - Professions > Opportunities: screen recipes or gatherable items by job, level, quality and minimum observed transactions in each of two rolling seven-day periods. Ranks a bounded sample (up to 24 exact history checks) by estimated gross margin and demand; not an exhaustive market ranking or a sales guarantee.
-- The Plan craft and Craft coach entries share the new artisan picker and responsive dashboard styles with live inputs; clickable breadcrumb parents remain available. History list and fight detail use responsive cards and paginated combat metrics without dropping recorded data.
+- The Plan craft and Craft coach entries share the Plan & Craft coach artisan picker and responsive dashboard styles with live inputs; clickable breadcrumb parents remain available. History list and fight detail use responsive cards, sortable paginated metrics, authentic job icons, clickable breadcrumb and actor details without dropping recorded data. Personal Coach has a dedicated responsive view.
 - Professions > Plan craft (or recipe detail): enter desired output, NQ stock and estimated buy/sell tax rates. Calculate required materials, missing quantities, cash outlay and estimated net margin including stock replacement value. Actual stack sizes and fees vary; missing quotes remain unknown. Copy the shopping list.
 - Professions > Craft coach (or recipe detail): enter job level, Craftsmanship, Control, CP, initial quality and whether Manipulation is unlocked. Suggest a manually executed rotation with simulated progress, quality, durability and CP at each step. Automatically prefill confirmed current crafter stats from supported PlayerStats packets when received. Normal conditions only; expert/adjustable recipes are unsupported. Verify in trial synthesis; no game automation.
 - Craft coach shows durability before and after each action and explicitly distinguishes zero durability on completion from premature failure.
