@@ -3780,7 +3780,6 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if self.show_avatar:
             slot=64 if small else 72;pad=8 if small else 20
             sx=left+pad;sy=cy-36
-            self.surface(sx,cy-36,sx+slot,cy+36,"#242830",radius=6)
             self.wait_sprite_origin=(sx+(slot-64)/2,sy)
             draw_waiting_sprite(self.canvas,int(time.monotonic()*5)%4,*self.wait_sprite_origin)
             x=sx+slot+(8 if small else 20);anchor="w";tw=max(36,right-x-pad)
