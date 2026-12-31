@@ -3032,6 +3032,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.open_farm_destination("catalog" if action=="recipes" else "home" if action=="farm_home" else value)
         elif action=="recipe_category":
             self.recipe_category=value;self.recipe_job=None;self.recipe_id=None;self.recipe_query="";self.recipe_expanded.clear();self.recipe_group_query=None;self.farm_scroll=0
+            self.catalog_placeholder=False;self.tool_set("catalog_search","")
             if value=="gather" and self.resource_catalog is None:self.resource_catalog=ResourceCatalog()
         elif action=="recipe_favorite":
             if value in self.recipe_favorites:self.recipe_favorites.remove(value)
@@ -3712,7 +3713,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
 
     def _draw_layout(self):
         if self.minimized:return
-        tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None) or self.dash_is_home()) and not self.minimized and not self.settings_open and not self.history_open
+        tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None) or self.dash_is_home() or self.dash_is_catalogue()) and not self.minimized and not self.settings_open and not self.history_open
         self.dashboard_active=False;self.shell_content_offset=0;self.shell_view_width=self.W;self.shell_nav_boxes=[];self.shell_nav_labels=[]
         if not tools_active and hasattr(self,"tool_fields"):self.hide_tool_fields()
         if not (self.mode==6 and self.recipe_open and not getattr(self,"farm_tool",None) and self.recipe_job is not None and self.recipe_id is None and not self.minimized and not self.settings_open and not self.history_open):self.hide_recipe_search()
@@ -3757,6 +3758,8 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             return
         if self.history_open:
             self.draw_breadcrumb_section(self.history_trail(),38,lambda:self.draw_history(compact),"history");self.draw_footer(compact);return
+        if self.dash_is_catalogue():
+            self.draw_catalogue_root(compact);return
         if not shared:
             cell=(w-22)/3
             for i,k in enumerate(("combat","farm","leveling")):

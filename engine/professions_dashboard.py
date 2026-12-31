@@ -9,6 +9,15 @@ from engine.recipes import normalized
 BG="#101113"; NAV="#141518"; CARD="#181a1d"; LINE="#292c30"; HEAD="#202226"
 BUTTON="#24262a"; SELECTED="#302a22"; GOLD="#d9bc85"; TEXT="#f3f0ea"; MUTED="#969ba5"
 DASH_I18N={
+    "catalog_intro":("Explorez les recettes et les ressources par métier.","Explore recipes and resources by profession.","Rezepte und Rohstoffe nach Beruf entdecken.","職業別のレシピと素材を閲覧。"),
+    "catalog_search":("Rechercher un métier…","Search professions…","Beruf suchen…","職業を検索…"),
+    "catalog_craft":("MÉTIERS D’ARTISANAT","CRAFTING PROFESSIONS","HANDWERKSBERUFE","製作職"),
+    "catalog_gather":("MÉTIERS DE RÉCOLTE","GATHERING PROFESSIONS","SAMMELBERUFE","採集職"),
+    "catalog_view_recipes":("Voir les recettes","View recipes","Rezepte ansehen","レシピを見る"),
+    "catalog_view_resources":("Voir les ressources","View resources","Rohstoffe ansehen","素材を見る"),
+    "catalog_count":("{n} métiers","{n} professions","{n} Berufe","{n} 職業"),
+    "catalog_choose":("Sélectionnez un métier pour explorer son catalogue.","Select a profession to explore its catalog.","Wähle einen Beruf, um den Katalog zu erkunden.","職業を選択してカタログを閲覧。"),
+    "catalog_empty":("Aucun métier correspondant.","No matching professions.","Keine passenden Berufe.","該当する職業なし。"),
     "market_average":("VENTE MOYENNE","AVERAGE SALE","DURCHSCHNITTSVERKAUF","平均販売"),
     "market_best":("MEILLEUR ACHAT","BEST BUY","BESTER KAUF","最安値"),
     "market_sales":("{n} ventes / 7 j","{n} sales / 7 d","{n} Verkäufe / 7 T","{n} 件 / 7 日"),
@@ -53,6 +62,12 @@ def filtered_rows(rows,query,job):
     return [(row,quote,label) for row,quote,label in rows if
             (not q or q in normalized(label) or q in normalized(row.name)) and
             (not job or row.job==job or JOB_CODES.get(job) in possible_jobs(row.item))]
+
+def catalog_job_matches(category,query,label_for):
+    q=normalized(query.strip())
+    jobs=range(16,19) if category=="gather" else range(8,16)
+    return [j for j in jobs if not q or q in normalized(label_for(j)) or q in normalized(JOB_CODES[j])]
+
 
 class ProfessionsDashboard:
     def dash_is_home(self):
@@ -234,6 +249,102 @@ class ProfessionsDashboard:
         self.dash_text(x+m,y+(58 if h>=100 else h*.46),value,big,GOLD if gold else TEXT,True,width=w-2*m-extra)
         self.dash_text(x+m,y+h-20,sub,12 if h>=100 else 11,MUTED,width=w-2*m-extra)
         if avatar:self.dash_avatar_origin=(x+w-m-15,y+h/2)
+
+    def dash_is_catalogue(self):
+        return (self.mode==6 and self.recipe_open and self.recipe_job is None and self.recipe_id is None
+                and not self.farm_tool and not self.farm_recipe_purpose and not self.farm_compare
+                and not self.settings_open and not self.history_open)
+
+    def catalog_search_field(self,x,y,w,h,active):
+        key="catalog_search";new=key not in self.tool_fields
+        self.tool_field(key,"",x,y,w,active,height=h,font_size=10)
+        entry,var=self.tool_fields[key]
+        entry.configure(bg=CARD,fg=MUTED if getattr(self,"catalog_placeholder",False) else TEXT,insertbackground=TEXT,justify="left",font=self.dash_font(12))
+        if new:
+            self.catalog_placeholder=False
+            def focus(_e):
+                if self.catalog_placeholder:self.catalog_placeholder=False;var.set("");entry.configure(fg=TEXT)
+            entry.bind("<FocusIn>",focus,add="+")
+            def change(_e):
+                self.catalog_placeholder=False;self.farm_scroll=0;self.nextdraw=0
+            entry.bind("<KeyRelease>",change,add="+")
+        if (not var.get() or getattr(self,"catalog_placeholder",False)) and self.root.focus_get()!=entry:
+            self.catalog_placeholder=True
+            if var.get()!=self.t("catalog_search"):var.set(self.t("catalog_search"))
+            entry.configure(fg=MUTED)
+
+    def draw_catalogue_root(self,compact):
+        """Job cards on both catalogue categories; existing recipe/ingredient views are untouched."""
+        w=self.W;h=self.H;t=self.t;wide=getattr(self,"shell_content_offset",0)>=200
+        small=not getattr(self,"shell_content_offset",0)
+        left=10 if small else 12;right=w-(10 if small else 12);span=right-left
+        active=set()
+        gather=self.recipe_category=="gather"
+        world_id=self.market.worlds.get(self.farm_world)
+        dc=next((k for k,ids in self.market.centers.items() if world_id is not None and world_id in ids),"")
+        world=self.farm_world+(" · "+dc if dc else "") if self.farm_world else t("farm_pick_world")
+        if small:
+            self.dash_text(left,46,"‹ "+t("tab_farm")+" / "+t("recipe_library"),12,TEXT,True,width=span-80)
+            self.breadcrumb_boxes.append(("farm_home",left,36,right-72,56))
+            self.dash_button(right-66,36,right,59,self.tool_t("home"),"farm_home",active=True,size=11)
+            self.dash_text(left,66,world,10,MUTED,width=span)
+            self.farm_boxes.append(("world",None,left,57,right,75))
+            tabs_y=79;tabs_h=26
+        else:
+            self.dash_text(left,49,t("tab_farm")+" / "+t("recipe_library"),12,MUTED,width=span-170)
+            self.breadcrumb_boxes.append(("farm_home",left,39,left+max(80,self.dash_font(12).measure(t("tab_farm"))),59))
+            self.dash_text(right,47,world,12,MUTED,anchor="e",width=160)
+            self.farm_boxes.append(("world",None,right-164,35,right,56))
+            self.dash_text(left,78,t("recipe_library"),34 if wide else 26,TEXT,True,width=span-190)
+            self.dash_text(left,110,t("catalog_intro"),13 if wide else 12,MUTED,width=span)
+            self.dash_button(right-162,62,right-84,94,self.tool_t("home"),"farm_home",active=True)
+            self.dash_button(right-78,62,right,94,t("back"),"recipe_back")
+            tabs_y=137;tabs_h=34
+        tab_w=(span-6)/2 if small else min(132,(span-12)/3)
+        for i,(category,token) in enumerate((("craft","recipe_catalog"),("gather","recipe_resources"))):
+            x=left+i*(tab_w+6)
+            self.dash_button(x,tabs_y,x+tab_w,tabs_y+tabs_h,t(token),"recipe_category",category,active=self.recipe_category==category,size=12)
+        search_y=tabs_y+tabs_h+7 if small else tabs_y
+        search_w=span if small else min(260 if wide else 210,span-2*(tab_w+6)-8)
+        search_x=left if small else right-search_w
+        search_h=25 if small else tabs_h
+        self.surface(search_x,search_y,search_x+search_w,search_y+search_h,CARD,outline=LINE,radius=6)
+        self.catalog_search_field(search_x+8,search_y+3,search_w-16,search_h-6,active)
+        query="" if getattr(self,"catalog_placeholder",False) else self.tool_get("catalog_search","")
+        jobs=catalog_job_matches(self.recipe_category,query,lambda j:t("recipe_job_"+str(j)))
+        section_y=search_y+search_h+11 if small else tabs_y+tabs_h+16
+        self.dash_text(left,section_y,t("catalog_gather" if gather else "catalog_craft"),10,GOLD,True,width=span-65)
+        self.dash_text(right,section_y,t("catalog_count",n=len(jobs)),10,MUTED,anchor="e",width=65)
+        cols=4 if wide else 2;gap=10 if wide else 8 if not small else 5
+        cw=(span-(cols-1)*gap)/cols
+        rh=142 if wide else 86 if not small else 31
+        rowtop=section_y+19 if not small else section_y+10
+        if not wide and not small:
+            # At the smallest medium window all cards must fit above the shared footer.
+            rh=min(rh,max(48,(h-40-rowtop-3*gap)/4))
+        for i,j in enumerate(jobs):
+            xx=left+(i%cols)*(cw+gap);yy=rowtop+(i//cols)*(rh+gap)
+            self.surface(xx,yy,xx+cw,yy+rh,CARD,outline=LINE,radius=8 if not small else 5)
+            name=t("recipe_job_"+str(j))
+            icon=46 if wide else min(38,int(rh-12)) if not small else 20
+            ix=xx+14 if not small else xx+5;iy=yy+14 if wide else yy+(rh-icon)/2
+            self.surface(ix,iy,ix+icon,iy+icon,SELECTED,radius=7 if not small else 4)
+            # Use the same real job-icon cache as the rest of Luciole. No text acronym.
+            if not self.image_icon("job",JOB_CODES[j],ix+icon/2,iy+icon/2,icon-4):
+                if ("job",JOB_CODES[j]) in self.icons.pending:self.draw_loader(ix+icon/2,iy+icon/2,4 if small else 7)
+            label_x=xx+14 if wide else ix+icon+8
+            title_y=yy+89 if wide else yy+rh*.36 if not small else yy+rh/2
+            self.dash_text(label_x,title_y,name,18 if wide else 14 if not small else 11,TEXT,True,width=xx+cw-label_x-16)
+            if not small:
+                self.dash_text(label_x,yy+114 if wide else yy+rh*.69,t("catalog_view_resources" if gather else "catalog_view_recipes"),11,MUTED,width=xx+cw-label_x-16)
+            self.dash_text(xx+cw-12,yy+rh-27 if wide else yy+rh/2,"›",16 if not small else 12,GOLD,False,"center")
+            self.farm_boxes.append(("recipe_job",j,xx,yy,xx+cw,yy+rh))
+            self.farm_name_boxes.append((name,xx,yy,xx+cw,yy+rh))
+        if not jobs:self.dash_text(left,rowtop+18,t("catalog_empty"),12,MUTED,width=span)
+        end=rowtop+((len(jobs)+cols-1)//cols)*(rh+gap)
+        if not small and h-56>end:self.dash_text(left,h-54,t("catalog_choose"),12,MUTED,width=span)
+        self.hide_tool_fields(active)
+        self.draw_footer(small)
 
     def draw_market_dashboard(self):
         """Responsive item market, with live quotes and clickable world history."""

@@ -67,3 +67,13 @@ class ProfessionsDashboardTests(unittest.TestCase):
         self.assertTrue(any(x[0]=="market_jump" for x in o.farm_boxes))
         self.assertTrue(any(x[0]=="chart_quality" for x in o.farm_boxes))
         self.assertTrue(any(c.args[2]=="100 Gils" for c in o.dash_text.call_args_list))
+
+    def test_catalogue_search_preserves_both_job_categories(self):
+        from engine.professions_dashboard import catalog_job_matches
+        names={8:"Menuisier",9:"Forgeron",10:"Armurier",11:"Orfèvre",12:"Tanneur",13:"Couturier",14:"Alchimiste",15:"Cuisinier",16:"Mineur",17:"Botaniste",18:"Pêcheur"}
+        self.assertEqual(catalog_job_matches("craft","",names.get),list(range(8,16)))
+        self.assertEqual(catalog_job_matches("gather","",names.get),[16,17,18])
+        self.assertEqual(catalog_job_matches("craft","orfevre",names.get),[11])
+        self.assertEqual(catalog_job_matches("gather","pecheur",names.get),[18])
+        self.assertEqual(catalog_job_matches("craft","BSM",names.get),[9])
+        self.assertEqual(catalog_job_matches("gather","forgeron",names.get),[])
