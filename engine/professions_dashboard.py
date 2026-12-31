@@ -153,6 +153,7 @@ class ProfessionsDashboard:
         if group=="tab":self.main_tab_boxes.append((action,x,y,x2,y2))
         elif group=="window":self.window_boxes.append((action,x,y,x2,y2))
         elif group=="history":self.history_boxes.append((action,value,x,y,x2,y2))
+        elif group=="detail":self.detail_back=(x,y,x2,y2)
         else:self.farm_boxes.append((action,value,x,y,x2,y2))
 
     def dash_window_controls(self):

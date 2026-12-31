@@ -2735,28 +2735,30 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         c=self.canvas;self.surface(x,y,x+size,y+size,self.CARD,outline=color,radius=5)
         if not self.image_icon("job",job,x+size/2,y+size/2,size-4):
             self.text(x+size/2,y+size/2,job,color,7,True,"center")
-    def inline_avatar(self):return self.show_avatar and self.H>=350
+    def inline_avatar(self):return self.show_avatar and (self.H>=350 or getattr(self,"mode",6)<6)
     def draw_role_tabs(self):
         self.role_tab_boxes=[];w=self.W;c=self.canvas
-        drag=self.role_drag
-        moving=drag and drag["active"]
+        drag=self.role_drag;moving=drag and drag["active"]
         order=reordered_role_tabs(self.role_tab_order,drag["mode"],drag["index"],self.display["show_mvp"]) if moving else self.role_tab_order
         modes=self.visible_role_tabs(order)
         names={0:self.t("mode_TOP"),1:self.t("mode_DPS"),2:self.t("mode_TANK"),3:self.t("mode_HEAL"),4:self.t("mode_COMP"),5:self.t("mode_MVP")}
-        self.surface(12,66,w-12,90,self.PANEL,radius=6)
-        cell=(w-24)/len(modes)
+        small=not getattr(self,"shell_content_offset",0)
+        x=8 if small else 12;top=74 if small else 66;height=26 if small else 42
+        self.combat_tabs_bottom=top+height
+        self.surface(x,top,w-x,top+height,"#191c20",radius=7)
+        cell=(w-2*x-4)/len(modes)
         for i,mode in enumerate(modes):
-            x1=12+i*cell;x2=x1+cell-2;active=self.mode==mode
+            x1=x+2+i*cell;x2=x1+cell-2;active=self.mode==mode
             dragged=moving and mode==drag["mode"]
-            if active or dragged:
-                self.surface(x1+2,68,x2-1,88,self.SELECTED,outline=self.OWN_BORDER if dragged else "",radius=5)
-                c.create_line(x1+8,87,x2-6,87,fill=self.GOLD,width=2,capstyle="round")
-            self.text((x1+x2)/2,78,self.fit(names[mode],cell-6,8,active or dragged),self.WARM if active or dragged else self.MUTED,8,active or dragged,"center")
-            self.role_tab_boxes.append((mode,x1,66,x2,90))
-        self.rule(94)
+            if active or dragged:self.surface(x1,top+2,x2,top+height-2,"#393124",outline=self.OWN_BORDER if dragged else "",radius=5)
+            self.text((x1+x2)/2,top+height/2,self.fit(names[mode],cell-5,8 if small else 10,active or dragged),self.WARM if active or dragged else self.MUTED,8 if small else 10,active or dragged,"center")
+            self.role_tab_boxes.append((mode,x1,top,x2,top+height))
+
     def rank_background(self,x1,y1,x2,y2,background,local=False):
         # The local row stays unambiguously marked without a heavy gold frame.
-        self.canvas.create_rectangle(x1,y1,x2,y2,fill=self.OWN_BG if local else background,outline="")
+        if local:self.canvas.create_rectangle(x1,y1,x2,y2,fill=self.OWN_BG,outline="")
+        elif getattr(self,"mode",0)<6 and not getattr(self,"history_open",False):self.surface(x1,y1,x2,y2,background,radius=6)
+        else:self.canvas.create_rectangle(x1,y1,x2,y2,fill=background,outline="")
         if local:
             self.canvas.create_line(x1+2,y1+3,x1+2,y2-3,fill=self.OWN_BORDER,width=3,capstyle="round")
     def global_columns(self,width):
@@ -2772,7 +2774,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         key="rank:GLOBAL";cols=self.global_columns(w)
         labels={"name":self.t("history_actor"),"dps":"DPS","hps":"HPS","dtps":"DTPS","damage":self.t("stat_damage"),"heal":self.t("stat_heal"),"deaths":"K.O."}
         if self.global_sort not in {k for k,_,_ in cols}:self.global_sort="dps";self.global_desc=True
-        self.surface(12,top,w-12,top+24,self.CARD,radius=5)
+        self.surface(12,top,w-12,top+24,"#30343a",radius=5)
         for name,x,cw in cols:
             label=labels[name]+(" ▾" if self.global_desc else " ▴") if name==self.global_sort else labels[name]
             self.text(x+8 if name=="name" else x+cw-(5 if name=="deaths" else 8),top+12,self.fit(label,cw-(6 if name=="deaths" else 16),8,True),self.WARM if name==self.global_sort else self.MUTED,8,True,"w" if name=="name" else "e")
@@ -2790,7 +2792,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         mx={k:max([1]+[v[k] for v in rows]) for k in ("dps","hps","dtps")}
         for i,v in enumerate(rows[offset:offset+cap]):
             y=top+i*step;color=COLORS[v["role"]]
-            self.rank_background(12,y,w-12,y+step-2,self.PANEL if i%2 else self.ROW,v.get("is_local",False))
+            self.rank_background(12,y,w-12,y+step-2,"#20242a" if i%2 else self.PANEL,v.get("is_local",False))
             icon=22 if compact else 32 if self.desktop_type_boost() else 24
             self.job_badge(v["job"],19,y+(step-icon)/2,color,icon)
             name_x=57 if self.desktop_type_boost() else 48;name_w=cols[0][2]-(name_x-12)-8
@@ -2913,7 +2915,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         metric=lambda v:v["dps"] if r in ("DPS","COMP") else v["single"] if r=="TANK" else (v.get(heal_key) or 0)
         mx=max([1]+[metric(v) for v in rows])
         for i,v in enumerate(rows[offset:offset+limit],offset+1):
-            value=metric(v);self.rank_background(x,y+1,x+w,y+row_h-2,self.ROW,v.get("is_local",False))
+            value=metric(v);self.rank_background(x,y+1,x+w,y+row_h-3,"#20242a",v.get("is_local",False))
             c.create_line(x+8,y+row_h-6,x+w-8,y+row_h-6,fill=self.TRACK,width=3,capstyle="round")
             if value>0:c.create_line(x+8,y+row_h-6,x+8+(w-16)*value/mx,y+row_h-6,fill=color,width=3,capstyle="round")
             cy=y+10+self.row_pad()
@@ -3767,20 +3769,25 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         return self.W,self.H
 
     def draw_wait(self,top=66):
-        # Empty state is only the content area, never a separate window.
-        w,h=self.W,self.H-self.footer_extra();bottom=h-30
-        center=(top+bottom)/2
-        left=max(8,(w-324)//2);base=max(top,round(center-36))
-        self.wait_sprite_origin=(left,base)
-        self.surface(max(12,left-7),max(top,base-8),min(w-12,left+330),min(bottom,base+84),self.PANEL,outline=self.LINE,radius=10)
+        w=self.W;small=not getattr(self,"shell_content_offset",0)
+        physical=getattr(self,"_physical_h",self.H)
+        h=min(self.H,physical) if self.mode<6 else self.H
+        bottom=max(top+94,h-self.footer_extra()-30)
+        width=min(w-24,390);height=94 if small else 132
+        height=min(height,max(90,bottom-top-8))
+        left=(w-width)/2;right=left+width;cy=(top+bottom)/2;base=cy-height/2
+        self.surface(left,base,right,base+height,"#191c20",outline="#30343a",radius=10)
         if self.show_avatar:
+            slot=64 if small else 72;pad=8 if small else 20
+            sx=left+pad;sy=cy-36
+            self.surface(sx,cy-36,sx+slot,cy+36,"#242830",radius=6)
+            self.wait_sprite_origin=(sx+(slot-64)/2,sy)
             draw_waiting_sprite(self.canvas,int(time.monotonic()*5)%4,*self.wait_sprite_origin)
-            x=left+74;anchor="w";width=min(240,w-x-12)
-        else:x=w/2;anchor="center";width=min(310,w-24)
+            x=sx+slot+(8 if small else 20);anchor="w";tw=max(36,right-x-pad)
+        else:x=(left+right)/2;anchor="center";tw=width-24
         warning=self.combat_initialization_needed()
-        self.canvas.create_text(x,center-13 if warning else center,text=self.t(self.waiting_token),width=width,fill="#e8d8ba",anchor=anchor,justify="left" if self.show_avatar else "center",font=("Segoe UI",10,"bold"),tags=("waiting_label",))
-        if warning:
-            self.canvas.create_text(x,center+15,text=self.t("zone_init_wait"),width=width,fill="#e8c77d",anchor=anchor,justify="left" if self.show_avatar else "center",font=("Segoe UI",9),tags=("waiting_label",))
+        self.canvas.create_text(x,cy-12 if warning else cy,text=self.t(self.waiting_token),width=tw,fill=self.TEXT,anchor=anchor,justify="left" if self.show_avatar else "center",font=self.dash_font(12 if small else 18,True),tags=("waiting_label",))
+        if warning:self.canvas.create_text(x,cy+(17 if small else 16),text=self.t("zone_init_wait"),width=tw,fill="#e6c98f",anchor=anchor,justify="left" if self.show_avatar else "center",font=self.dash_font(10 if small else 13),tags=("waiting_label",))
         self.avatar_frame=None
 
     def wait_menu(self,e):
@@ -3972,24 +3979,29 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if self.mode==6:
             self.draw_breadcrumb_section(self.farm_trail(),68,lambda:self.draw_farm(compact),"farm");self.draw_footer(compact);return
         self.draw_role_tabs()
+        role_bottom=self.combat_tabs_bottom
         if self.waiting_token:
-            self.draw_wait(top=96);self.draw_footer(compact);return
+            self.draw_wait(top=role_bottom+8);self.draw_footer(compact);return
         if self.reader.selected is None or self.reader.status!="live":
             token={"live":"init_direct","connecting":"direct_connect","version":"direct_version","collector_start":"collector_start","collector_failed":"collector_failed"}.get(self.reader.status,"direct_unavailable")
-            self.text(12,108,self.fit(self.t(token),w-24,10,True),"#e8c77d",10,True)
+            self.dash_text(12,role_bottom+18,self.t(token),13,self.GOLD,True,width=w-24)
             self.draw_footer(compact);return
         if self.detail_session is not None and self.detail_session is not self.reader.selected:
             self.detail_key=None;self.detail_session=None
         s=self.detail_session if self.detail_key is not None else (getattr(self.reader,"latest_victory",None) or self.reader.selected) if mode=="MVP" else self.reader.selected
         if s is not self.rank_session:
             self.rank_session=s;self.rank_scroll.clear();self.mvp_scroll=0
-        content_top=(188 if compact else 194) if self.inline_avatar() else (155 if compact else 161)
-        needs_init=self.combat_initialization_needed()
-        if needs_init and not self.inline_avatar():content_top+=14
-        label_x=66 if compact and self.inline_avatar() else 82 if self.inline_avatar() else 20
-        self.surface(12,97,w-12,content_top-5,self.PANEL,radius=7)
+        small=not getattr(self,"shell_content_offset",0);wide=w>=680 and not small
+        tiny=small and getattr(self,"_physical_h",h)<350
+        head=role_bottom+(6 if tiny else 12);needs_init=self.combat_initialization_needed();has_avatar=self.inline_avatar()
+        label_x=(76 if compact else 90) if has_avatar else 24
+        self.combat_avatar_offset=head+(1 if tiny else 3)
+        head_h=(74 if tiny else 90 if small else 106)+(17 if needs_init else 0)
+        self.surface(12,head,w-12,head+head_h,"#191c20",outline="#30343a",radius=9)
+        if has_avatar:self.surface(16,head+6,label_x-8,head+head_h-(3 if tiny else 8),"#242830",radius=7)
+        content_top=head+head_h+(6 if tiny else 12)
         if not s:
-            self.text(label_x,109,self.fit(self.t("wait"),w-label_x-12,11,True),size=11,bold=True)
+            self.dash_text(label_x,head+18,self.t("wait"),14,self.TEXT,True,width=w-label_x-24)
         else:
             zone_label=self.zone_label(s.zone_id,s.zone)
             current=self.reader.current
@@ -3998,20 +4010,20 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             local_name=s.names.get(s.local_id,"") if s.local_id else ""
             if not local_name and self.reader.identity_confirmed:local_name=self.reader.avatar.name
             local_name=self.actor_label(local_name) if local_name else self.t("self_pending")
-            self.text(label_x,107,self.fit(local_name,w-label_x-20,11 if compact else 12,True),self.TEXT,11 if compact else 12,True)
-            self.text(label_x,123,self.fit(self.t("combat_location",zone=zone_label),w-label_x-20,8),self.WARM,8)
-            self.text(label_x,138,self.fit(self.t("combat",n=len(s.party),time=clock(s.duration()),state=self.t("live" if s is self.reader.current and s.hostile and not self.reader.finished and time.time()-s.last<=20 else "last")),w-label_x-20,8),self.MUTED,8)
-            ranks=s.ranked()
-            if self.inline_avatar() and not needs_init:
-                players=all_players(ranks)
-                metrics=((self.t("team_dps"),self.brief_stat(sum(v["dps"] for v in players)),COLORS["DPS"]),
-                         (self.t("team_hps"),self.brief_stat(sum(v["hps"] for v in players)),COLORS["HEAL"]),
-                         (self.t("team_ko"),str(sum(v["deaths"] for v in players)),self.TEXT))
-                cw=(w-label_x-20-8)/3;yy=150 if compact else 154;hh=content_top-yy-10
-                for i,(label,value,color) in enumerate(metrics):
-                    self.metric_card(label_x+i*(cw+4),yy,cw,hh,label,value,color)
-            if needs_init:
-                self.text(label_x,content_top-8,self.fit(self.t("zone_init_hint"),w-label_x-10,8), "#e8c77d",8,True)
+            ranks=s.ranked();players=all_players(ranks)
+            info_right=w*.52 if wide else w-23
+            self.dash_text(label_x,head+(12 if tiny else 17),local_name,14 if small else 21,self.TEXT,True,width=info_right-label_x-10)
+            self.dash_text(label_x,head+(25 if tiny else 34 if small else 41),self.t("combat_location",zone=zone_label),11 if small else 13,self.GOLD,width=info_right-label_x-10)
+            state=self.t("live" if s is self.reader.current and s.hostile and not self.reader.finished and time.time()-s.last<=20 else "last")
+            self.dash_text(label_x,head+(38 if tiny else 49 if small else 60),self.t("combat",n=len(s.party),time=clock(s.duration()),state=state),10 if small else 12,self.MUTED,width=info_right-label_x-10)
+            metrics=((self.t("team_dps"),self.brief_stat(sum(v["dps"] for v in players)),COLORS["DPS"]),(self.t("team_hps"),self.brief_stat(sum(v["hps"] for v in players)),COLORS["HEAL"]),(self.t("team_ko"),str(sum(v["deaths"] for v in players)),self.TEXT))
+            mx=info_right+8 if wide else label_x;yy=head+15 if wide else head+(46 if tiny else 61 if small else 74);hh=76 if wide else 25
+            cw=(w-mx-24-8)/3
+            for i,(label,value,color) in enumerate(metrics):
+                x=mx+i*(cw+4);self.surface(x,yy,x+cw,yy+hh,"#242830",radius=6)
+                self.dash_text(x+5,yy+(16 if wide else 7),label,12 if wide else 9,self.MUTED,width=cw-10)
+                self.dash_text(x+5,yy+(49 if wide else 19),value,22 if wide and w<900 else 24 if wide else 11,color,True,width=cw-10)
+            if needs_init:self.dash_text(label_x,head+head_h-7,self.t("zone_init_hint"),10,self.GOLD,True,width=w-label_x-22)
             if not s.party and not s.pet_events and mode!="COMP":self.text(12,content_top+12,self.fit(self.t("wait"),w-24,9),self.MUTED,9)
             if self.detail_key is not None:
                 self.draw_breadcrumb_section(self.combat_trail(s),content_top,lambda:self.draw_detail(s,ranks,content_top,compact),"detail")
@@ -4222,7 +4234,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             step=self.row_step(22);cap=max(1,(h-124)//step)
             self.history_offset=min(self.history_offset,max(0,len(lines)-cap))
             for i,(label,right) in enumerate(lines[self.history_offset:self.history_offset+cap]):
-                y=94+i*step;self.surface(12,y,w-12,y+step-2,self.ROW,radius=4)
+                y=94+i*step;self.surface(12,y,w-12,y+step-3,"#20242a",radius=6)
                 self.text(19,y+10+self.row_pad(),self.fit(label,w-150,9),self.TEXT,9)
                 self.text(w-19,y+10+self.row_pad(),self.fit(right,116,9),"#e8d8ba",9,True,"e")
             self.draw_scrollbar("history_offset",w-9,94,h-30,len(lines),cap)
@@ -4296,7 +4308,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                 c.create_line(w-18+i,h-4,w-4,h-18+i,fill=self.GOLD,width=1)
         for i in c.find_all():
             if i not in previous:c.addtag_withtag("fixed_footer",i)
-        if self.inline_avatar() and not self.waiting_token and not self.settings_open and not self.history_open and self.mode<6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=88,gender=self.avatar_gender)
+        if self.inline_avatar() and not self.waiting_token and not self.settings_open and not self.history_open and self.mode<6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=getattr(self,"combat_avatar_offset",88),gender=self.avatar_gender)
         self.avatar_frame=None
         if self.preview:self.root.geometry(f"{w}x{getattr(self,'_physical_h',h)}")
     def personal_rows(self,summary):
@@ -4316,7 +4328,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if not v:return
         color=COLORS[v["role"]]
         self.surface(12,top,w-12,top+24,self.CARD,radius=5)
-        self.draw_back_button(12,top,95,top+24)
+        self.dash_button(12,top,95,top+24,self.t("back"),"back",group="detail",size=11)
         self.text(w-20,top+12,self.fit(v["job"]+"  "+self.actor_label(v["name"]),w-114,10,True),color,10,True,"e")
         self.detail_back=(12,top,95,top+24)
         stats,crit,hits=s.player_details(self.detail_key)
@@ -4561,7 +4573,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             mode="ko" if a.dead else a.anim if wall<a.anim_until else "idle"
             frame=(a.job,self.avatar_gender,a.hp,a.maxhp,a.shield,mode,int(wall*2) if mode in ("idle","ko") else int((wall-a.anim_start)*15),tuple((k,int((wall-t)*15)) for k,t in a.active_effects(wall).items()))
             if frame!=self.avatar_frame:
-                draw_avatar(self.canvas,a,wall,self.W<390 or self.H<470,offset_y=88,gender=self.avatar_gender);self.scroll_sprite("avatar");self.avatar_frame=frame
+                draw_avatar(self.canvas,a,wall,self.W<390 or self.H<470,offset_y=getattr(self,"combat_avatar_offset",88),gender=self.avatar_gender);self.scroll_sprite("avatar");self.avatar_frame=frame
         if not self.minimized:self.animate_loaders(now)
         if not self.preview:self.position()
         self.root.after(65,self.tick)
