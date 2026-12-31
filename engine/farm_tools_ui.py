@@ -66,6 +66,8 @@ _lang("coach_model","Hypothèse : états normaux. Conseils manuels, pas d'exécu
 _lang("coach_busy","Recherche d'une rotation…","Searching for a rotation…","Rotation wird gesucht…","回し検索中…")
 _lang("coach_no_plan","Pas de rotation sûre trouvée avec ces paramètres.","No safe rotation found for these parameters.","Keine sichere Rotation gefunden.","安全な回しが見つかりません。")
 _lang("coach_ready","Synthèse simulée terminée","Simulated synthesis complete","Synthese simuliert abgeschlossen","製作シミュレーション完了")
+_lang("coach_zero_final","0 de solidité à la fin : réussite simulée.","0 durability at completion: simulated success.","0 Haltbarkeit am Ende: simuliert erfolgreich.","完成時の耐久度 0：シミュレーション成功")
+_lang("coach_durability_rule","0 de solidité avant la fin = échec.","0 durability before completion = failure.","0 Haltbarkeit vor Abschluss = Fehlschlag.","完成前に耐久度 0 で失敗")
 _lang("coach_progress","Prog.","Prog.","Fortschr.","進捗")
 _lang("coach_quality","Qualité","Quality","Qualität","品質")
 _lang("coach_durability","Solid.","Dur.","Haltb.","耐久")
@@ -484,18 +486,25 @@ class FarmToolsUI:
         if result is None:self.text(12,125,self.fit(self.tool_t("coach_no_plan"),w-24,9),self.MUTED,9);return
         label=self.tool_t("coach_ready" if result.complete else "coach_no_plan")
         self.text(12,120,self.fit(label,w-24,9,True),self.SUCCESS if result.complete else self.GOLD,9,True)
-        self.text(12,136,self.fit(self.tool_t("coach_stats",progress=f"{result.progress}/{stats.difficulty}",quality=f"{result.quality}/{stats.quality}",durability=result.steps[-1].durability if result.steps else stats.durability),w-24,8),self.TEXT,8)
+        final_durability=result.steps[-1].durability if result.steps else stats.durability
+        zero_final=result.complete and final_durability==0
+        self.text(12,136,self.fit(self.tool_t("coach_stats",progress=f"{result.progress}/{stats.difficulty}",quality=f"{result.quality}/{stats.quality}",durability=f"{final_durability}/{stats.durability}"),w-24,8),self.TEXT,8)
         lang=self.language
         copy="\n".join(f"{i+1}. {step.label(lang)}" for i,step in enumerate(result.steps))
         if copy and result.complete:button(w-125,146,w-12,self.tool_t("coach_copy"),"tool_craft_copy",copy)
         self.text(12,176,self.fit(self.tool_notice or self.tool_t("coach_trial"),w-24,7),self.MUTED,7)
-        top=190;step_h=self.row_step(31);cap=max(1,(h-32-top)//step_h)
+        rule=self.tool_t("coach_zero_final" if zero_final else "coach_durability_rule")
+        self.text(12,191,self.fit(rule,w-24,8,True),self.SUCCESS if zero_final else self.MUTED,8,True)
+        top=205;step_h=self.row_step(31);cap=max(1,(h-32-top)//step_h)
         self.farm_scroll=min(self.farm_scroll,max(0,len(result.steps)-cap))
         for i,step in enumerate(result.steps[self.farm_scroll:self.farm_scroll+cap]):
             y=top+i*step_h
             if y+step_h>h-30:break
             self.surface(12,y,w-12,y+step_h-2,self.ROW,radius=4)
             self.text(19,y+9+self.row_pad(),self.fit(f"{self.farm_scroll+i+1}. {step.label(lang)}",w-38,9,True),self.WARM,9,True)
-            line=f"{self.tool_t('coach_progress')} {step.progress} | {self.tool_t('coach_quality')} {step.quality} | {self.tool_t('coach_durability')} {step.durability} | {self.tool_t('cp')} {step.cp}"
-            self.text(19,y+22+self.row_pad(),self.fit(line,w-38,8),self.MUTED,8)
+            index=self.farm_scroll+i
+            previous=result.steps[index-1].durability if index else stats.durability
+            line=f"{self.tool_t('coach_progress')} {step.progress} | {self.tool_t('coach_quality')} {step.quality} | {self.tool_t('coach_durability')} {previous}→{step.durability} | {self.tool_t('cp')} {step.cp}"
+            color=self.SUCCESS if zero_final and index==len(result.steps)-1 else self.MUTED
+            self.text(19,y+22+self.row_pad(),self.fit(line,w-38,8),color,8)
         self.draw_scrollbar("farm_scroll",w-9,top,h-30,len(result.steps),cap)

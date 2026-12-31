@@ -119,6 +119,8 @@ def _apply(s, action, level, r, bp, bq, manipulation):
     durability=s.durability-de
     if action=="Master's Mend": durability+=30
     if action=='Immaculate Mend': durability=r.durability
+    # FFXIV permits spending the last durability on the completing action.
+    # An unfinished synthesis at zero durability fails before Manipulation heals.
     if durability<=0 and progress<r.difficulty: return None
     if s.manip and action!='Manipulation' and progress<r.difficulty: durability+=5
     durability=min(r.durability,max(0,durability))
