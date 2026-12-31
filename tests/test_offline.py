@@ -347,7 +347,7 @@ class OfflineTests(unittest.TestCase):
         o.W,o.H=400,600;o.offset=(840,100);o.normal_layout=None
         o.minimized=False;o.maximized=False;o.preview=False;o.visible=True;o.enabled=True;o.edit=True;o.hwnd=10
         o.drag=o.scroll_drag=None;o.opacity_drag=False;o.game_hwnd=None;o.game_bounds=(0,0,1920,1080)
-        o.u=Mock();o.u.GetForegroundWindow.return_value=7
+        o.u=Mock();o.u.GetForegroundWindow.return_value=7;o.u.IsIconic.return_value=0
         o.draw=Mock();o.save=Mock();o.apply_geometry=Mock()
         o.monitor_area=lambda work=True:(-1920,0,0,1040 if work else 1080)
         self.assertTrue(o.detached)
@@ -355,14 +355,27 @@ class OfflineTests(unittest.TestCase):
         o.desktop_pos=(-1600,200);o.position()
         o.apply_geometry.assert_called_with(-1600,200,400,600)
         o.toggle_maximize()
-        self.assertEqual((o.W,o.H),(1920,1080))
-        o.apply_geometry.assert_called_with(-1920,0,1920,1080)
+        self.assertEqual((o.W,o.H),(1920,1040))
+        o.apply_geometry.assert_called_with(-1920,0,1920,1040)
         o.toggle_maximize()
         self.assertEqual((o.W,o.H),(400,600))
         o.apply_geometry.assert_called_with(-1600,200,400,600)
         self.assertTrue(o.detached)
         self.assertEqual(o.desktop_pos,(-1600,200))
         self.assertEqual(o.offset,(840,100))
+
+    def test_native_taskbar_minimize_restore(self):
+        o=object.__new__(APP["Overlay"])
+        o.preview=False;o.hwnd=10;o.minimized=False;o.maximized=False
+        o.u=Mock();o.u.IsIconic.side_effect=[0,1,1,0]
+        o.save=Mock();o.draw=Mock();o.last_geom=(40,40,400,600);o.last_topmost=True
+        o.toggle_minimize()
+        o.u.ShowWindow.assert_called_once_with(10,6)
+        self.assertTrue(o.minimized)
+        o.sync_native_minimize();self.assertTrue(o.minimized);o.draw.assert_not_called()
+        o.sync_native_minimize();self.assertFalse(o.minimized);o.draw.assert_called_once()
+        self.assertIsNone(o.last_geom);self.assertIsNone(o.last_topmost)
+        o.W,o.H=400,600;self.assertEqual(o.display_size(),(400,600))
 
     def test_foreground_policy_without_geometry_change(self):
         o=object.__new__(APP["Overlay"])

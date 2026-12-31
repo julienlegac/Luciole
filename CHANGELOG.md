@@ -2,6 +2,7 @@
 
 ## 2.0.0 - graphical launcher and refreshed interface
 
+- Native Windows taskbar minimize/restore replaces the old floating badge; collection continues while minimized. Maximizing uses the monitor work area, preserving access to the taskbar.
 - Always independent desktop positioning, with foreground-aware topmost behavior over FFXIV and no attach/detach toggle.
 - Clear gold-accented Back controls, grouped job icons and larger filters, responsive desktop row spacing while preserving compact mode.
 - A calmer dark-and-gold interface with shared surfaces, clearer navigation, team KPI cards, compact rankings, responsive extra combat columns, and refreshed Professions, recipes, history, Coach and settings.

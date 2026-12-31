@@ -1915,8 +1915,6 @@ class Overlay(FarmToolsUI, LevelingUI):
         except (OSError,tk.TclError):pass
         try:self.brand_icon=tk.PhotoImage(file=str(Path(__file__).with_name("collector")/"Luciole-blue-24.png"))
         except (OSError,tk.TclError):self.brand_icon=None
-        try:self.mini_icon=tk.PhotoImage(file=str(Path(__file__).with_name("collector")/"Luciole-blue-16.png"))
-        except (OSError,tk.TclError):self.mini_icon=None
         self.root.resizable(False,False)
         self.root.attributes("-topmost", False)
         if not preview:
@@ -1945,6 +1943,7 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.u.SetWindowLongW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_long]
             self.u.SetWindowPos.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_uint]
             self.u.ShowWindow.argtypes=[ctypes.c_void_p,ctypes.c_int]
+            self.u.IsIconic.argtypes=[ctypes.c_void_p];self.u.IsIconic.restype=ctypes.c_int
             self.hwnd=self.u.GetParent(self.root.winfo_id()) or self.root.winfo_id()
             try:self.window_icons=load_window_icons(self.u,Path(__file__).with_name("collector")/"Luciole-blue.ico")
             except (OSError,AttributeError):pass
@@ -1975,6 +1974,10 @@ class Overlay(FarmToolsUI, LevelingUI):
             if self.edit:ex&=~0x00000020
             else:ex|=0x00000020
         self.u.SetWindowLongW(self.hwnd,-20,ex)
+        style=self.u.GetWindowLongW(self.hwnd,-16)
+        # WS_SYSMENU and WS_MINIMIZEBOX keep this borderless app eligible for
+        # native taskbar minimize/restore; no caption is added.
+        if (style & 0x000A0000)!=0x000A0000:self.u.SetWindowLongW(self.hwnd,-16,style|0x000A0000)
         # Tk's iconbitmap can be lost when the overrideredirect wrapper
         # becomes a taskbar window. Set the native handles on that wrapper.
         target=(self.hwnd,self.detached)
@@ -1989,17 +1992,28 @@ class Overlay(FarmToolsUI, LevelingUI):
         if self.preview:return 0,0,self.root.winfo_screenwidth(),self.root.winfo_screenheight()
         return desktop_bounds((x,y,x+w,y+h),work)
     def toggle_minimize(self):
-        self.minimized=not self.minimized
         self.drag=None;self.scroll_drag=None;self.opacity_drag=False;self.capture=None;self.capture_prev=None
-        if self.minimized and self.preview and not self.maximized:self.offset=(self.root.winfo_x(),self.root.winfo_y())
-        self.draw()
         if self.preview:
-            w,h=self.display_size()
-            if self.minimized:self.root.geometry(f"{w}x{h}+12+{max(0,self.root.winfo_screenheight()-h-45)}")
-            elif self.maximized:self.root.geometry(f"{w}x{h}+0+0")
-            elif self.offset:self.root.geometry(f"{w}x{h}{self.offset[0]:+d}{self.offset[1]:+d}")
-        else:self.position()
-        self.save()
+            self.minimized=not self.minimized
+            if self.minimized:self.root.withdraw()
+            else:self.root.deiconify();self.draw()
+        elif self.u.IsIconic(self.hwnd):
+            # Also supports the configured shortcut while FFXIV is foreground.
+            self.u.ShowWindow(self.hwnd,9) # SW_RESTORE
+            self.sync_native_minimize()
+        else:
+            self.save()
+            self.u.ShowWindow(self.hwnd,6) # SW_MINIMIZE
+            self.minimized=bool(self.u.IsIconic(self.hwnd))
+    def sync_native_minimize(self):
+        """Windows owns the minimized state, including taskbar clicks."""
+        if self.preview:return
+        iconic=bool(self.u.IsIconic(self.hwnd))
+        if iconic:
+            self.minimized=True;return
+        if self.minimized:
+            self.minimized=False;self.last_geom=None;self.last_topmost=None
+            self.draw()
     def toggle_maximize(self):
         if self.minimized:self.minimized=False
         self.drag=None;self.scroll_drag=None;self.opacity_drag=False
@@ -2011,7 +2025,7 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.normal_layout=(self.W,self.H,self.offset)
             self.maximized=True
             if self.detached:
-                l,t,r,b=self.monitor_area(False);self.W=max(300,r-l);self.H=max(250,b-t)
+                l,t,r,b=self.monitor_area(True);self.W=max(300,r-l);self.H=max(250,b-t)
             elif self.game_bounds:
                 l,t,r,b=self.game_bounds;self.W=max(300,r-l);self.H=max(250,b-t)
                 self.offset=(0,0)
@@ -3497,14 +3511,7 @@ class Overlay(FarmToolsUI, LevelingUI):
         return None
 
     def display_size(self):
-        if self.minimized:return 64,18
         return self.W,self.H
-    def draw_miniature(self):
-        c=self.canvas;w,h=self.display_size()
-        c.configure(width=w,height=h)
-        if self.mini_icon:c.create_image(9,h/2,image=self.mini_icon)
-        self.text(20,h/2,"LUCIOLE","#e8d8ba",7,True)
-        if self.preview:self.root.geometry(f"{w}x{h}")
 
     def draw_wait(self,top=66):
         # Empty state is only the content area, never a separate window.
@@ -3558,14 +3565,13 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.text((x1+x2)/2,51,self.fit(label,x2-x1-8,9,True),self.TEXT if active else self.MUTED,9,True,"center")
             self.main_tab_boxes.append((target,x1,40,x2,62))
     def draw(self):
+        if self.minimized:return
         tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None)) and not self.minimized and not self.settings_open and not self.history_open
         if not tools_active and hasattr(self,"tool_fields"):self.hide_tool_fields()
         if not (self.mode==6 and self.recipe_open and not getattr(self,"farm_tool",None) and self.recipe_job is not None and self.recipe_id is None and not self.minimized and not self.settings_open and not self.history_open):self.hide_recipe_search()
         c=self.canvas;c.delete("all");w=self.W;h=self.H
         self.main_tab_boxes=[];self.role_tab_boxes=[];self.global_sort_boxes=[];self.scrollbars=[];self.rank_regions=[];self.window_boxes=[]
         self.row_boxes=[];self.detail_back=None;self.credit_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[];self.sale_points=[]
-        if self.minimized:
-            self.waiting_token=None;self.draw_miniature();return
         self.waiting_token=self.waiting_reason()
         c.configure(width=w,height=h)
         if self.preview:self.root.geometry(f"{w}x{h}")
@@ -4100,6 +4106,8 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.hotkeys[action]=v
         return True
     def position(self):
+        self.sync_native_minimize()
+        if self.minimized:return
         fg=self.u.GetForegroundWindow();name=ctypes.create_unicode_buffer(256)
         self.u.GetWindowTextW(fg,name,len(name))
         ingame="FINAL FANTASY XIV" in name.value.upper()
@@ -4111,10 +4119,8 @@ class Overlay(FarmToolsUI, LevelingUI):
             if self.visible:self.u.ShowWindow(self.hwnd,0);self.visible=False
             return
         if self.desktop_pos is None:self.desktop_pos=self.offset or (50,50)
-        l,t,r,b=self.monitor_area(not self.maximized)
-        if self.minimized:
-            dw,dh=self.display_size();x=l+12;y=max(t,b-dh-12)
-        elif self.maximized:
+        l,t,r,b=self.monitor_area(True)
+        if self.maximized:
             nw,nh=max(300,r-l),max(250,b-t)
             if (self.W,self.H)!=(nw,nh):self.W,self.H=nw,nh;self.draw()
             dw,dh=self.display_size();x,y=l,t
@@ -4147,7 +4153,7 @@ class Overlay(FarmToolsUI, LevelingUI):
             if self.mode<6:self.maybe_mvp()
             if self.waiting_token and self.waiting_reason()!=self.waiting_token:self.nextdraw=0
             self.nextread=now+.25
-        if now>=self.nextdraw and not self.drag and not self.opacity_drag and not self.scroll_drag and not self.role_drag:
+        if not self.minimized and now>=self.nextdraw and not self.drag and not self.opacity_drag and not self.scroll_drag and not self.role_drag:
             try:self.draw()
             except (OSError,ValueError):pass
             self.nextdraw=now+1.0

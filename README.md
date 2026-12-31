@@ -22,7 +22,7 @@ Luciole is Ozzlo's independent Windows overlay for Final Fantasy XIV, with a com
 - Recipe detail > Plan craft: enter desired output, NQ stock and estimated buy/sell tax rates. Calculate required materials, missing quantities, cash outlay and estimated net margin including stock replacement value. Actual stack sizes and fees vary; missing quotes remain unknown. Copy the shopping list.
 - Recipe detail > Craft coach: enter job level, Craftsmanship, Control, CP, initial quality and whether Manipulation is unlocked. Suggest a manually executed rotation with simulated progress, quality, durability and CP at each step. Normal conditions only; expert/adjustable recipes are unsupported. Verify in trial synthesis; no game automation.
 - Animated job sprites react to observed attacks, given/received healing, hits, KOs and revival. Recognized buff and shield changes trigger independent visual pulses; these are cosmetic, not measured damage mitigation.
-- Adjustable overlay, minimized badge, keyboard shortcuts, animated sprites and a cache panel. Luciole is always independently movable across monitors, stays on top when FFXIV is foreground, and does not force itself above other applications. Its desktop position is remembered.
+- Adjustable overlay, native Windows taskbar minimize/restore, keyboard shortcuts, animated sprites and a cache panel. Luciole is always independently movable across monitors, stays on top when FFXIV is foreground, and does not force itself above other applications. Its desktop position is remembered.
 - English on first launch, 100 interface languages and flag selection. Some translations are machine-assisted and not native-speaker reviewed.
 
 ## Download and quick start (Windows x64)
@@ -101,7 +101,7 @@ Luciole est un overlay Windows indépendant pour Final Fantasy XIV qui réunit u
 - Fiche recette > Planifier : saisir la quantité souhaitée, le stock NQ et les frais d'achat/vente estimés. Calcul des composants nécessaires, quantités manquantes, dépense et marge nette estimée en incluant la valeur du stock. Lots et frais réels variables ; prix absents non estimés. Liste de courses copiable.
 - Fiche recette > Coach artisanat : saisir niveau, habileté, contrôle, PS, qualité initiale et déblocage de Manipulation. Rotation manuelle proposée avec progression, qualité, solidité et PS simulés à chaque action. États normaux uniquement ; recettes expertes/ajustables non prises en charge. Vérifier en synthèse d'essai ; aucune automatisation du jeu.
 - Les sprites animés réagissent aux attaques, soins donnés ou reçus, impacts, K.O. et résurrection. Boucliers et buffs reconnus déclenchent des effets indépendants, purement visuels, sans estimer les dégâts évités.
-- Fenêtre ajustable, miniature, raccourcis, sprites et gestion du cache.
+- Fenêtre ajustable, réduction/restauration dans la barre des tâches Windows, raccourcis, sprites et gestion du cache.
 - Anglais au premier lancement, 100 langues et drapeaux. Certaines traductions automatiques n'ont pas été relues par un locuteur natif.
 
 ### Téléchargement et installation rapide (Windows x64)
