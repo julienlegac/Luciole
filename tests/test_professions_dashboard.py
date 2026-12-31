@@ -42,3 +42,28 @@ class ProfessionsDashboardTests(unittest.TestCase):
         self.assertEqual(o.breadcrumb_boxes[0][1:],(256,40,309,58))
         self.assertEqual(o.sale_points[0][:2],(264,40))
         o.canvas.move.assert_called_once_with(3,244,0)
+
+    def test_market_uses_live_quotes_and_compact_jump(self):
+        from unittest.mock import Mock
+        from engine.professions_dashboard import ProfessionsDashboard
+        from engine.gathering import Price
+        class Fixture(ProfessionsDashboard):pass
+        o=Fixture();o.W=300;o.H=1150;o._physical_h=280;o.preview=False
+        o.farm_compare=(1,"HQ","Fendoir");o.farm_world="Moogle";o.farm_scroll=0
+        o.farm_chart_world=None;o.farm_boxes=[];o.breadcrumb_boxes=[];o.farm_name_boxes=[];o.sale_points=[]
+        o.dash_logo=Mock();o.dash_window_controls=Mock();o.canvas=Mock();o.dash_text=Mock()
+        o.surface=Mock();o.draw_footer=Mock();o.image_icon=Mock();o.draw_loader=Mock()
+        o.farm_item_label=lambda item,name:name;o.farm_trail=lambda:[("Métiers","farm_home"),("Fendoir",None)]
+        o.dash_font=Mock();o.dash_font.return_value.measure.return_value=60
+        o.farm_num=lambda k:f"{k:,.0f}";o.brief_stat=str;o.market_label=lambda *a:"—"
+        o.t=lambda k,**kw:k;o.tool_t=lambda k:k;o.market=Mock()
+        o.market.worlds={"Moogle":1,"Louisoix":2};o.market.centers={"Chaos":[1,2]}
+        o.market.other_worlds.return_value=["Moogle","Louisoix"]
+        data={"Moogle":Price(100,120,2,2,20,0,((10,90,1),(20,110,1))),"Louisoix":Price(99,80,1,1,10,0,((10,99,1),))}
+        o.market.request.side_effect=lambda n,*a:data[n]
+        o.draw_market_dashboard()
+        self.assertEqual([x[1] for x in o.farm_boxes if x[0]=="chart_world"],["Louisoix","Moogle"])
+        self.assertEqual(len(o.sale_points),2)
+        self.assertTrue(any(x[0]=="market_jump" for x in o.farm_boxes))
+        self.assertTrue(any(x[0]=="chart_quality" for x in o.farm_boxes))
+        self.assertTrue(any(c.args[2]=="100 Gils" for c in o.dash_text.call_args_list))

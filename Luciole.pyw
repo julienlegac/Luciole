@@ -3068,10 +3068,14 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         elif action=="ingredient_chart":
             self.farm_ingredient_back=(self.recipe_open,self.farm_scroll,self.farm_chart_visible)
             self.recipe_open=False;self.farm_compare=value;self.farm_scroll=0;self.farm_chart_visible=True;self.farm_chart_world=None;self.market.catalog()
+        elif action=="market_jump":
+            self.page_scroll=max(0,min(self.page_max,value))
         elif action=="chart_toggle":
             self.farm_chart_visible=not self.farm_chart_visible;self.farm_scroll=0
         elif action=="chart_world":
             self.farm_chart_world=value;self.farm_chart_visible=True
+            if self.farm_compare and dashboard_variant(self.W,self.H)=="compact":
+                self.page_scroll=max(0,min(getattr(self,"page_max",0),getattr(self,"market_chart_top",43)-43))
         elif action=="chart_quality" and self.farm_compare:
             item,quality,name=self.farm_compare
             if quality in ("HQ","NQ"):self.farm_compare=(item,"HQ" if quality=="NQ" else "NQ",name)
@@ -3656,7 +3660,8 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
             self.page_scroll=0;self.page_context=context
         self.page_max=0
         self._physical_h=actual
-        virtual=max(actual,500) if not self.settings_open else actual
+        market_view=self.mode==6 and self.farm_compare and not self.recipe_open and not self.history_open and not self.settings_open
+        virtual=max(actual,1150) if market_view and dashboard_variant(self.W,actual)=="compact" else max(actual,500) if not self.settings_open else actual
         self.H=virtual
         try:self._draw_layout()
         finally:self.H=actual
@@ -3719,6 +3724,8 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
         if self.preview:self.root.geometry(f"{w}x{self._physical_h}")
         if self.dash_is_home():
             self.draw_professions_dashboard();return
+        if self.mode==6 and self.farm_compare and not self.recipe_open and not self.history_open and not self.settings_open:
+            self.draw_market_dashboard();return
         variant=dashboard_variant(w,self._physical_h)
         if variant!="compact":
             self.draw_shared_shell(variant,lambda:self._draw_content(False,shared=True));return

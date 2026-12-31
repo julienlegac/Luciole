@@ -1,14 +1,23 @@
 """Native responsive Professions ledger, based on the Obsidian & Champagne Figma frames."""
 # SPDX-License-Identifier: GPL-3.0-only
 from pathlib import Path
-import base64, datetime as dt, struct, time
+import base64, datetime as dt, struct, time, re
 import tkinter as tk
-from engine.gathering import JOB_CODES, possible_jobs
+from engine.gathering import JOB_CODES, possible_jobs, sale_plot
 from engine.recipes import normalized
 
 BG="#101113"; NAV="#141518"; CARD="#181a1d"; LINE="#292c30"; HEAD="#202226"
 BUTTON="#24262a"; SELECTED="#302a22"; GOLD="#d9bc85"; TEXT="#f3f0ea"; MUTED="#969ba5"
 DASH_I18N={
+    "market_average":("VENTE MOYENNE","AVERAGE SALE","DURCHSCHNITTSVERKAUF","平均販売"),
+    "market_best":("MEILLEUR ACHAT","BEST BUY","BESTER KAUF","最安値"),
+    "market_sales":("{n} ventes / 7 j","{n} sales / 7 d","{n} Verkäufe / 7 T","{n} 件 / 7 日"),
+    "market_history":("Historique des ventes","Sales history","Verkaufsverlauf","販売履歴"),
+    "market_worlds":("Comparaison des mondes","World comparison","Weltenvergleich","ワールド比較"),
+    "market_jump":("Comparer les {n} mondes","Compare {n} worlds","{n} Welten vergleichen","{n} ワールド比較"),
+    "market_tax":("Gils par unité · Prix hors taxes","Gils per unit · Before tax","Gil pro Stück · Ohne Steuern","単価 · 税抜"),
+    "market_period":("{q} · 7 jours","{q} · 7 days","{q} · 7 Tage","{q} · 7 日"),
+    "market_world_count":("{n} mondes","{n} worlds","{n} Welten","{n} ワールド"),
     "dash_title":("Votre activité","Your activity","Deine Aktivität","アクティビティ"),
     "dash_subtitle":("Suivez vos récoltes, vos créations et leur valeur sur le marché.","Track your gathering, crafts and market value.","Ernte, Handwerk und Marktwert verfolgen.","採集・製作・市場価値"),
     "dash_game":("ESPACE DE JEU","GAME SPACE","SPIELBEREICH","ゲーム"),
@@ -225,6 +234,165 @@ class ProfessionsDashboard:
         self.dash_text(x+m,y+(58 if h>=100 else h*.46),value,big,GOLD if gold else TEXT,True,width=w-2*m-extra)
         self.dash_text(x+m,y+h-20,sub,12 if h>=100 else 11,MUTED,width=w-2*m-extra)
         if avatar:self.dash_avatar_origin=(x+w-m-15,y+h/2)
+
+    def draw_market_dashboard(self):
+        """Responsive item market, with live quotes and clickable world history."""
+        c=self.canvas;w=self.W;h=self.H;t=self.t
+        variant=dashboard_variant(w,self._physical_h);wide=variant=="wide";compact=variant=="compact"
+        left=10 if compact else (256 if wide else 84);right=w-(10 if compact else 24)
+        span=right-left;size=11 if compact else 13
+        item,quality,old_name=self.farm_compare
+        name=self.farm_item_label(item,re.sub(r"^(?:HQ|NQ|COL\s*\?)\s+","",old_name))
+        if not compact:
+            self.dash_sidebar(variant,224 if wide else 64)
+            self.dash_window_controls()
+        else:
+            c.create_rectangle(0,0,w,36,fill=BG,outline="")
+            self.dash_logo(23,18,24);self.dash_text(42,19,"Luciole",18,GOLD,True)
+            self.dash_window_controls();c.addtag_withtag("fixed_header","all")
+        wid=self.market.worlds.get(self.farm_world)
+        dc=next((n for n,ids in self.market.centers.items() if wid is not None and wid in ids),"")
+        world=self.farm_world+(" · "+dc if dc else "") if self.farm_world else t("farm_pick_world")
+        trail=self.farm_trail();y=44 if compact else 47;x=left
+        # Keep every breadcrumb parent accessible, including recipe/ingredient paths.
+        path_right=right-(70 if compact else 150)
+        for label,action in trail[:-1]:
+            bw=min(max(36,self.dash_font(11).measure(label)+12),max(36,path_right-left))
+            if x+bw>path_right and x>left:x=left;y+=22
+            self.dash_text(x+4,y,label,11,MUTED,width=bw-8)
+            if action:self.breadcrumb_boxes.append((action,x,y-10,x+bw,y+10))
+            x+=bw+8;self.dash_text(x-4,y,"›",11,MUTED,anchor="center")
+        self.dash_text(x+4,y,name,11,GOLD,width=max(0,path_right-x-4))
+        self.dash_button(right-66,y-12,right,y+12,self.tool_t("home"),"farm_home",active=True,size=11) if compact else None
+        if not compact:
+            self.dash_text(right,y,world,12,MUTED,anchor="e",width=140)
+            self.farm_boxes.append(("world",None,right-145,y-12,right,y+12))
+        title_y=y+30
+        action_width=72 if compact else 172
+        icon=24 if compact else 32
+        self.image_icon("item",item,left+icon/2,title_y,icon)
+        self.dash_text(left+icon+7,title_y,name,16 if compact else 32 if wide else 24,TEXT,True,width=span-icon-12-(0 if compact else action_width))
+        self.farm_name_boxes.append((name,left,title_y-13,right-(0 if compact else action_width),title_y+13))
+        if not compact:
+            self.dash_button(right-162,title_y-16,right-84,title_y+16,self.tool_t("home"),"farm_home",active=True)
+            self.dash_button(right-78,title_y-16,right,title_y+16,t("back"),"back")
+        meta_y=title_y+22
+        if quality in ("NQ","HQ"):
+            self.dash_button(left,meta_y-9,left+29,meta_y+9,quality,"chart_quality",active=quality=="HQ",size=10)
+        else:self.dash_text(left,meta_y,quality,11,GOLD,True)
+        self.dash_text(left+32,meta_y,("· "+world) if compact else "· "+t("market_tax"),11,GOLD,width=span-36-(60 if compact else 0))
+        if compact:
+            self.farm_boxes.append(("world",None,left+30,meta_y-10,right-65,meta_y+10))
+            self.dash_button(right-56,meta_y-10,right,meta_y+10,t("back"),"back",size=10)
+        self.market.catalog()
+        base=self.market.request(self.farm_world,item,quality)
+        worlds=self.market.other_worlds(self.farm_world)
+        quotes=[(n,self.market.request(n,item,quality)) for n in worlds]
+        quotes.sort(key=lambda z:(z[1].ask if z[1] and z[1].ask is not None else float("inf"),z[0]))
+        best=next(((n,q) for n,q in quotes if q and q.ask is not None),None)
+        fmt=lambda v:self.farm_num(v) if v is not None else "—"
+        money=lambda v:fmt(v)+(" Gils" if v is not None else "")
+        def diff(q):return base.mean-q.ask if base and base.mean is not None and q and q.ask is not None else None
+        def gap_color(v):return "#e49a96" if v is not None and v<0 else "#9bcfa9" if v is not None and v>0 else MUTED
+        def value_card(x,yy,cw,ch,label,value,sub,gold=False,subcolor=MUTED):
+            self.surface(x,yy,x+cw,yy+ch,CARD,radius=10)
+            self.dash_text(x+12,yy+12,label,10,MUTED,True,width=cw-24)
+            font=23 if compact else 25
+            while font>12 and self.dash_font(font,True).measure(value)>cw-24:font-=1
+            self.dash_text(x+12,yy+ch*.50,value,font,GOLD if gold else TEXT,True,width=cw-24)
+            self.dash_text(x+12,yy+ch-10,sub,10,subcolor,width=cw-24)
+        top=meta_y+(10 if compact else 14)
+        mean=base.mean if base else None
+        sale_sub=t("market_sales",n=base.sample) if base else self.market_label(self.farm_world,item,quality)
+        if base and base.upload_time and time.time()-base.upload_time/1000>2*86400:sale_sub+=" · "+t("sales_stale")
+        best_label=t("market_best")+(" · "+best[0].upper() if best else "")
+        best_gap=diff(best[1]) if best else None
+        best_sub=t("farm_margin")+" : "+money(best_gap)
+        if compact:
+            value_card(left,top,span,60,t("market_average"),money(mean),sale_sub,True)
+            top+=66
+            self.surface(left,top,right,top+44,CARD,radius=9)
+            self.dash_text(left+10,top+11,best_label,10,MUTED,width=span-20)
+            self.dash_text(left+10,top+29,money(best[1].ask if best else None),15,TEXT,True,width=span*.53-12)
+            self.dash_text(right-10,top+29,money(best_gap),12,gap_color(best_gap),True,"e",span*.47-12)
+            top+=49
+            chart_h=145
+        else:
+            cw=(span-16)/2
+            value_card(left,top,cw,80,t("market_average")+" · "+self.farm_world.upper(),money(mean),sale_sub,True)
+            value_card(left+cw+16,top,cw,80,best_label,money(best[1].ask if best else None),best_sub,subcolor=gap_color(best_gap))
+            top+=94;chart_h=220 if wide else 140
+            # At the smallest desktop height preserve the table header and usable rows.
+            chart_h=min(chart_h,max(105,h-top-178))
+        chart_top=top+(30 if compact else 0)
+        self.market_chart_top=chart_top
+        table_top=chart_top+chart_h+14
+        if compact:self.dash_button(left,top,right,top+24,t("market_jump",n=len(worlds)),"market_jump",table_top-43,size=12)
+        chart_world=getattr(self,"farm_chart_world",None) or self.farm_world
+        chart_quote=base if chart_world==self.farm_world else self.market.request(chart_world,item,quality)
+        self.surface(left,chart_top,right,chart_top+chart_h,CARD,radius=10)
+        self.dash_text(left+14,chart_top+19,t("market_history"),15 if not compact else 13,TEXT,True,width=span*.62-12)
+        self.dash_text(right-14,chart_top+19,chart_world+" · "+t("market_period",q=quality),10,MUTED,anchor="e",width=span*.38-10)
+        samples=getattr(chart_quote,"sales",()) if chart_quote else ()
+        x1=left+54;x2=right-18;y1=chart_top+42;y2=chart_top+chart_h-25
+        if samples:
+            points,domain=sale_plot(samples,x1,y1,x2,y2)
+            if points:
+                lo,hi=domain
+                for frac in (0,.5,1):
+                    yy=y2-(y2-y1)*frac;c.create_line(x1,yy,x2,yy,fill=LINE)
+                    self.dash_text(x1-5,yy,self.brief_stat(lo+(hi-lo)*frac),10,MUTED,anchor="e",width=43)
+                color=GOLD if quality=="HQ" else "#8bbcf3"
+                coords=[v for point in points for v in point[:2]]
+                if len(points)>1:
+                    c.create_polygon(points[0][0],y2,*coords,points[-1][0],y2,fill="#302a22" if quality=="HQ" else "#222d39",outline="")
+                    c.create_line(*coords,fill=color,width=2,joinstyle="round")
+                else:
+                    px,py=points[0][:2];c.create_oval(px-3,py-3,px+3,py+3,fill=color,outline="")
+                self.sale_points.extend(points)
+                fmtdate=lambda stamp:dt.datetime.fromtimestamp(stamp).strftime("%d/%m · %H:%M")
+                self.dash_text(x1,y2+14,fmtdate(samples[0][0]),9,MUTED,width=(x2-x1)/2-5)
+                self.dash_text(x2,y2+14,fmtdate(samples[-1][0]),9,MUTED,anchor="e",width=(x2-x1)/2-5)
+        else:
+            loading=bool(chart_world and self.market.status(chart_world,item,quality)=="...")
+            message=t("market_untradeable") if quality=="COL" else t("sales_loading" if loading else "sales_none" if chart_quote else "sales_unavailable")
+            self.dash_text((left+right)/2,(y1+y2)/2,message,11,MUTED,anchor="center",width=span-24)
+            if loading:self.draw_loader((left+right)/2,(y1+y2)/2+16,5)
+        # World rows select that world's graph while the offset remains relative to the home world.
+        step=39 if wide else 25 if not compact else 36
+        available=h-41-table_top
+        cap=len(quotes) if compact else max(1,int((available-65)/step))
+        self.farm_scroll=max(0,min(self.farm_scroll,max(0,len(quotes)-cap)))
+        visible=quotes[self.farm_scroll:self.farm_scroll+cap]
+        table_bottom=table_top+max(80,65+step*len(visible))
+        self.surface(left,table_top,right,table_bottom,CARD,radius=10)
+        self.dash_text(left+14,table_top+20,t("market_worlds"),16 if not compact else 13,TEXT,True,width=span*.68-14)
+        self.dash_text(right-14,table_top+20,(dc+" · " if dc else "")+t("market_world_count",n=len(worlds)),10,MUTED,anchor="e",width=span*.32-8)
+        cols=(left+14,left+span*.43,left+span*.65,right-14)
+        widths=(span*.38-14,span*.21-8,span*.22-8,span*.18-8)
+        labels=(t("farm_world"),t("farm_buy"),t("farm_sell"),t("farm_margin"))
+        if compact:labels=(labels[0],labels[1].split(" ")[0],labels[2],labels[3].split(" ")[0])
+        for j,label in enumerate(labels):
+            self.dash_text(cols[j],table_top+46,label.upper(),9 if compact else 10,MUTED,True,"w" if j==0 else "e",widths[j])
+        for i,(n,q) in enumerate(visible):
+            yy=table_top+58+i*step;home=n==self.farm_world;selected=n==chart_world
+            if home or selected:self.surface(left+5,yy,right-5,yy+step-2,SELECTED if home else BUTTON,radius=5)
+            delta=diff(q);vals=(n,fmt(q.ask) if q else self.market_label(n,item,quality),fmt(q.mean)+(f" ({q.sample})" if q and q.mean is not None else "") if q else "—",fmt(delta))
+            for j,val in enumerate(vals):
+                color=gap_color(delta) if j==3 else GOLD if home or selected else TEXT if j==0 else MUTED
+                self.dash_text(cols[j],yy+step/2,val,10 if compact else 13 if wide else 11,color,j==0,"w" if j==0 else "e",widths[j])
+            self.farm_boxes.append(("chart_world",n,left+5,yy,right-5,yy+step-2))
+        if not compact:self.draw_scrollbar("farm_scroll",right-7,table_top+58,table_bottom-4,len(quotes),cap)
+        if compact:self.draw_footer(True)
+        else:
+            # Keep the shared sidebar visible all the way down, including Settings.
+            offset=left-12;self.shell_content_offset=offset;self.shell_view_width=w-offset
+            previous=set(c.find_all());self.W=w-offset
+            try:self.draw_footer(False)
+            finally:self.W=w
+            for ident in set(c.find_all())-previous:c.move(ident,offset,0)
+            self.credit_boxes=[(url,x1+offset,y1,x2+offset,y2) for url,x1,y1,x2,y2 in self.credit_boxes]
+            if self.preview:self.root.geometry(f"{w}x{self._physical_h}")
 
     def draw_professions_dashboard(self):
         c=self.canvas;w=self.W;h=self.H;t=self.t
