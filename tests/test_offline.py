@@ -18,6 +18,17 @@ LAB=APP["LAB"]
 GATHER=APP["GATHER"]
 
 class OfflineTests(unittest.TestCase):
+    def test_waiting_card_is_centered_in_content_and_feeds_animation(self):
+        o=object.__new__(APP["Overlay"]);o.canvas=Mock();o.surface=Mock();o.dash_font=Mock();o.t=lambda k:k
+        for bounds,small in (((256,421,1889,976),False),((84,293,660,470),True),((16,346,270,454),True)):
+            l,top,r,bottom=bounds;o.show_avatar=True;o.wait_sprite_origin=(13,17)
+            with patch.dict(o.draw_wait_panel.__func__.__globals__,{"draw_waiting_sprite":Mock()}) as env:
+                o.draw_wait_panel(l,top,r,bottom,"wait_craft",small)
+                x1,y1,x2,y2=o.surface.call_args.args[:4];self.assertAlmostEqual((x1+x2)/2,(l+r)/2);self.assertAlmostEqual((y1+y2)/2,(top+bottom)/2)
+                sprite=env["draw_waiting_sprite"];sprite.assert_called_once();self.assertEqual(sprite.call_args.args[2:],o.wait_sprite_origin)
+                label=o.canvas.create_text.call_args;self.assertEqual(label.kwargs["text"],"wait_craft");self.assertAlmostEqual(label.args[1],(top+bottom)/2)
+            o.show_avatar=False;o.draw_wait_panel(l,top,r,bottom,"wait_harvest",small);self.assertIsNone(o.wait_sprite_origin);self.assertEqual(o.canvas.create_text.call_args.kwargs["anchor"],"center")
+
     def test_visible_catalog_rows_show_unit_price(self):
         from engine.recipes import Recipe
         from types import SimpleNamespace

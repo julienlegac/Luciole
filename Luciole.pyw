@@ -1856,7 +1856,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
     from engine import launcher_preferences as LAUNCHER_PREFS
     def __init__(self,reader,preview=False,smoke=False):
         self.reader=reader;self.preview=preview;self.smoke=smoke;self.mode=0;self.enabled=True
-        self.minimized=False;self.maximized=False;self.normal_layout=None;self.window_boxes=[];self.wait_sprite_origin=(8,28)
+        self.minimized=False;self.maximized=False;self.normal_layout=None;self.window_boxes=[];self.wait_sprite_origin=None
         self.detached=True;self.desktop_pos=None;self.topmost_requested=False;self.last_topmost=None;self.startup_pending=not preview and not smoke
         self.edit=True;self.drag=None;self.scroll_drag=None;self.scrollbars=[];self.rank_regions=[];self.rank_scroll={};self.rank_session=None;self.mvp_scroll=0;self.offset=None;self.game_bounds=None;self.game_hwnd=None
         self.W=400;self.H=600
@@ -3768,26 +3768,31 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
     def display_size(self):
         return self.W,self.H
 
-    def draw_wait(self,top=66):
-        w=self.W;small=not getattr(self,"shell_content_offset",0)
-        physical=getattr(self,"_physical_h",self.H)
-        h=min(self.H,physical) if self.mode<6 else self.H
-        bottom=max(top+94,h-self.footer_extra()-30)
-        width=min(w-24,390);height=94 if small else 132
+    def draw_wait_panel(self,left,top,right,bottom,token,small=False,warning=False):
+        """Center one animated empty state inside the actual content region."""
+        width=min(right-left,390);height=94 if small else 132
         height=min(height,max(90,bottom-top-8))
-        left=(w-width)/2;right=left+width;cy=(top+bottom)/2;base=cy-height/2
+        center=(left+right)/2;left=center-width/2;right=center+width/2
+        cy=(top+bottom)/2;base=cy-height/2
         self.surface(left,base,right,base+height,"#191c20",outline="#30343a",radius=10)
+        self.wait_sprite_origin=None
         if self.show_avatar:
             slot=64 if small else 72;pad=8 if small else 20
             sx=left+pad;sy=cy-36
             self.wait_sprite_origin=(sx+(slot-64)/2,sy)
             draw_waiting_sprite(self.canvas,int(time.monotonic()*5)%4,*self.wait_sprite_origin)
             x=sx+slot+(8 if small else 20);anchor="w";tw=max(36,right-x-pad)
-        else:x=(left+right)/2;anchor="center";tw=width-24
-        warning=self.combat_initialization_needed()
-        self.canvas.create_text(x,cy-12 if warning else cy,text=self.t(self.waiting_token),width=tw,fill=self.TEXT,anchor=anchor,justify="left" if self.show_avatar else "center",font=self.dash_font(12 if small else 18,True),tags=("waiting_label",))
+        else:x=center;anchor="center";tw=width-24
+        self.canvas.create_text(x,cy-12 if warning else cy,text=self.t(token),width=tw,fill=self.TEXT,anchor=anchor,justify="left" if self.show_avatar else "center",font=self.dash_font(12 if small else 18,True),tags=("waiting_label",))
         if warning:self.canvas.create_text(x,cy+(17 if small else 16),text=self.t("zone_init_wait"),width=tw,fill="#e6c98f",anchor=anchor,justify="left" if self.show_avatar else "center",font=self.dash_font(10 if small else 13),tags=("waiting_label",))
         self.avatar_frame=None
+
+    def draw_wait(self,top=66):
+        w=self.W;small=not getattr(self,"shell_content_offset",0)
+        physical=getattr(self,"_physical_h",self.H)
+        h=min(self.H,physical) if self.mode<6 else self.H
+        bottom=max(top+94,h-self.footer_extra()-30)
+        self.draw_wait_panel(12,top,w-12,bottom,self.waiting_token,small,self.combat_initialization_needed())
 
     def wait_menu(self,e):
         if self.minimized or not self.waiting_token:return
@@ -3914,6 +3919,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         c=self.canvas;c.delete("all");w=self.W;h=self.H
         self.main_tab_boxes=[];self.role_tab_boxes=[];self.global_sort_boxes=[];self.scrollbars=[];self.rank_regions=[];self.window_boxes=[]
         self.row_boxes=[];self.detail_back=None;self.credit_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[];self.sale_points=[];self.breadcrumb_boxes=[]
+        self.wait_sprite_origin=None
         self.waiting_token=self.waiting_reason()
         c.configure(width=w,height=self._physical_h,bg=self.BG)
         if self.preview:self.root.geometry(f"{w}x{self._physical_h}")
@@ -4558,7 +4564,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             try:self.draw()
             except (OSError,ValueError):pass
             self.nextdraw=now+1.0
-        if not self.minimized and self.waiting_token and self.show_avatar:
+        if not self.minimized and self.waiting_token and self.show_avatar and self.wait_sprite_origin is not None:
             frame=("wait",int(now*5)%4)
             if frame!=self.avatar_frame:
                 draw_waiting_sprite(self.canvas,frame[1],*self.wait_sprite_origin);self.scroll_sprite("waiting_sprite");self.avatar_frame=frame

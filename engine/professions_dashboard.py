@@ -268,7 +268,7 @@ class ProfessionsDashboard:
         if self.detail_back:self.detail_back=shift(self.detail_back)
         self.sale_points=[(x+offset,y,*r) for x,y,*r in self.sale_points]
         self.scrollbars=[(key,x1+offset,y1,x2+offset,y2,ty,th,m) for key,x1,y1,x2,y2,ty,th,m in self.scrollbars]
-        if self.waiting_token:self.wait_sprite_origin=(self.wait_sprite_origin[0]+offset,self.wait_sprite_origin[1])
+        if self.waiting_token and getattr(self,"wait_sprite_origin",None) is not None:self.wait_sprite_origin=(self.wait_sprite_origin[0]+offset,self.wait_sprite_origin[1])
         widgets=[e for e,_ in self.tool_fields.values()]
         if self.recipe_entry:widgets.append(self.recipe_entry)
         for widget in widgets:
@@ -609,7 +609,7 @@ class ProfessionsDashboard:
         world=self.farm_world+(" · "+dc if dc else "") if self.farm_world else t("farm_pick_world")
         controls=self.dash_window_controls()
         active=set()
-        show_avatar=self.show_avatar and self.farm_job in JOB_CODES
+        show_avatar=self.show_avatar and self.farm_job in JOB_CODES and not self.waiting_token
         if compact:
             header=c.create_rectangle(0,0,w,36,fill=BG,outline="")
             c.tag_lower(header)
@@ -713,8 +713,10 @@ class ProfessionsDashboard:
             self.farm_name_boxes.append((full+" | "+quality+" | "+unit_tip,left,yy,right,yy+rh-1))
             self.farm_boxes.append(("compare",(row.item,row.quality,full),left+1,yy,right-1,yy+rh-1))
         if not visible:
-            msg=t("dash_empty") if rows else t(self.waiting_token) if self.waiting_token else t("farm_wait")
-            c.create_text(left+margin,rowtop+16,text=msg,font=self.dash_font(12),fill=MUTED,anchor="nw",width=max(80,right-left-2*margin))
+            if not rows:
+                self.draw_wait_panel(left+8,rowtop+4,right-8,bottom-4,self.waiting_token or "farm_wait",small=compact or not wide)
+            else:
+                c.create_text((left+right)/2,(rowtop+bottom)/2,text=t("dash_empty"),font=self.dash_font(12),fill=MUTED,anchor="center",width=max(80,right-left-2*margin))
         self.draw_scrollbar("farm_scroll",right-7,rowtop,bottom-3,len(visible),cap)
         self.hide_tool_fields(active)
         if show_avatar:self.draw_farm_avatar(time.time())
