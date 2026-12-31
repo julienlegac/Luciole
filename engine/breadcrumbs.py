@@ -1,5 +1,6 @@
 """Clickable ancestor navigation for nested Luciole views."""
 # SPDX-License-Identifier: GPL-3.0-only
+import re
 
 BREADCRUMB_I18N={
     "crumb_comparison":("Comparaison","Comparison","Vergleich","比較"),
@@ -17,8 +18,12 @@ class BreadcrumbUI:
             return []
         t=self.t
         trail=[(t("tab_farm"),"farm_home")]
-        if self.farm_compare and not self.farm_ingredient_back:
-            return trail+[(t("crumb_comparison"),None)]
+        if self.farm_compare:
+            item,quality,old_name=self.farm_compare
+            old_name=re.sub(r"^(?:HQ|NQ|COL\s*\?)\s+","",old_name)
+            item_name=self.farm_item_label(item,old_name)
+            if item_name==t("item_number",id=item) and old_name:item_name=old_name
+            if not self.farm_ingredient_back:return trail+[(item_name,None)]
         if getattr(self,"farm_from_leveling",False):
             trail=[(t("tab_leveling"),"farm_leveling")]
         elif self.farm_tool=="opportunities" or self.farm_tool_from_op:
@@ -39,7 +44,7 @@ class BreadcrumbUI:
         if self.farm_tool=="craftcoach" and self.craft_coach_view=="result":
             trail.append((t("crumb_rotation"),None))
         if self.farm_compare:
-            trail.append((t("crumb_comparison"),None))
+            trail.append((item_name,None))
         return trail
 
     def history_trail(self):

@@ -146,3 +146,15 @@ class FarmNavigationTests(unittest.TestCase):
         self.assertEqual([a for _,a in o.history_trail()],["history_root","history_coach","history_report",None])
         o.breadcrumb_action("history_coach")
         self.assertTrue(o.coach_open);self.assertIsNone(o.history_id)
+
+    def test_comparison_breadcrumb_uses_item_name(self):
+        o=self.make_overlay();o.language="fr"
+        o.farm_item_label=Mock(side_effect=lambda item,old:old)
+        o.farm_compare=(123,"HQ","HQ Minerai de bismuth")
+        self.assertEqual(o.farm_trail()[-1],("Minerai de bismuth",None))
+        o.farm_action("farm_home",None);o.farm_action("farm_nav","catalog")
+        o.farm_action("recipe_job",9);o.farm_action("recipe_detail",42)
+        o.recipe_catalog.name.return_value="Maillet"
+        o.farm_compare=(124,"NQ","Lingot de bismuth");o.farm_ingredient_back=(True,0,True)
+        o.recipe_open=False
+        self.assertEqual(o.farm_trail()[-2:],[("Maillet","farm_recipe"),("Lingot de bismuth",None)])
