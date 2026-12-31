@@ -109,7 +109,8 @@ internal sealed class DefenderFinding
 internal static class DefenderCompatibility
 {
     internal const string Documentation="https://learn.microsoft.com/en-us/defender-endpoint/controlled-folder-access-overview";
-    internal const string WindowsSecurity="windowsdefender://threat";
+    internal const string WindowsSecurity="windowsdefender://ransomwareprotection/";
+    internal const string WindowsSecurityThreatFallback="windowsdefender://threat/";
     internal const string WindowsSecurityFallback="ms-settings:windowsdefender";
     private const string LocalSettings=@"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access";
     private const string PolicySettings=@"SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access";
@@ -225,19 +226,20 @@ internal sealed class DefenderDialog : Form
             catch {MessageBox.Show(this,t("Documentation could not be opened.","Impossible d'ouvrir la documentation."),Text);}};
         // Open the Windows-owned settings screen only on the user's click.
         // No setting is changed, no elevation or permission prompt is automated.
-        windowsSecurity=new LinkLabel {Text=t("Open Windows Security","Ouvrir Sécurité Windows"),
+        windowsSecurity=new LinkLabel {Text=t("Open ransomware protection","Ouvrir la protection contre les rançongiciels"),
             AutoSize=true,Font=new Font("Segoe UI Semibold",10),LinkColor=Color.FromArgb(229,190,115),
             ActiveLinkColor=Color.FromArgb(131,188,242),Margin=new Padding(3,2,3,4)};
         windowsSecurity.LinkClicked+=(a,b)=>{
-            foreach(string address in new[]{DefenderCompatibility.WindowsSecurity,DefenderCompatibility.WindowsSecurityFallback}) {
+            foreach(string address in new[]{DefenderCompatibility.WindowsSecurity,DefenderCompatibility.WindowsSecurityThreatFallback,DefenderCompatibility.WindowsSecurityFallback}) {
                 try {using(var process=Process.Start(new ProcessStartInfo(address){UseShellExecute=true})){} return;}
                 catch(System.ComponentModel.Win32Exception) {}
                 catch(InvalidOperationException) {}
             }
             MessageBox.Show(this,t("Open Windows Security from the Start menu.","Ouvrez Sécurité Windows depuis le menu Démarrer."),Text);
         };
-        var route=new Label {Text=t("Virus & threat protection > Manage ransomware protection > Allow an app through Controlled folder access.",
-                "Protection contre les virus et menaces > Gérer la protection contre les rançongiciels > Autoriser une application via l’accès contrôlé aux dossiers."),
+        var route=new Label {Text=t(
+                "If you choose to allow the game: Allow an app through Controlled folder access > Add an allowed app > Recently blocked apps. Select ONLY ffxiv_dx11.exe from your official Square Enix game installation (or Browse all apps if it is not listed). Do not add Luciole or Deucalion. Restart FFXIV. If Windows opens the general page, first go to Virus & threat protection > Manage ransomware protection.",
+                "Si vous choisissez d’autoriser le jeu : Autoriser une application via l’accès contrôlé aux dossiers > Ajouter une application autorisée > Applications récemment bloquées. Sélectionnez UNIQUEMENT ffxiv_dx11.exe, issu de votre installation officielle Square Enix (ou Parcourir toutes les applications s’il n’est pas listé). N’ajoutez pas Luciole ni Deucalion. Redémarrez FFXIV. Si Windows ouvre l’accueil, allez dans Protection contre les virus et menaces > Gérer la protection contre les rançongiciels."),
             AutoSize=true,MaximumSize=new Size(500,0),ForeColor=Color.FromArgb(186,193,206),Margin=new Padding(3,0,3,10)};
         var buttons=new FlowLayoutPanel {AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.LeftToRight,WrapContents=false};
         cancel=new Button {Text=launch?t("Return without launching","Revenir sans lancer Luciole"):t("Close diagnosis","Fermer le diagnostic"),

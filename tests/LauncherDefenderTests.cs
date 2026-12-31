@@ -61,7 +61,7 @@ internal static class LauncherDefenderTests
             Assert(dialog.cancel.DialogResult==DialogResult.No&&dialog.proceed.DialogResult==DialogResult.Yes,"advisory choices");
             Assert(dialog.AcceptButton==dialog.cancel&&dialog.CancelButton==dialog.cancel,"safe default");
             Assert(dialog.documentation.Parent!=null&&dialog.windowsSecurity.Parent!=null&&dialog.proceed.Parent!=null,"links and continue available");
-            Assert(DefenderCompatibility.WindowsSecurity=="windowsdefender://threat"&&DefenderCompatibility.WindowsSecurityFallback=="ms-settings:windowsdefender","fixed Windows settings destinations");
+            Assert(DefenderCompatibility.WindowsSecurity=="windowsdefender://ransomwareprotection/"&&DefenderCompatibility.WindowsSecurityThreatFallback=="windowsdefender://threat/"&&DefenderCompatibility.WindowsSecurityFallback=="ms-settings:windowsdefender","fixed Windows settings destinations");
             Assert(dialog.PreferredSize.Width>400&&dialog.PreferredSize.Height>150,"dialog has space");
         }
         using(var dialog=new DefenderDialog(unknown,true,false)) {
