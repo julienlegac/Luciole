@@ -40,3 +40,6 @@ engine/*.json.gz
 .idea/
 .DS_Store
 Thumbs.db
+
+# Optional local Moogle sound supplied by the user
+engine/moogle.wav

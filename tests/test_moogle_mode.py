@@ -1,0 +1,96 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
+import runpy
+
+from engine.moogle_mode import KONAMI, MoogleMode
+
+APP=runpy.run_path(str(Path(__file__).resolve().parents[1]/"Luciole.pyw"))
+
+
+class MoogleModeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path=Path(self.temp.name)/"moogle.wav"
+        self.path.touch()
+        self.player=Mock(SND_FILENAME=1,SND_ASYNC=2,SND_NODEFAULT=4)
+        self.mode=MoogleMode(self.path,self.player)
+
+    def toggle(self):
+        for key in KONAMI[:-1]:
+            self.assertFalse(self.mode.feed(key.upper()))
+        self.assertTrue(self.mode.feed(KONAMI[-1].upper()))
+
+    def test_exact_code_toggles_and_clicks_only_while_active(self):
+        self.mode.click()
+        self.player.PlaySound.assert_not_called()
+        self.toggle()
+        self.assertTrue(self.mode.enabled)
+        self.player.PlaySound.assert_called_once_with(str(self.path),7)
+        self.mode.click()
+        self.assertEqual(self.player.PlaySound.call_count,2)
+        self.toggle()
+        self.assertFalse(self.mode.enabled)
+        self.player.PlaySound.assert_called_with(None,0)
+        self.mode.click()
+        self.assertEqual(self.player.PlaySound.call_count,3)
+        self.assertFalse(MoogleMode(self.path,self.player).enabled)
+
+    def test_wrong_code_and_focus_reset(self):
+        for key in KONAMI[:-1]+("x",):
+            self.assertFalse(self.mode.feed(key))
+        for key in KONAMI[:5]:
+            self.mode.feed(key)
+        self.mode.reset_keys()
+        for key in KONAMI[5:]:
+            self.assertFalse(self.mode.feed(key))
+        self.assertFalse(self.mode.enabled)
+
+    def test_absent_or_invalid_sound_does_not_break_ui(self):
+        self.path.unlink()
+        self.toggle()
+        self.mode.click()
+        self.player.PlaySound.assert_not_called()
+        self.path.touch()
+        self.player.PlaySound.side_effect=RuntimeError("invalid WAV")
+        self.mode.click()
+        self.toggle()
+        self.assertFalse(self.mode.enabled)
+
+    def test_overlay_key_ignores_text_and_shortcut_capture(self):
+        overlay=object.__new__(APP["Overlay"])
+        overlay.moogle_mode=self.mode
+        overlay.root=object();overlay.canvas=object()
+        overlay.recipe_editing=False;overlay.tool_editing=False
+        overlay.capture=None
+        def enter(widget,state=0):
+            for key in KONAMI:
+                overlay.moogle_key(SimpleNamespace(widget=widget,keysym=key,state=state))
+        enter(object())
+        self.assertFalse(self.mode.enabled)
+        overlay.capture="test"
+        enter(overlay.canvas)
+        self.assertFalse(self.mode.enabled)
+        overlay.capture=None
+        enter(overlay.canvas,4)
+        self.assertFalse(self.mode.enabled)
+        enter(overlay.canvas)
+        self.assertTrue(self.mode.enabled)
+
+    def test_native_command_runs_even_if_sound_disabled(self):
+        overlay=object.__new__(APP["Overlay"])
+        overlay.moogle_mode=self.mode
+        callback=Mock(return_value=42)
+        self.assertEqual(overlay.moogle_command(callback)(),42)
+        callback.assert_called_once()
+        self.player.PlaySound.assert_not_called()
+        self.toggle()
+        overlay.moogle_command(callback)()
+        self.assertEqual(self.player.PlaySound.call_count,2)
+
+
+if __name__=="__main__":
+    unittest.main()

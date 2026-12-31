@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string, base64, math
 from engine.icons import IconCache
+from engine.moogle_mode import MoogleMode
 from engine.nav_icons import draw_icon as draw_navigation_icon
 from engine.game_version import running_client, version_matches
 from engine.coach import analyse as analyse_coach
@@ -1931,6 +1932,9 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.root.attributes("-alpha",self.opacity)
         self.canvas=tk.Canvas(self.root,width=self.W,height=self.H,highlightthickness=0,bg=self.BG)
         self.canvas.pack(fill="both",expand=True)
+        self.moogle_mode=MoogleMode()
+        self.root.bind("<KeyPress>",self.moogle_key,add="+")
+        self.root.bind("<FocusOut>",lambda _e:self.moogle_mode.reset_keys(),add="+")
         self.hotkeys={action:False for action in DEFAULT_KEYS}
         self.visible=not preview;self.nextread=0;self.nextdraw=0;self.avatar_frame=None;self.hwnd=0;self.last_geom=None;self.waiting_token=None
         self.canvas.bind("<ButtonPress-1>",self.mouse_down)
@@ -1940,7 +1944,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         self.canvas.bind("<Leave>",self.farm_hover_leave)
         self.canvas.bind("<Button-3>",self.wait_menu)
         self.canvas.bind("<MouseWheel>",self.wheel)
-        if preview:self.root.bind("<KeyPress>",self.preview_key)
+        if preview:self.root.bind("<KeyPress>",self.preview_key,add="+")
         self.root.update_idletasks()
         if not preview:
             self.u=ctypes.windll.user32
@@ -2189,7 +2193,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         tk.Label(win,textvariable=hover,bg=self.BG,fg="#e8d8ba",font=("Segoe UI",11,"bold")).pack(pady=5)
         tk.Label(win,text=self.t("game_data_note"),bg=self.BG,fg=self.MUTED,wraplength=510).pack(padx=10,pady=(0,8))
         def pick(lang):
-            self.language=lang;self.settings_notice="";self.cache_notice="";self.save_launcher_preferences("language");self.save();win.destroy();self.draw()
+            self.moogle_click();self.language=lang;self.settings_notice="";self.cache_notice="";self.save_launcher_preferences("language");self.save();win.destroy();self.draw()
         buttons=[]
         for lang,label in LANGUAGES.items():
             img=self.flag_icon(lang)
@@ -2366,6 +2370,20 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.bindings=dict(DEFAULT_KEYS);self.capture=None;self.settings_notice=self.t("reset_done");self.save()
         self.draw()
 
+    def moogle_key(self,e):
+        if self.recipe_editing or getattr(self,"tool_editing",False) or self.capture or e.state & (4|8|0x20000):
+            self.moogle_mode.reset_keys();return
+        if e.widget not in (self.root,self.canvas):
+            self.moogle_mode.reset_keys();return
+        self.moogle_mode.feed(e.keysym)
+    def moogle_click(self):
+        mode=getattr(self,"moogle_mode",None)
+        if mode is not None:mode.click()
+    def moogle_command(self,action):
+        def run():
+            self.moogle_click()
+            return action()
+        return run
     def preview_key(self,e):
         if self.recipe_editing or getattr(self,"tool_editing",False):return
         if not self.settings_open:return
@@ -2405,19 +2423,20 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if not self.edit:return
         if self.recipe_editing:self.finish_recipe_search()
         if getattr(self,"tool_editing",False):self.finish_tool_edit()
-        if self.minimized:self.toggle_minimize();return
+        self.canvas.focus_set()
+        if self.minimized:self.moogle_click();self.toggle_minimize();return
         for action,x1,y1,x2,y2 in self.window_boxes:
-            if x1<=e.x<=x2 and y1<=e.y<=y2:self.window_action(action);return
+            if x1<=e.x<=x2 and y1<=e.y<=y2:self.moogle_click();self.window_action(action);return
         if not self.settings_open:
             for url,x1,y1,x2,y2 in getattr(self,"credit_boxes",[]):
                 if x1<=e.x<=x2 and y1<=e.y<=y2:
-                    webbrowser.open(url);return
+                    self.moogle_click();webbrowser.open(url);return
         for target,x1,y1,x2,y2 in getattr(self,"shell_nav_boxes",[]):
             if x1<=e.x<=x2 and y1<=e.y<=y2:
-                self.select_tab("farm")
+                self.moogle_click();self.select_tab("farm")
                 self.open_farm_destination(target);self.draw();return
         for action,x1,y1,x2,y2 in getattr(self,"breadcrumb_boxes",[]):
-            if x1<=e.x<=x2 and y1<=e.y<=y2:self.breadcrumb_action(action);return
+            if x1<=e.x<=x2 and y1<=e.y<=y2:self.moogle_click();self.breadcrumb_action(action);return
         bar=self.bar_at(e.x,e.y)
         if bar:
             key,x1,y1,x2,y2,thumb_y,thumb_h,maximum=bar
@@ -2426,6 +2445,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.move_scroll(e.y);return
         for target,x1,y1,x2,y2 in self.main_tab_boxes:
             if x1<=e.x<=x2 and y1<=e.y<=y2:
+                self.moogle_click()
                 if target=="farm" and self.mode==6 and (self.recipe_open or self.farm_compare):self.reset_farm_navigation()
                 self.select_tab(target);return
         for target,x1,y1,x2,y2 in self.role_tab_boxes:
@@ -2433,18 +2453,20 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                 self.role_drag={"mode":target,"x":e.x,"y":e.y,"active":False,"index":None};return
         for target,x1,y1,x2,y2 in self.global_sort_boxes:
             if x1<=e.x<=x2 and y1<=e.y<=y2:
-                self.global_desc=not self.global_desc if self.global_sort==target else target!="name"
+                self.moogle_click();self.global_desc=not self.global_desc if self.global_sort==target else target!="name"
                 self.global_sort=target;self.set_scroll_value("rank:GLOBAL",0);self.draw();return
         if self.settings_open:
             sx=e.x-getattr(self,"shell_content_offset",0);sw=getattr(self,"shell_view_width",self.W)
             if not 0<=sx<=sw:return
             for action,value,x1,y1,x2,y2 in getattr(self,"settings_boxes",[]):
                 if x1<=sx<=x2 and y1<=e.y<=y2:
+                    if action!="opacity":self.moogle_click()
                     self.settings_action(action,value,sx);return
             if e.y>=36:return
         if self.history_open:
             for action,value,x1,y1,x2,y2 in self.history_boxes:
                 if x1<=e.x<=x2 and y1<=e.y<=y2:
+                    self.moogle_click()
                     if action=="coach":self.coach_open=True;self.coach_return=False;self.coach_choose=False;self.history_offset=0
                     elif action=="coach_choose":self.coach_choose=True;self.history_offset=0
                     elif action=="coach_identity":
@@ -2473,15 +2495,15 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if not self.settings_open and not self.history_open and self.mode in (6,7):
             for action,value,x1,y1,x2,y2 in self.farm_boxes:
                 if x1<=e.x<=x2 and y1<=e.y<=y2:
-                    (self.lv_action(action,value) if self.mode==7 else self.farm_action(action,value));return
+                    self.moogle_click();(self.lv_action(action,value) if self.mode==7 else self.farm_action(action,value));return
         if not self.settings_open and self.detail_key is not None and self.detail_back:
             x1,y1,x2,y2=self.detail_back
             if x1<=e.x<=x2 and y1<=e.y<=y2:
-                self.detail_key=None;self.detail_session=None;self.draw();return
+                self.moogle_click();self.detail_key=None;self.detail_session=None;self.draw();return
         if not self.settings_open and self.detail_key is None and self.display["show_details"]:
             for key,x1,y1,x2,y2 in self.row_boxes:
                 if x1<=e.x<=x2 and y1<=e.y<=y2:
-                    self.detail_key=key;self.detail_session=self.reader.selected;self.detail_scroll=0;self.draw();return
+                    self.moogle_click();self.detail_key=key;self.detail_session=self.reader.selected;self.detail_scroll=0;self.draw();return
         if self.maximized:return
         if e.x>=self.W-30 and e.y>=self.H-30:
             kind="resize"
@@ -2518,7 +2540,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             order=reordered_role_tabs(self.role_tab_order,drag["mode"],index,self.display["show_mvp"])
             if order!=self.role_tab_order:self.role_tab_order=order;self.save()
         elif index is not None and self.visible_role_tabs()[index]==drag["mode"]:
-            self.mode=drag["mode"];self.farm_previous_mode=self.mode;self.detail_key=None;self.detail_session=None
+            self.moogle_click();self.mode=drag["mode"];self.farm_previous_mode=self.mode;self.detail_key=None;self.detail_session=None
         self.canvas.configure(cursor="hand2" if index is not None else "")
         self.draw()
     def mouse_move(self,e):
@@ -3047,7 +3069,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             if value!=self.farm_world and getattr(self,"opp_scanner",None):self.stop_opportunities()
             self.farm_world=value;self.farm_chart_world=None;self.farm_scroll=0;self.save_launcher_preferences("farm_world");self.save();win.destroy();self.draw()
         dc.bind("<<ComboboxSelected>>",dc_change)
-        ttk.Button(win,text=self.t("confirm"),command=confirm).pack(pady=9)
+        ttk.Button(win,text=self.t("confirm"),command=self.moogle_command(confirm)).pack(pady=9)
         choice.bind("<Return>",lambda _e:confirm());refresh();choice.focus_set()
     def start_recipe_search(self,_event=None):
         if getattr(self,"recipe_placeholder",False):
@@ -3799,16 +3821,16 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         menu=tk.Menu(self.root,tearoff=False,bg=self.CARD,fg=self.TEXT,activebackground="#35302a",activeforeground="#e8d8ba")
         def history():
             self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
-        menu.add_command(label=self.t("tab_combat"),command=lambda:self.select_tab("combat"))
-        menu.add_command(label=self.t("tab_farm"),command=lambda:self.select_tab("farm"))
+        menu.add_command(label=self.t("tab_combat"),command=self.moogle_command(lambda:self.select_tab("combat")))
+        menu.add_command(label=self.t("tab_farm"),command=self.moogle_command(lambda:self.select_tab("farm")))
         menu.add_separator()
-        menu.add_command(label=self.t("settings"),command=self.toggle_settings)
-        menu.add_command(label=self.t("history_title"),command=history)
+        menu.add_command(label=self.t("settings"),command=self.moogle_command(self.toggle_settings))
+        menu.add_command(label=self.t("history_title"),command=self.moogle_command(history))
         if self.mode==6:
-            menu.add_command(label=self.t("farm_pick_world"),command=self.choose_farm_world)
+            menu.add_command(label=self.t("farm_pick_world"),command=self.moogle_command(self.choose_farm_world))
         menu.add_separator()
-        menu.add_command(label=self.t("previous"),command=lambda:self.cycle(-1))
-        menu.add_command(label=self.t("next"),command=lambda:self.cycle(1))
+        menu.add_command(label=self.t("previous"),command=self.moogle_command(lambda:self.cycle(-1)))
+        menu.add_command(label=self.t("next"),command=self.moogle_command(lambda:self.cycle(1)))
         try:menu.tk_popup(e.x_root,e.y_root)
         finally:menu.grab_release()
 

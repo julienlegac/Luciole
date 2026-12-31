@@ -172,7 +172,7 @@ class ProfessionsDashboard:
     def dash_choose_job(self):
         menu=tk.Menu(self.root,tearoff=False,bg=CARD,fg=TEXT,activebackground=SELECTED,activeforeground=GOLD)
         def select(job):
-            self.dash_job_filter=job;self.farm_scroll=0;self.draw()
+            self.moogle_click();self.dash_job_filter=job;self.farm_scroll=0;self.draw()
         menu.add_command(label=self.t("dash_all"),command=lambda:select(None))
         for job in JOB_CODES:
             menu.add_command(label=self.t("recipe_job_"+str(job)),command=lambda j=job:select(j))
