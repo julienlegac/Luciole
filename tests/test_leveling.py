@@ -29,3 +29,23 @@ class LevelingTests(unittest.TestCase):
         self.assertTrue(recommended(36,79,metadata=self.data))
     def test_unknown_level_no_guess(self):
         self.assertEqual(recommended(9,None),[]);self.assertEqual(recommended(0,100),[])
+
+    def test_dashboard_sections_keep_all_suggestions(self):
+        from engine.leveling_ui import activity_sections
+        rows=recommended(32,60,metadata=self.data)
+        grouped=activity_sections(rows)
+        flattened=[row for _,items in grouped for row in items]
+        self.assertCountEqual(flattened,rows)
+        self.assertEqual(grouped[0][0],"roulette_group")
+        self.assertEqual(grouped[1][0],"dungeon_group")
+        self.assertTrue(any(group=="more_roulette_group" for group,_ in grouped))
+
+    def test_job_selector_keeps_all_jobs(self):
+        from engine.leveling_ui import picker_groups,job_group
+        from engine.leveling import JOBS
+        all_jobs={j for cat in ("combat","farm") for _,ids in picker_groups(cat) for j in ids}
+        self.assertEqual(all_jobs,set(JOBS))
+        self.assertEqual(job_group(32),"tanks")
+        self.assertEqual(job_group(9),"crafters")
+        self.assertEqual(picker_groups("combat","tanks"),[("tanks",(19,21,32,37))])
+        self.assertEqual(set(picker_groups("combat","classes",large=True)[0][1]),{1,2,3,4,5,6,7,26,29})

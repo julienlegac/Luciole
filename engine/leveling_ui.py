@@ -2,6 +2,7 @@
 from .leveling import recommended,JOBS,load,level_cap
 from .recipes import Catalog,ResourceCatalog
 from .decoder import JOBS as JOB_CODES
+from .professions_dashboard import CARD, BUTTON, SELECTED, GOLD, TEXT, MUTED, LINE
 
 LEVEL_I18N={
 "tab_leveling":("Progression","Leveling","Leveln","レベル上げ"),
@@ -49,9 +50,70 @@ add("recipe","Recette de ton niveau","Level-appropriate recipe","Passendes Rezep
 add("collectable_recipe","Collectionnable · vérifier le comptoir","Collectable · check exchange","Sammlerstück · Abgabe prüfen","収集品・納品確認")
 add("resource","Ressource de ton niveau","Level-appropriate resource","Passender Rohstoff","適正レベルの素材")
 
+# Presentation groups preserve every recommendation and every selectable job.
+JOB_GROUPS=(("tanks",(19,21,32,37)),("healers",(24,28,33,40)),("dps",(20,22,30,34,39,41,23,31,38,25,27,35,42,36)),("classes",(1,2,3,4,5,6,7,26,29)))
+PROF_GROUPS=(("crafters",tuple(range(8,16))),("gatherers",(16,17,18)))
+COMBAT_NAMES_FR=("Gladiateur","Pugiliste","Maraudeur","Maître d'hast","Archer","Élémentaliste","Occultiste")
+JOB_FULL_NAMES={
+    **dict(zip(range(1,8),zip(COMBAT_NAMES_FR,("Gladiator","Pugilist","Marauder","Lancer","Archer","Conjurer","Thaumaturge")))),
+    **dict(zip(range(19,43),zip(
+      ("Paladin","Moine","Guerrier","Chevalier dragon","Barde","Mage blanc","Mage noir","Arcaniste","Invocateur","Érudit","Surineur","Ninja","Machiniste","Chevalier noir","Astromancien","Samouraï","Mage rouge","Mage bleu","Pistosabreur","Danseur","Faucheur","Sage","Vipère","Pictomancien"),
+      ("Paladin","Monk","Warrior","Dragoon","Bard","White Mage","Black Mage","Arcanist","Summoner","Scholar","Rogue","Ninja","Machinist","Dark Knight","Astrologian","Samurai","Red Mage","Blue Mage","Gunbreaker","Dancer","Reaper","Sage","Viper","Pictomancer")))),
+}
+for key,fr,en,de,ja in (
+    ("title","Votre progression","Your progression","Dein Fortschritt","あなたの進行状況"),
+    ("activities","Activités recommandées","Recommended activities","Empfohlene Aktivitäten","おすすめの活動"),
+    ("tanks","Tanks","Tanks","Verteidiger","タンク"),
+    ("healers","Soigneurs","Healers","Heiler","ヒーラー"),
+    ("dps","DPS","DPS","DPS","DPS"),
+    ("classes","Classes","Classes","Klassen","クラス"),
+    ("all","Tous les jobs","All jobs","Alle Jobs","すべて"),
+    ("crafters","Artisanat","Crafting","Handwerk","製作"),
+    ("gatherers","Récolte","Gathering","Sammeln","採集"),
+    ("tank","Tank","Tank","Verteidiger","タンク"),
+    ("healer","Soigneur","Healer","Heiler","ヒーラー"),
+    ("pick","Choisir un job","Choose a job","Job wählen","ジョブ選択"),
+    ("roulette_group","Missions aléatoires","Duty roulettes","Zufallsinhalte","コンテンツルーレット"),
+    ("more_roulette_group","Autres missions aléatoires","Other duty roulettes","Weitere Zufallsinhalte","その他のルーレット"),
+    ("dungeon_group","Donjons XP","Leveling dungeons","Stufen-Dungeons","レベリングダンジョン"),
+    ("fate_group","Zones d’ALÉA","FATE zones","FATE-Gebiete","FATEエリア"),
+    ("hunt_group","Bestiaire","Hunting log","Jagdaufträge","討伐手帳"),
+    ("duty_group","Raids et défis","Raids and trials","Raids und Prüfungen","レイド・討滅戦"),
+    ("collect_group","Collectionnables","Collectables","Sammlerstücke","収集品"),
+    ("recipe_group","Recettes conseillées","Suggested recipes","Empfohlene Rezepte","おすすめレシピ"),
+    ("resource_group","Ressources conseillées","Suggested resources","Empfohlene Rohstoffe","おすすめ素材"),
+    ("other_group","Autres activités","Other activities","Weitere Aktivitäten","その他の活動"),
+    ("fate_range","Niveaux indicatifs","Approximate levels","Ungefähre Stufen","目安レベル"),
+    ("roulette_leveling_short","Gain de niveaux","Leveling","Stufensteigerung","レベリング"),
+    ("roulette_alliance_short","Alliance","Alliance","Allianz","アライアンス"),
+    ("roulette_trial_short","Défis","Trials","Prüfungen","討滅戦"),
+    ("roulette_msq_short","Épopée","Main scenario","Hauptszenario","メインクエスト"),
+    ("roulette_raid_short","Raids normaux","Normal raids","Normale Raids","ノーマルレイド"),
+):add(key,fr,en,de,ja)
+
+def activity_sections(rows):
+    buckets={k:[] for k in ("roulette_group","dungeon_group","fate_group","hunt_group","duty_group","collect_group","recipe_group","resource_group","more_roulette_group","other_group")}
+    for row in rows:
+        kind=row.kind
+        group=("roulette_group" if kind in ("roulette_leveling","roulette_alliance") else "more_roulette_group" if kind.startswith("roulette") else
+            "dungeon_group" if kind=="dungeon" else "fate_group" if kind.startswith("fate") else
+            "hunt_group" if kind=="hunt" else "duty_group" if kind in ("alliance","raid","trial") else
+            "collect_group" if "collectable" in kind else "recipe_group" if kind=="recipe" else
+            "resource_group" if kind=="resource" else "other_group")
+        buckets[group].append(row)
+    return [(group,items) for group,items in buckets.items() if items]
+
+def picker_groups(category,role="all",large=False):
+    groups=PROF_GROUPS if category=="farm" else JOB_GROUPS
+    if category=="combat" and large and role!="classes":return list(groups[:3])
+    return list(groups) if role=="all" or category=="farm" else [(k,ids) for k,ids in groups if k==role]
+
+def job_group(job):
+    return next((k for k,ids in JOB_GROUPS+PROF_GROUPS if job in ids),"all")
+
 class LevelingUI:
     def init_leveling(self):
-        self.lv_job_override=None;self.lv_manual_level=False;self.lv_context=None;self.lv_category=None;self.lv_scroll=0;self.lv_cache_key=None;self.lv_rows=[]
+        self.lv_job_override=None;self.lv_manual_level=False;self.lv_context=None;self.lv_category=None;self.lv_scroll=0;self.lv_cache_key=None;self.lv_rows=[];self.lv_role=None;self.lv_picker_open=False
     def lv_t(self,k,**kwargs):return self.t("lv_"+k,**kwargs)
     def lv_button(self,x,y,x2,label,action,value=None):
         bh=30 if self.desktop_type_boost() else 22
@@ -64,16 +126,20 @@ class LevelingUI:
         return observed
     def lv_action(self,action,value):
         if action=="lv_category":
-            self.lv_category=value
+            self.lv_category=value;self.lv_role=None
+        elif action=="lv_role":
+            self.lv_role=value
+        elif action=="lv_picker":
+            self.lv_picker_open=not self.lv_picker_open;self.page_scroll=0
         elif action=="lv_job_select":
             if value not in JOBS:return
             if value==self.lv_current():
                 self.lv_job_override=None;self.lv_manual_level=False;self.lv_context=None
             else:
                 self.lv_job_override=value;self.lv_manual_level=True;self.tool_set("lv_level","")
-            self.lv_scroll=0
+            self.lv_scroll=0;self.page_scroll=0;self.lv_role=job_group(value);self.lv_picker_open=False
         elif action=="lv_auto":
-            self.lv_job_override=None;self.lv_manual_level=False;self.lv_context=None;self.lv_category=None;self.lv_scroll=0;self.tool_set("lv_level","")
+            self.lv_job_override=None;self.lv_manual_level=False;self.lv_context=None;self.lv_category=None;self.lv_role=None;self.lv_scroll=0;self.tool_set("lv_level","")
         elif action=="lv_level":
             self.lv_manual_level=not self.lv_manual_level
             self.lv_scroll=0
@@ -84,6 +150,14 @@ class LevelingUI:
             self.recipe_job=job;self.recipe_id=ident;self.recipe_quality="NQ";self.recipe_query="";self.farm_scroll=0
             self.farm_chart_visible=True;self.farm_chart_world=None;self.market.catalog()
         self.draw()
+    def lv_full_name(self,job):
+        if job in range(8,19):return self.leveling_job_name(job)
+        names=JOB_FULL_NAMES.get(job)
+        return names[0 if self.language=="fr" else 1] if names and self.language in ("fr","en") else JOB_CODES.get(job,self.lv_t("unknown"))
+
+    def lv_control(self,x,y,x2,y2,label,action,value=None,active=False,size=12):
+        self.dash_button(x,y,x2,y2,label,"lv_"+action,value,active=active,size=size)
+
     def draw_leveling(self,compact):
         w=self.W;h=self.H-self.footer_extra();observed=self.lv_current();job=self.lv_job_override or observed
         a=self.reader.avatar;observed_level=getattr(a,"level",None) if observed==job else None
@@ -92,55 +166,114 @@ class LevelingUI:
             if self.lv_job_override is None:
                 self.lv_manual_level=False;self.tool_set("lv_level",observed_level or "")
                 self.lv_category="farm" if job in range(8,19) else "combat"
+                self.lv_role=job_group(job)
             self.lv_context=context;self.lv_scroll=0
         category=self.lv_category or ("farm" if job in range(8,19) else "combat")
-        self.text(12,77,self.fit(self.leveling_job_name(job) if job else self.lv_t("unknown"),w-24,10,True),self.WARM,10,True)
-        for i,k in enumerate(("combat","farm")):
-            group_width=min(210,(w-24)/2);x1=12+i*group_width;x2=x1+group_width-3
-            self.surface(x1,87,x2,110,self.SELECTED if category==k else self.CARD,outline=self.GOLD if category==k else self.LINE,radius=5)
-            self.text((x1+x2)/2,98,self.t("tab_"+k),self.WARM if category==k else self.MUTED,9,True,"center")
-            self.farm_boxes.append(("lv_category",k,x1,87,x2,110))
-        ids=[j for j in JOBS if (j in range(8,19))==(category=="farm")]
-        # Keep job icons in recognizable groups; starter classes follow jobs.
-        if category=="combat":
-            main=[19,21,32,37,24,28,33,40,20,22,30,34,39,41,23,31,38,25,27,35,42,36]
-            ids=[j for j in main if j in ids]+[j for j in ids if j not in main]
-        dense=h<390;gap=3
-        cols=len(ids) if category=="farm" else min(len(ids),max(11,int((w-24+gap)/(25 if dense else 31))))
-        cell=min(38,(w-24-(cols-1)*gap)/cols);ih=22 if dense else 28
-        for i,j in enumerate(ids):
-            x=12+(i%cols)*(cell+gap);y=116+(i//cols)*(ih+3);picked=j==job
-            self.surface(x,y,x+cell,y+ih,self.SELECTED if picked else self.CARD,outline=self.GOLD if picked else self.LINE,radius=4)
-            code=JOB_CODES[j]
-            if not self.image_icon("job",code,x+cell/2,y+ih/2,min(24,ih-4,int(cell-3))):
-                self.text(x+cell/2,y+ih/2,code,self.GOLD if picked else self.MUTED,7,True,"center")
-            self.farm_boxes.append(("lv_job_select",j,x,y,x+cell,y+ih))
-        fields_y=116+((len(ids)+cols-1)//cols)*(ih+3)+6
-        self.lv_button(12,fields_y,72,self.lv_t("follow"),"auto")
-        level_x=min(164,w/2)
-        self.text(80,fields_y+12,self.fit(self.lv_t("level"),level_x-79,10,True),self.WARM,10,True)
+        wide=getattr(self,"shell_content_offset",0)>=200;small=not getattr(self,"shell_content_offset",0)
+        # Shared shell supplies sidebar and window header; only the content is redesigned.
+        left=12;right=w-12;span=right-left
         active=set()
         if not self.lv_manual_level and observed_level is not None and not self.tool_editing:self.tool_set("lv_level",observed_level)
         elif not self.lv_manual_level and self.tool_get("lv_level",""):self.lv_manual_level=True
-        self.tool_field("lv_level",observed_level or "",level_x,fields_y,64 if self.desktop_type_boost() else 52,active,height=32 if self.desktop_type_boost() else 25,font_size=11)
-        self.tool_fields["lv_level"][0].bind("<Button-1>",lambda e:(setattr(self,"lv_manual_level",True),self.tool_focus(e.widget)))
-        self.lv_button(level_x+(70 if self.desktop_type_boost() else 57),fields_y,min(w-12,level_x+167),self.lv_t("manual" if self.lv_manual_level or observed_level is None else "auto"),"level")
-        self.hide_tool_fields(active)
-        note_y=fields_y+(43 if self.desktop_type_boost() else 35);list_top=note_y+14
-        # Editing the level itself acts as manual mode; when auto mode is on,
-        # override using the adjacent mode button so live observations remain true.
         try:level=self.tool_integer("lv_level",0,1,100)
         except ValueError:level=None
-        if list_top>h-48:
-            self.text(12,min(note_y,h-38),self.fit(self.tool_t("enlarge"),w-24,8),self.MUTED,8);return
+        if not small:
+            self.dash_text(left,70,self.lv_t("title"),34 if wide else 26,TEXT,True,width=span-190)
+            for i,k in enumerate(("combat","farm")):
+                x=right-182+i*94
+                self.lv_control(x,55,x+86,85,self.t("tab_"+k),"category",k,category==k)
+            card_y=100;card_h=92
+        else:card_y=72;card_h=60
+        self.surface(left,card_y,right,card_y+card_h,CARD,radius=10)
+        icon=32 if small else 64
+        icon_x=left+10 if small else left+14;icon_y=card_y+9 if small else card_y+14
+        self.surface(icon_x,icon_y,icon_x+icon,icon_y+icon,SELECTED,radius=8)
+        code=JOB_CODES.get(job,"?")
+        if not job or not self.image_icon("job",code,icon_x+icon/2,icon_y+icon/2,min(44,icon-7)):
+            self.dash_text(icon_x+icon/2,icon_y+icon/2,code,12 if small else 18,GOLD,True,"center")
+        name=self.lv_full_name(job) if job else self.lv_t("pick")
+        role=job_group(job);role_label=self.lv_t("tank" if role=="tanks" else "healer" if role=="healers" else role) if role!="all" else ""
+        if small:
+            tx=icon_x+icon+7
+            self.dash_text(tx,card_y+15,name+" ›",13,GOLD,True,width=right-tx-78)
+            self.farm_boxes.append(("lv_picker",None,left,card_y,right-76,card_y+31))
+            self.dash_text(tx,card_y+43,self.lv_t("level"),11,MUTED,width=48)
+            fx=tx+49;fy=card_y+31;fw=46;fh=23
+            self.lv_control(right-68,card_y+13,right-8,card_y+38,self.lv_t("follow"),"auto",active=True,size=11)
+        else:
+            tx=icon_x+icon+14
+            self.dash_text(tx,card_y+29,name,22,TEXT,True,width=span-325)
+            self.dash_text(tx,card_y+59,(role_label+" · " if role_label else "")+self.lv_t("level")+" "+(str(level) if level else "—"),13,MUTED,width=span-325)
+            self.dash_text(right-220,card_y+33,self.lv_t("level"),12,MUTED,width=57)
+            fx=right-164;fy=card_y+17;fw=54;fh=30
+            self.lv_control(right-100,fy,right-14,fy+30,self.lv_t("follow"),"auto",active=True)
+            self.lv_control(right-220,card_y+54,right-14,card_y+79,self.lv_t("manual" if self.lv_manual_level or observed_level is None else "auto"),"level",active=False,size=11)
+        self.tool_field("lv_level",observed_level or "",fx,fy,fw,active,height=fh,font_size=11)
+        entry=self.tool_fields["lv_level"][0]
+        entry.configure(bg=BUTTON,fg=TEXT,insertbackground=GOLD,font=self.dash_font(13,True))
+        entry.bind("<Button-1>",lambda e:(setattr(self,"lv_manual_level",True),self.tool_focus(e.widget)))
+        self.hide_tool_fields(active)
+        y=card_y+card_h+12
+        if not small or self.lv_picker_open:
+            # Compact reveals selectors at a tap on the active job; desktop keeps them in view.
+            role=self.lv_role or (job_group(job) if category=="combat" and job not in range(8,19) else "all")
+            if role not in ("tanks","healers","dps","classes","all"):role="all"
+            if small:
+                for i,k in enumerate(("combat","farm")):
+                    bw=(span-6)/2;xx=left+i*(bw+6)
+                    self.lv_control(xx,y,xx+bw,y+25,self.t("tab_"+k),"category",k,category==k,11)
+                y+=30
+            start=y
+            groups=picker_groups(category,role,large=wide)
+            # Wide shows the three main groups simultaneously, with starter classes accessible.
+            if category=="combat" and not wide:
+                filters=("tanks","healers","dps","classes","all");bw=(span-12-4*4)/5
+                sy=y+8
+            elif category=="combat":
+                filters=("all","classes");bw=105;sy=y+8
+            else:filters=();bw=0;sy=y
+            panel_top=y;y+=8+(29 if filters else 0)
+            cell=40 if wide else 54 if not small else 39;gap=5
+            if wide and category=="combat" and role!="classes":
+                count=sum(len(ids) for _,ids in groups);cell=min(40,(span-24-20-((count-1)*gap))/count)
+                row_h=30;panel_bottom=y+52
+                self.surface(left,panel_top,right,panel_bottom,CARD,radius=10)
+                # Filters are placed on a narrow header row, separate from the icon strip.
+                for i,k in enumerate(filters):
+                    xx=right-12-len(filters)*(bw+5)+i*(bw+5)
+                    self.lv_control(xx,sy,xx+bw,sy+23,self.lv_t(k),"role",k,k=="all" and role!="classes",11)
+                xx=left+12
+                for group,ids in groups:
+                    self.dash_text(xx,y+5,self.lv_t(group).upper(),10,MUTED,True)
+                    for j in ids:
+                        self._lv_job_tile(j,job,xx,y+17,cell,row_h)
+                        xx+=cell+gap
+                    xx+=6
+                y=panel_bottom+12
+            else:
+                ids=[j for _,ids in groups for j in ids]
+                cols=max(1,int((span-24+gap)/(cell+gap)));cols=min(cols,max(1,len(ids)))
+                rows=(len(ids)+cols-1)//cols
+                row_h=30;panel_bottom=y+rows*(row_h+gap)+8
+                self.surface(left,panel_top,right,panel_bottom,CARD,radius=10)
+                for i,k in enumerate(filters):
+                    xx=left+6+i*(bw+4)
+                    self.lv_control(xx,sy,xx+bw,sy+25,({"healers":"Heal","classes":"Cls","all":"Tous" if self.language=="fr" else "All"}.get(k,self.lv_t(k)) if small else self.lv_t(k)),"role",k,role==k,10 if small else 11)
+                for i,j in enumerate(ids):
+                    xx=left+12+i%cols*(cell+gap);yy=y+(i//cols)*(row_h+gap)
+                    self._lv_job_tile(j,job,xx,yy,cell,row_h)
+                y=panel_bottom+12
+        self.dash_text(left,y+8,self.lv_t("activities"),17 if not small else 13,TEXT,True,width=span)
+        y+=20
+        if not small:
+            self.dash_text(left,y+7,self.lv_t("note"),11,MUTED,width=span);y+=22
         if job and level is not None and level>=level_cap(job):
-            self.surface(12,list_top,w-12,min(h-35,list_top+74),self.OWN_BG,outline=self.OWN_BORDER,radius=8)
-            self.text(w/2,list_top+17,self.fit(self.lv_t("cap"),w-42,10,True),self.WARM,10,True,"center")
-            self.text(w/2,min(list_top+40,h-43),self.fit(self.lv_t("cap_detail",n=level_cap(job)),w-42,8),self.MUTED,8,False,"center")
+            self.surface(left,y,right,y+68,SELECTED,outline=GOLD,radius=9)
+            self.dash_text(left+10,y+19,self.lv_t("cap"),13,GOLD,True,width=span-20)
+            self.dash_text(left+10,y+43,self.lv_t("cap_detail",n=level_cap(job)),11,MUTED,width=span-20)
             return
-        self.text(12,note_y,self.fit(self.lv_t("note"),w-24,8),self.MUTED,8)
         if not job or level is None:
-            self.text(12,list_top+8,self.fit(self.lv_t("unknown"),w-24,9),self.TEXT,9);return
+            self.dash_text(left,y+15,self.lv_t("unknown"),12,MUTED,width=span);return
         if job in range(8,16) and self.recipe_catalog is None:self.recipe_catalog=Catalog()
         if job in (16,17,18) and self.resource_catalog is None:self.resource_catalog=ResourceCatalog()
         territory=getattr(getattr(self.reader,"model",None),"zone",None)
@@ -150,21 +283,50 @@ class LevelingUI:
         if cache!=self.lv_cache_key:
             self.lv_rows=recommended(job,level,self.language,territory,recipes=self.recipe_catalog,resources=self.resource_catalog)
             self.lv_cache_key=cache;self.lv_scroll=0
-        rows=self.lv_rows
-        top=list_top;step=self.row_step(49);cap=max(1,(h-31-top)//step)
-        self.lv_scroll=min(self.lv_scroll,max(0,len(rows)-cap))
-        for i,r in enumerate(rows[self.lv_scroll:self.lv_scroll+cap]):
-            y=top+i*step;pad=self.row_pad()
-            if y+step>h-29:break
-            self.surface(12,y,w-12,y+step-3-pad//2,self.ROW,radius=6)
+        entries=[("",r) for r in self.lv_rows] if small else [(group,r) for group,items in activity_sections(self.lv_rows) for r in [None,*items]]
+        top=y;rh=48 if wide else 43 if not small else 37;heading=19
+        room=max(0,h-31-top)
+        heights=[heading if r is None else rh+4 for _,r in entries]
+        # At a short height the scrollable recommendation body still has no blank trailing page.
+        max_start=len(entries);remaining=room
+        while max_start>0 and remaining>=heights[max_start-1]:
+            max_start-=1;remaining-=heights[max_start]
+        self.lv_scroll=min(max(0,self.lv_scroll),max(0,min(max_start,len(entries)-1)))
+        seen=0
+        for group,r in entries[self.lv_scroll:]:
+            step=heading if r is None else rh+4
+            if y+step>h-31:break
+            seen+=1
+            if r is None:
+                self.dash_text(left,y+8,self.lv_t(group).upper(),10,GOLD,True,width=span);y+=step;continue
+            self.surface(left,y,right,y+rh,CARD,radius=7)
             label=self.lv_t(r.kind)
-            title=r.name or label
-            if r.level is not None:self.text(w-19,y+13+pad,f"Lv {r.level}",self.GOLD,8,True,"e")
-            self.text(19,y+13+pad,self.fit(title,w-(92 if r.level is not None else 38),9,True),self.TEXT,9,True)
+            title=r.name or (self.lv_t(r.kind+"_short") if r.kind.startswith("roulette") else label)
+            badge=f"Lv {r.level}" if r.level is not None else r.detail.removeprefix("~ Lv ") if r.kind=="fate_zone" and r.detail else ""
+            if badge:
+                bw=58 if small else 80
+                self.surface(right-bw-10,y+7,right-10,y+rh-7,SELECTED,radius=5)
+                self.dash_text(right-10-bw/2,y+rh/2,badge,10 if small else 11,GOLD,True,"center",bw-6)
+            self.dash_text(left+10,y+(11 if small else 15),title,12 if small else 14 if wide else 12,TEXT,True,width=span-(85 if small else 110) if badge else span-20)
             if r.kind.startswith("roulette"):detail=self.lv_t("daily")
-            elif r.kind in ("dungeon","alliance","raid","trial"):detail=label+(" · "+self.lv_t("ilvl",v=r.detail) if r.detail else "")
+            elif r.kind in ("dungeon","alliance","raid","trial"):detail=self.lv_t("ilvl",v=r.detail) if r.detail else label
+            elif r.kind=="fate_zone":detail=self.lv_t("fate_range")
             elif r.recipe_id is not None:detail=label+" · "+self.lv_t("open")
             else:detail=(label+" · "+r.detail if r.name and r.detail else label if r.name else self.lv_t("note"))
-            self.text(19,y+31+pad,self.fit(detail,w-38,8),self.MUTED,8)
-            if r.recipe_id is not None:self.farm_boxes.append(("lv_recipe",(job,r.recipe_id),12,y,w-12,y+step-3))
-        self.draw_scrollbar("lv_scroll",w-9,top,h-29,len(rows),cap)
+            self.dash_text(left+10,y+rh-11,detail,10,MUTED,width=span-(85 if small else 110) if badge else span-20)
+            if r.recipe_id is not None:self.farm_boxes.append(("lv_recipe",(job,r.recipe_id),left,y,right,y+rh))
+            y+=step
+        if not entries:self.dash_text(left,top+14,self.lv_t("unknown"),11,MUTED,width=span)
+        self.draw_scrollbar("lv_scroll",w-8,top,h-30,len(entries),seen,maximum=max(0,min(max_start,len(entries)-1)))
+
+    def _lv_job_tile(self,j,job,x,y,cell,row_h):
+        code=JOB_CODES[j];picked=j==job
+        self.surface(x,y,x+cell,y+row_h,SELECTED if picked else BUTTON,outline=GOLD if picked else "",radius=6)
+        icon=min(20,int(cell)-4,row_h-6)
+        if cell>=48:
+            if self.image_icon("job",code,x+13,y+row_h/2,icon):
+                self.dash_text(x+25,y+row_h/2,code,10,GOLD if picked else MUTED,True,width=cell-28)
+            else:self.dash_text(x+cell/2,y+row_h/2,code,11,GOLD if picked else MUTED,True,"center")
+        elif not self.image_icon("job",code,x+cell/2,y+row_h/2,icon):
+            self.dash_text(x+cell/2,y+row_h/2,code,10,GOLD if picked else MUTED,True,"center")
+        self.farm_boxes.append(("lv_job_select",j,x,y,x+cell,y+row_h))
