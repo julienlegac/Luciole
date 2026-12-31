@@ -386,8 +386,7 @@ class FarmToolsUI:
         title_y=top+12 if small else top+24
         back_w=58 if small else 80
         back_x=right-back_w
-        self.draw_back_button(back_x,top,right,top+button_h)
-        self.farm_boxes.append(("tool_back",None,back_x,top,right,top+button_h))
+        self.dash_button(back_x,top,right,top+button_h,self.t("back"),"tool_back",size=10 if small else 12)
         self.dash_text(left,title_y,self.tool_t("opportunities"),17 if small else 30,self.TEXT,True,width=width-back_w-8)
         wid=self.market.worlds.get(self.farm_world)
         dc=next((name for name,ids in self.market.centers.items() if wid is not None and wid in ids),"")
