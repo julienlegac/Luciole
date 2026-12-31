@@ -54,9 +54,10 @@ class LevelingUI:
         self.lv_job_override=None;self.lv_manual_level=False;self.lv_context=None;self.lv_category=None;self.lv_scroll=0;self.lv_cache_key=None;self.lv_rows=[]
     def lv_t(self,k,**kwargs):return self.t("lv_"+k,**kwargs)
     def lv_button(self,x,y,x2,label,action,value=None):
-        self.surface(x,y,x2,y+22,self.CARD,radius=4)
-        self.text((x+x2)/2,y+11,self.fit(label,x2-x-5,8,True),self.TEXT,8,True,"center")
-        self.farm_boxes.append(("lv_"+action,value,x,y,x2,y+22))
+        bh=30 if self.desktop_type_boost() else 22
+        self.surface(x,y,x2,y+bh,self.CARD,radius=5)
+        self.text((x+x2)/2,y+bh/2,self.fit(label,x2-x-5,8,True),self.TEXT,8,True,"center")
+        self.farm_boxes.append(("lv_"+action,value,x,y,x2,y+bh))
     def lv_current(self):
         a=self.reader.avatar
         observed=a.job if a.job in JOBS and getattr(self.reader,"job_confirmed",False) else None
@@ -121,11 +122,11 @@ class LevelingUI:
         active=set()
         if not self.lv_manual_level and observed_level is not None and not self.tool_editing:self.tool_set("lv_level",observed_level)
         elif not self.lv_manual_level and self.tool_get("lv_level",""):self.lv_manual_level=True
-        self.tool_field("lv_level",observed_level or "",level_x,fields_y,52,active,height=25,font_size=11)
+        self.tool_field("lv_level",observed_level or "",level_x,fields_y,64 if self.desktop_type_boost() else 52,active,height=32 if self.desktop_type_boost() else 25,font_size=11)
         self.tool_fields["lv_level"][0].bind("<Button-1>",lambda e:(setattr(self,"lv_manual_level",True),self.tool_focus(e.widget)))
-        self.lv_button(level_x+57,fields_y,min(w-12,level_x+167),self.lv_t("manual" if self.lv_manual_level or observed_level is None else "auto"),"level")
+        self.lv_button(level_x+(70 if self.desktop_type_boost() else 57),fields_y,min(w-12,level_x+167),self.lv_t("manual" if self.lv_manual_level or observed_level is None else "auto"),"level")
         self.hide_tool_fields(active)
-        note_y=fields_y+35;list_top=fields_y+48
+        note_y=fields_y+(43 if self.desktop_type_boost() else 35);list_top=note_y+14
         # Editing the level itself acts as manual mode; when auto mode is on,
         # override using the adjacent mode button so live observations remain true.
         try:level=self.tool_integer("lv_level",0,1,100)

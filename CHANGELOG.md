@@ -4,7 +4,7 @@
 
 - Native Windows taskbar minimize/restore replaces the old floating badge; collection continues while minimized. Maximizing uses the monitor work area, preserving access to the taskbar.
 - Always independent desktop positioning, with foreground-aware topmost behavior over FFXIV and no attach/detach toggle.
-- Clear gold-accented Back controls, grouped job icons and larger filters, responsive desktop row spacing while preserving compact mode.
+- Clear gold-accented Back controls, grouped job icons and larger filters, responsive desktop typography, larger actions, dashboard cards and chart spacing while preserving compact mode.
 - A calmer dark-and-gold interface with shared surfaces, clearer navigation, team KPI cards, compact rankings, responsive extra combat columns, and refreshed Professions, recipes, history, Coach and settings.
 - Actual character name above the labeled location in the live combat header; more room between role rows and inside the footer.
 - Rename Farm to Professions. Show chronological unit-price charts for recent sales, separated by quality, with exact transaction details on hover, World selection, and drill-down into recipe ingredients.

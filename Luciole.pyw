@@ -2543,8 +2543,13 @@ class Overlay(FarmToolsUI, LevelingUI):
 
     def text(self,x,y,label,color=None,size=11,bold=False,anchor="w",family="Segoe UI"):
         return self.canvas.create_text(x,y,text=label,fill=color or self.TEXT,anchor=anchor,font=self.font(size,bold,family))
+    def desktop_type_boost(self):
+        w,h=getattr(self,"W",400),getattr(self,"H",600)
+        if w<640 or h<620:return 0
+        return 2 if w>=900 and h>=700 else 1
     def font(self,size=9,bold=False,family="Segoe UI"):
         from tkinter import font
+        size+=self.desktop_type_boost()
         if not hasattr(self,"_font_cache"):self._font_cache={}
         k=(family,size,bold)
         if k not in self._font_cache:self._font_cache[k]=font.Font(root=self.root,family=family,size=size,weight="bold" if bold else "normal")
@@ -2555,7 +2560,7 @@ class Overlay(FarmToolsUI, LevelingUI):
         label=str(label);width=int(width)
         if width<=0:return ""
         if not hasattr(self,"_fit_cache"):self._fit_cache=collections.OrderedDict()
-        key=(label,width,size,bold,family)
+        key=(label,width,size,bold,family,self.desktop_type_boost())
         cache=self._fit_cache
         if key in cache:
             cache.move_to_end(key);return cache[key]
@@ -2612,7 +2617,7 @@ class Overlay(FarmToolsUI, LevelingUI):
         # Keep small overlay window unchanged; reward desktop space with
         # breathing room, not stretched text or excessive empty columns.
         if self.W<640 or self.H<620:return 0
-        return 12 if self.maximized or (self.W>=1000 and self.H>=800) else 7
+        return 15 if self.maximized or (self.W>=1000 and self.H>=800) else 8
     def row_step(self,base):
         return base+2*self.row_pad()
     def metric_card(self,x,y,w,h,label,value,color=None):
@@ -2697,9 +2702,9 @@ class Overlay(FarmToolsUI, LevelingUI):
         for i,v in enumerate(rows[offset:offset+cap]):
             y=top+i*step;color=COLORS[v["role"]]
             self.rank_background(12,y,w-12,y+step-2,self.PANEL if i%2 else self.ROW,v.get("is_local",False))
-            icon=22 if compact else 24
+            icon=22 if compact else 32 if self.desktop_type_boost() else 24
             self.job_badge(v["job"],19,y+(step-icon)/2,color,icon)
-            name_x=48;name_w=cols[0][2]-(name_x-12)-8
+            name_x=57 if self.desktop_type_boost() else 48;name_w=cols[0][2]-(name_x-12)-8
             self.text(name_x,y+11+self.row_pad(),self.fit(self.actor_label(v["name"]),max(8,name_w),9,True),self.OWN_BORDER if v.get("is_local") else self.TEXT,9,True)
             self.text(name_x,y+25+self.row_pad(),v["job"],self.MUTED,8)
             for k,x,cw in cols[1:]:
@@ -2824,9 +2829,9 @@ class Overlay(FarmToolsUI, LevelingUI):
             if value>0:c.create_line(x+8,y+row_h-6,x+8+(w-16)*value/mx,y+row_h-6,fill=color,width=3,capstyle="round")
             cy=y+10+self.row_pad()
             self.text(x+5,cy,f"{i:02}",self.MUTED,8,True)
-            if r!="COMP":self.job_badge(v["job"],x+24,y+1+self.row_pad(),COLORS[v["role"]],18)
+            if r!="COMP":self.job_badge(v["job"],x+24,y+1+self.row_pad(),COLORS[v["role"]],24 if self.desktop_type_boost() else 18)
             else:self.text(x+24,cy,v["job"],color,8,True)
-            label_x=x+77 if r=="COMP" else x+47
+            label_x=x+77 if r=="COMP" else x+(55 if self.desktop_type_boost() else 47)
             from tkinter import font
             primary=self.role_primary(r,v,heal_key)
             size=9 if compact else 10
@@ -2834,7 +2839,9 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.text(label_x,cy,self.fit(self.actor_label(v["name"]),max(18,w-(label_x-x)-pw-16),size,True),self.OWN_BORDER if v.get("is_local") else self.TEXT,size=size,bold=True)
             self.text(x+w-7,cy,primary,color,size,True,"e")
             for j,line in enumerate(self.role_metric_lines(r,v)):
-                self.text(x+8,y+self.row_pad()+(24 if row_h<=50 else 28)+j*(12 if row_h<=50 else 14),self.fit(line,w-16,8),self.MUTED,8)
+                if self.desktop_type_boost() and w>=550:
+                    self.text(x+10+j*w/2,y+self.row_pad()+36,self.fit(line,w/2-24,9),self.MUTED,9)
+                else:self.text(x+8,y+self.row_pad()+(24 if row_h<=50 else 28)+j*(12 if row_h<=50 else 14),self.fit(line,w-16,8),self.MUTED,8)
             if r!="COMP" and "key" in v and self.display["show_details"]:
                 self.row_boxes.append((v["key"],x,y,x+w,y+row_h))
             y+=row_h
@@ -3221,12 +3228,12 @@ class Overlay(FarmToolsUI, LevelingUI):
                 detail+=" | "+price
                 self.text(x,y+23+self.row_pad(),self.fit(detail,w-x-111,8),self.MUTED,8)
                 if demand and demand.high:
-                    self.surface(w-106,y+7,w-42,y+25,"#243b32",radius=5)
+                    self.surface(w-106,y+7+self.row_pad(),w-42,y+25+self.row_pad(),"#243b32",radius=5)
                     self.text(w-74,y+16+self.row_pad(),self.fit(self.t("recipe_demand_high"),60,7,True),"#73ddae",7,True,"center")
-                elif demand is None and (self.farm_world,r.result) in self.market.demand_pending:self.draw_loader(w-64,y+16)
-                self.surface(w-37,y+4,w-14,y+28,self.SELECTED if fav else self.PANEL,radius=5)
+                elif demand is None and (self.farm_world,r.result) in self.market.demand_pending:self.draw_loader(w-64,y+16+self.row_pad())
+                self.surface(w-37,y+4+self.row_pad(),w-14,y+28+self.row_pad(),self.SELECTED if fav else self.PANEL,radius=5)
                 self.text(w-25.5,y+16+self.row_pad(),"★" if fav else "☆",self.GOLD if fav else self.MUTED,13,True,"center")
-                self.farm_boxes.append(("recipe_favorite",r.id,w-37,y+3,w-12,y+29))
+                self.farm_boxes.append(("recipe_favorite",r.id,w-37,y+3+self.row_pad(),w-12,y+29+self.row_pad()))
                 self.farm_boxes.append(("recipe_detail",r.id,12,y,w-38,y+step-2))
                 self.farm_name_boxes.append((label+" | "+detail+(" | "+self.demand_label(demand) if demand else ""),12,y,w-12,y+step-2))
             if not rows:
@@ -3237,18 +3244,20 @@ class Overlay(FarmToolsUI, LevelingUI):
             self.draw_scrollbar("farm_scroll",w-9,top,h-29,len(shown),cap);return
         r=catalog.recipes.get(self.recipe_id)
         if r is None:self.recipe_id=None;return
+        roomy=bool(self.desktop_type_boost());heading_y=116 if roomy else 106;price_y=141 if roomy else 126;action_y=159 if roomy else 142
+        metrics_y=203 if roomy else 166;metrics_h=48 if roomy else 33;note_y=261 if roomy else 205;demand_y=280 if roomy else 216
         fmt=lambda n:self.farm_num(n)+" Gils" if n is not None else self.t("unavailable")
         demand=None if r.result in catalog.untradeable else self.market.demand(self.farm_world,r.result)
         badge=self.t("recipe_demand_high")+" | " if demand and demand.high else ""
         demand_color="#73ddae" if demand and demand.high else self.MUTED
-        button(w-37,96,w-12,"★" if r.id in self.recipe_favorites else "☆","recipe_favorite",r.id)
+        button(w-37,heading_y-10,w-12,"★" if r.id in self.recipe_favorites else "☆","recipe_favorite",r.id)
         chart=getattr(self,"farm_chart_visible",True)
-        button(w-100,119,w-12,self.t("sales_details" if chart else "sales_chart") if h<355 else self.t("sales_chart")+(" −" if chart else " +"),"chart_toggle")
+        button(w-100,price_y-10 if roomy else 119,w-12,self.t("sales_details" if chart else "sales_chart") if h<355 else self.t("sales_chart")+(" −" if chart else " +"),"chart_toggle")
         if self.recipe_category=="gather":
             x=16
-            if self.image_icon("item",r.result,24,106,22):x=40
+            if self.image_icon("item",r.result,24,heading_y,22):x=40
             title=catalog.name(r.result,lang)
-            self.text(x,106,self.fit(title,w-x-45,10,True),self.WARM,10,True)
+            self.text(x,heading_y,self.fit(title,w-x-45,10,True),self.WARM,10,True)
             q=None if r.result in catalog.untradeable else self.market.request(self.farm_world,r.result,"NQ")
             price=self.farm_num(q.mean)+" Gils/u" if q and q.mean is not None else self.t("market_untradeable") if r.result in catalog.untradeable else self.market_label(self.farm_world,r.result,"NQ")
             self.text(12,130,self.fit(self.t("recipe_level",n=r.level)+" | "+price,w-120,9,True),self.TEXT,9,True)
@@ -3272,37 +3281,37 @@ class Overlay(FarmToolsUI, LevelingUI):
                 labels[key]=self.farm_num(prices[key])+" Gils/u" if prices[key] is not None else self.t("market_untradeable") if item in catalog.untradeable else self.market_label(self.farm_world,item,quality)
             return labels[key]
         result=get(r.result,self.recipe_quality)
-        button(12,142,w/2-3,self.t("tool_planner"),"tool_open_recipe","planner")
-        button(w/2+3,142,w-12,self.t("tool_craftcoach"),"tool_open_recipe","craftcoach")
+        button(12,action_y,w/2-3,self.t("tool_planner"),"tool_open_recipe","planner")
+        button(w/2+3,action_y,w-12,self.t("tool_craftcoach"),"tool_open_recipe","craftcoach")
         for item,qty in r.ingredients:get(item,"NQ")
         cost,revenue,margin=recipe_value(r,prices,self.recipe_quality)
-        if r.hq:button(w-88,96,w-42,self.recipe_quality,"recipe_quality")
+        if r.hq:button(w-88,heading_y-10,w-42,self.recipe_quality,"recipe_quality")
         x=14
-        if self.image_icon("item",r.result,24,106,22):x=40
+        if self.image_icon("item",r.result,24,heading_y,22):x=40
         title=catalog.name(r.result,lang)+f" x{r.quantity}"
-        self.text(x,106,self.fit(title,w-x-(94 if r.hq else 44),10,True),self.WARM,10,True)
+        self.text(x,heading_y,self.fit(title,w-x-(94 if r.hq else 44),10,True),self.WARM,10,True)
         self.farm_name_boxes.append((title,12,95,w-94 if r.hq else w-42,117))
         color=self.MUTED if margin is None else self.SUCCESS if margin>=0 else self.DANGER
         if chart and h<355:
-            self.text(12,126,self.fit(f"{self.recipe_quality} · {result}",w-120,8,True),self.MUTED,8,True)
+            self.text(12,price_y,self.fit(f"{self.recipe_quality} · {result}",w-120,8,True),self.MUTED,8,True)
             self.draw_sales_chart(r.result,self.recipe_quality,170,h-33,quote=quotes.get((r.result,self.recipe_quality)),untradeable=r.result in catalog.untradeable);return
         if w>=360 and h>=290:
-            self.text(12,126,self.fit(f"{self.recipe_quality} · {result}",w-120,8),self.MUTED,8)
+            self.text(12,price_y,self.fit(f"{self.recipe_quality} · {result}",w-120,8),self.MUTED,8)
             cw=(w-24-12)/3
             for i,(label,value,tone) in enumerate(((self.t("recipe_revenue"),fmt(revenue),self.TEXT),(self.t("recipe_cost"),fmt(cost),self.TEXT),(self.t("recipe_margin"),fmt(margin),color))):
-                x=12+i*(cw+6);self.metric_card(x,166,cw,33,label,value,tone)
-                self.farm_name_boxes.append((label+" : "+value,x,166,x+cw,199))
-            self.text(12,205,self.fit(self.t("recipe_note"),w-24,7),self.MUTED,7)
+                x=12+i*(cw+6);self.metric_card(x,metrics_y,cw,metrics_h,label,value,tone)
+                self.farm_name_boxes.append((label+" : "+value,x,metrics_y,x+cw,metrics_y+metrics_h))
+            self.text(12,note_y,self.fit(self.t("recipe_note"),w-24,7),self.MUTED,7)
         else:
             self.text(12,130,self.fit(f"{self.recipe_quality} | {result} | "+self.t("recipe_revenue")+" : "+fmt(revenue),w-120,8),self.TEXT,8)
             self.text(12,169,self.fit(self.t("recipe_cost")+" : "+fmt(cost),w-24,9),self.TEXT,9)
             self.text(12,181,self.fit(self.t("recipe_margin")+" : "+fmt(margin),w-24,9,True),color,9,True)
             self.text(12,194,self.fit(self.t("recipe_note"),w-24,7),self.MUTED,7)
-        self.text(12,216,self.fit(badge+self.demand_label(demand,r.result) if r.result not in catalog.untradeable else self.t("market_untradeable"),w-24,8,True),demand_color,8,True)
-        if demand:self.farm_name_boxes.append((self.demand_label(demand)+" | "+self.t("recipe_demand_rule"),12,212,w-12,224))
-        top=227
+        self.text(12,demand_y,self.fit(badge+self.demand_label(demand,r.result) if r.result not in catalog.untradeable else self.t("market_untradeable"),w-24,8,True),demand_color,8,True)
+        if demand:self.farm_name_boxes.append((self.demand_label(demand)+" | "+self.t("recipe_demand_rule"),12,demand_y-4,w-12,demand_y+8))
+        top=297 if roomy else 227
         if chart:
-            chart_bottom=min(top+132,h-62)
+            chart_bottom=min(top+(210 if roomy else 132),h-62)
             if chart_bottom-top>=65:
                 self.draw_sales_chart(r.result,self.recipe_quality,top,chart_bottom,quote=quotes.get((r.result,self.recipe_quality)),untradeable=r.result in catalog.untradeable)
                 top=chart_bottom+7
@@ -3322,17 +3331,19 @@ class Overlay(FarmToolsUI, LevelingUI):
     def draw_farm(self,compact):
         c=self.canvas;w=self.W;h=self.H-self.footer_extra();self.farm_boxes=[];self.farm_name_boxes=[]
         def button(x1,y,x2,label,action,value=None):
+            extra=(12 if action=="tool_open_recipe" else 4 if y==70 or y>=200 else 0) if self.desktop_type_boost() else 0
+            bh=22+extra;cy=y+bh/2
             if action in ("recipe_back","tool_back","back"):
-                self.draw_back_button(x1,y,x2,y+22);self.farm_boxes.append((action,value,x1,y,x2,y+22));return
+                self.draw_back_button(x1,y,x2,y+bh);self.farm_boxes.append((action,value,x1,y,x2,y+bh));return
             selected=(action=="recipe_high_only" and self.recipe_high_only) or (action=="recipe_favorites_only" and self.recipe_favorites_only)
             prominent=action=="recipes" or selected
-            self.surface(x1,y,x2,y+22,self.SELECTED if prominent else self.CARD,outline=self.LINE if action=="world" else "",radius=5)
+            self.surface(x1,y,x2,y+bh,self.SELECTED if prominent else self.CARD,outline=self.LINE if action=="world" else "",radius=5)
             if action=="recipe_job" and value in GATHER.JOB_CODES and x2-x1>90:
                 self.job_badge(GATHER.JOB_CODES[value],x1+4,y+2,self.GOLD,18)
                 caption=label.split(" | ",1)[-1]
-                self.text(x1+28,y+11,self.fit(caption,x2-x1-35,8,True),self.TEXT,8,True)
-            else:self.text((x1+x2)/2,y+11,self.fit(label,x2-x1-8,8,True),self.WARM if prominent else self.TEXT,8,True,"center")
-            self.farm_boxes.append((action,value,x1,y,x2,y+22))
+                self.text(x1+28,cy,self.fit(caption,x2-x1-35,8,True),self.TEXT,8,True)
+            else:self.text((x1+x2)/2,cy,self.fit(label,x2-x1-8,9 if self.desktop_type_boost() else 8,True),self.WARM if prominent else self.TEXT,9 if self.desktop_type_boost() else 8,True,"center")
+            self.farm_boxes.append((action,value,x1,y,x2,y+bh))
         wid=self.market.worlds.get(self.farm_world)
         dc=next((n for n,ids in self.market.centers.items() if wid is not None and wid in ids),"")
         world=self.farm_world+(" · "+dc if dc else "") if self.farm_world else self.t("farm_pick_world")
@@ -3553,17 +3564,17 @@ class Overlay(FarmToolsUI, LevelingUI):
         return JOBS.get(job,str(job))
     def draw_main_tabs(self):
         c=self.canvas;w=self.W;self.main_tab_boxes=[]
-        self.surface(12,38,w-12,64,self.PANEL,radius=7)
+        self.surface(12,38,w-12,65,self.PANEL,radius=7)
         cell=(w-24)/3
         for i,target in enumerate(("combat","farm","leveling")):
             x1=12+i*cell;x2=12+(i+1)*cell
             active=target==("farm" if self.mode==6 else "leveling" if self.mode==7 else "combat")
             if active:
-                self.surface(x1+2,40,x2-2,62,self.SELECTED,radius=6)
+                self.surface(x1+2,39,x2-2,64,self.SELECTED,radius=6)
                 c.create_line(x1+12,61,x2-12,61,fill=self.GOLD,width=2,capstyle="round")
             label=self.t("tab_"+target)
             self.text((x1+x2)/2,51,self.fit(label,x2-x1-8,9,True),self.TEXT if active else self.MUTED,9,True,"center")
-            self.main_tab_boxes.append((target,x1,40,x2,62))
+            self.main_tab_boxes.append((target,x1,39,x2,64))
     def draw(self):
         if self.minimized:return
         tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None)) and not self.minimized and not self.settings_open and not self.history_open
@@ -4054,9 +4065,9 @@ class Overlay(FarmToolsUI, LevelingUI):
             elif r=="HEAL":
                 primary=self.t("mvp_heal_bounds",low=self.brief_stat(v["mvp_heal_low"]),high=self.brief_stat(v["mvp_heal_high"])) if v["mvp_heal_low"]!=v["mvp_heal_high"] else f"{self.brief_stat(v['mvp_heal_low'])} eHPS"
                 lines=(self.t("mvp_shield",value=na if v.get("absorbed_hps") is None else self.brief_stat(v["absorbed_hps"])),lines[1]+f" | KO {v['deaths']}")
-            self.text(x,y+27+self.row_pad(),self.fit(primary,x2-x-12,9,True),color,9,True)
+            self.text(x,y+(31 if self.desktop_type_boost() else 27)+self.row_pad(),self.fit(primary,x2-x-12,9,True),color,9,True)
             for j,line in enumerate(lines):
-                self.text(x,y+40+self.row_pad()+j*12,self.fit(line,x2-x-12,8),self.MUTED,8)
+                self.text(x,y+(49 if self.desktop_type_boost() else 40)+self.row_pad()+j*(16 if self.desktop_type_boost() else 12),self.fit(line,x2-x-12,8),self.MUTED,8)
             if self.display["show_details"] and s is self.reader.selected:self.row_boxes.append((v["key"],x0,y,x2,y+step))
     def maybe_mvp(self):
         new=getattr(self.reader,"latest_victory",None)

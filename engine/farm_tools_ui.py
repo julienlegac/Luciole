@@ -153,7 +153,7 @@ class FarmToolsUI:
             entry.bind("<FocusOut>",lost)
             self.tool_fields[key]=(entry,value)
         entry,_=self.tool_fields[key]
-        entry.configure(font=("Segoe UI",font_size))
+        entry.configure(font=("Segoe UI",font_size+self.desktop_type_boost()))
         entry.place(x=int(x),y=int(y),width=max(28,int(w)),height=height);active.add(key)
     def hide_tool_fields(self,active=()):
         for key,(entry,var) in getattr(self,"tool_fields",{}).items():
@@ -346,9 +346,10 @@ class FarmToolsUI:
             field_w=min(90,(w-32)/4)
             self.text(12,161,self.tool_t("level"),self.WARM,10,True)
             self.text(w/2+8,161,self.fit(self.tool_t("minsales"),w/2-20,10,True),self.WARM,10,True)
-            self.tool_field("opp_level",default_level,12,174,field_w,active,height=28,font_size=11)
-            self.tool_field("opp_min",5,w/2+8,174,field_w,active,height=28,font_size=11)
-            controls_y=211
+            field_h=34 if self.desktop_type_boost() else 28
+            self.tool_field("opp_level",default_level,12,174,field_w,active,height=field_h,font_size=11)
+            self.tool_field("opp_min",5,w/2+8,174,field_w,active,height=field_h,font_size=11)
+            controls_y=174+field_h+12
         button(12,controls_y,w*.27,self.tool_t("auto") if self.opp_quality=="AUTO" else self.opp_quality,"tool_opp_quality")
         busy=self.opp_progress is not None and not self.opp_progress.done
         button(w*.29,controls_y,w*.69,self.tool_t("search") if not busy else "…","tool_opp_start")
