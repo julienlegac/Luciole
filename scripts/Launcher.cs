@@ -1,6 +1,9 @@
 ﻿/* SPDX-License-Identifier: GPL-3.0-only */
 using System;
 using System.Diagnostics;
+using System.Diagnostics.Eventing.Reader;
+using Microsoft.Win32;
+using System.Xml;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -68,6 +71,169 @@ internal static class Launcher
             if (!checkOnly) MessageBox.Show(ex.Message, "Luciole", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+    }
+}
+
+// Diagnostic only. No elevation, security configuration changes or game file access.
+internal enum CfaMode { Unknown, Disabled, FolderBlocking, NonBlocking }
+internal enum CfaEvidence { Unknown, None, Confirmed }
+internal sealed class DefenderFinding
+{
+    internal readonly CfaMode Mode;
+    internal readonly CfaEvidence Evidence;
+    internal readonly DateTime? LastBlock;
+    internal DefenderFinding(CfaMode mode,CfaEvidence evidence,DateTime? lastBlock=null)
+    { Mode=mode; Evidence=evidence; LastBlock=lastBlock; }
+    internal bool ShouldWarn { get {
+        return Mode==CfaMode.FolderBlocking ||
+            (Mode==CfaMode.Unknown && Evidence==CfaEvidence.Confirmed);
+    }}
+    internal string Status(bool fr)
+    {
+        if(Mode==CfaMode.Disabled)
+            return fr?"L'accès contrôlé aux dossiers est désactivé.":"Controlled folder access is disabled.";
+        if(Mode==CfaMode.NonBlocking)
+            return fr?"Le mode détecté ne bloque pas les écritures dans les dossiers protégés.":"The detected mode does not block writes to protected folders.";
+        string mode=Mode==CfaMode.FolderBlocking
+            ?(fr?"L'accès contrôlé aux dossiers est actif.":"Controlled folder access is enabled.")
+            :(fr?"Impossible de vérifier le réglage de l'accès contrôlé aux dossiers.":"Could not verify the current controlled folder access setting.");
+        if(Evidence==CfaEvidence.Confirmed) {
+            string when=LastBlock.HasValue?" ("+LastBlock.Value.ToString("g",CultureInfo.GetCultureInfo(fr?"fr-FR":"en-US"))+")":"";
+            return mode+"\n\n"+(fr?"Windows Defender a enregistré un blocage d'écriture de FFXIV dans ses dossiers de sauvegarde":"Windows Defender recorded a block on FFXIV writing to its save folders")+when+".";
+        }
+        if(Evidence==CfaEvidence.None)
+            return mode+"\n\n"+(fr?"Aucun blocage de sauvegarde FFXIV correspondant n'a été trouvé dans les dernières 48 heures. Cela ne garantit pas la compatibilité.":"No matching FFXIV save block was found in the last 48 hours. This does not guarantee compatibility.");
+        return mode+"\n\n"+(fr?"Impossible de vérifier l'historique récent des blocages.":"Could not verify the recent block history.");
+    }
+}
+internal static class DefenderCompatibility
+{
+    internal const string Documentation="https://learn.microsoft.com/en-us/defender-endpoint/controlled-folder-access-overview";
+    private const string LocalSettings=@"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access";
+    private const string PolicySettings=@"SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access";
+    private const string ModeName="EnableControlledFolderAccess";
+    private const string LogName="Microsoft-Windows-Windows Defender/Operational";
+    // Policy precedence; missing values use Defender's default off state.
+    internal static CfaMode ResolveMode(object policy,object local)
+    {
+        object value=policy??local??0;
+        if(!(value is int))return CfaMode.Unknown;
+        switch((int)value) {
+            case 0:return CfaMode.Disabled;
+            case 1:return CfaMode.FolderBlocking;
+            case 2:case 3:case 4:return CfaMode.NonBlocking;
+            default:return CfaMode.Unknown;
+        }
+    }
+    private static object ReadValue(string path)
+    {
+        using(var key=Registry.LocalMachine.OpenSubKey(path,false)) {
+            return key==null?null:key.GetValue(ModeName,null,RegistryValueOptions.DoNotExpandEnvironmentNames);
+        }
+    }
+    private static CfaMode ReadMode()
+    {
+        try {
+            object policy=ReadValue(PolicySettings);
+            return ResolveMode(policy,policy==null?ReadValue(LocalSettings):null);
+        } catch {return CfaMode.Unknown;}
+    }
+    internal static bool IsFfxivSaveBlock(string eventXml)
+    {
+        try {
+            var doc=new XmlDocument {XmlResolver=null};
+            using(var str=new StringReader(eventXml))
+            using(var xml=XmlReader.Create(str,new XmlReaderSettings {DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null}))
+                doc.Load(xml);
+            var ns=new XmlNamespaceManager(doc.NameTable);
+            ns.AddNamespace("e","http://schemas.microsoft.com/win/2004/08/events/event");
+            var id=doc.SelectSingleNode("/e:Event/e:System/e:EventID",ns);
+            var source=doc.SelectSingleNode("/e:Event/e:EventData/e:Data[@Name='Process Name']",ns);
+            var target=doc.SelectSingleNode("/e:Event/e:EventData/e:Data[@Name='Path']",ns);
+            if(id==null||id.InnerText!="1123"||source==null||target==null)return false;
+            string exe=source.InnerText.Replace('/','\\');
+            string path=target.InnerText.Replace('/','\\').TrimEnd('\\');
+            const string gameFolder=@"\My Games\FINAL FANTASY XIV - A Realm Reborn";
+            bool game=exe.EndsWith(@"\ffxiv_dx11.exe",StringComparison.OrdinalIgnoreCase)||
+                exe.EndsWith(@"\ffxiv.exe",StringComparison.OrdinalIgnoreCase);
+            bool save=path.EndsWith(gameFolder,StringComparison.OrdinalIgnoreCase)||
+                path.IndexOf(gameFolder+"\\",StringComparison.OrdinalIgnoreCase)>=0;
+            return game&&save;
+        } catch(XmlException) {return false;}
+          catch(ArgumentException) {return false;}
+    }
+    internal static DefenderFinding Read()
+    {
+        CfaMode mode=ReadMode();
+        // Ignore historical blocks once known disabled/non-blocking.
+        if(mode==CfaMode.Disabled||mode==CfaMode.NonBlocking)
+            return new DefenderFinding(mode,CfaEvidence.None);
+        try {
+            var query=new EventLogQuery(LogName,PathType.LogName,
+                "*[System[(EventID=1123) and TimeCreated[timediff(@SystemTime) <= 172800000]]]")
+                {ReverseDirection=true};
+            using(var reader=new EventLogReader(query)) {
+                // Bound read-only local scanning; do not retain event content.
+                var timer=Stopwatch.StartNew();
+                for(int i=0;i<256&&timer.ElapsedMilliseconds<1200;i++) {
+                    using(var record=reader.ReadEvent(TimeSpan.FromMilliseconds(250))) {
+                        if(record==null)return new DefenderFinding(mode,CfaEvidence.None);
+                        if(IsFfxivSaveBlock(record.ToXml()))
+                            return new DefenderFinding(mode,CfaEvidence.Confirmed,record.TimeCreated);
+                    }
+                }
+            }
+        } catch { /* Missing access or provider: never claim it was checked. */ }
+        return new DefenderFinding(mode,CfaEvidence.Unknown);
+    }
+    internal static bool MayLaunch(DefenderFinding finding,Func<DefenderFinding,bool> prompt)
+    {return !finding.ShouldWarn||prompt(finding);}
+    internal static string Advice(bool fr)
+    {
+        return fr
+            ?"Luciole ne modifie aucun réglage de sécurité. Deucalion, la DLL de collecte injectée dans FFXIV, peut influer sur le comportement de Defender, mais ce lien n'est pas prouvé par ce diagnostic. Pour comparer sans injection, laissez Luciole fermée et redémarrez complètement FFXIV : la DLL peut rester chargée jusqu'à la fermeture du jeu.\n\nSi vous envisagez une autorisation d'application via la documentation Microsoft, elle couvrirait tout le processus du jeu, y compris les DLL chargées, et nécessiterait un redémarrage du jeu, sans garantie de résoudre le problème. Ne désactivez pas Defender ni la protection des dossiers."
+            :"Luciole does not change security settings. Deucalion, the collector DLL injected into FFXIV, may affect Defender's behavior, but this diagnosis does not prove that link. To compare without injection, leave Luciole closed and fully restart FFXIV: the DLL can remain loaded until the game exits.\n\nIf you consider allowing an app via Microsoft's guidance, this would cover the entire game process, including loaded DLLs, and require a game restart, with no guarantee of resolution. Do not disable Defender or folder protection.";
+    }
+}
+
+internal sealed class DefenderDialog : Form
+{
+    internal readonly LinkLabel documentation;
+    internal readonly Button cancel,proceed;
+    internal DefenderDialog(DefenderFinding finding,bool fr,bool launch)
+    {
+        Func<string,string,string> t=(en,french)=>fr?french:en;
+        Text=t("FFXIV / Defender compatibility","Compatibilité FFXIV / Defender");
+        Font=new Font("Segoe UI",10);
+        AutoScaleMode=AutoScaleMode.Font;
+        StartPosition=FormStartPosition.CenterParent;
+        FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;ShowInTaskbar=false;
+        BackColor=Color.FromArgb(18,21,29);ForeColor=Color.FromArgb(229,232,240);
+        AutoSize=true;AutoSizeMode=AutoSizeMode.GrowAndShrink;
+        var body=new FlowLayoutPanel {AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,
+            FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(20),Dock=DockStyle.Fill};
+        var heading=new Label {Text=t("Compatibility diagnosis — read only","Diagnostic de compatibilité — lecture seule"),
+            AutoSize=true,Font=new Font("Segoe UI Semibold",13),ForeColor=Color.FromArgb(229,190,115)};
+        var status=new Label {Text=finding.Status(fr),AutoSize=true,MaximumSize=new Size(500,0),Margin=new Padding(3,10,3,8)};
+        var advice=new Label {Text=DefenderCompatibility.Advice(fr),AutoSize=true,MaximumSize=new Size(500,0),
+            ForeColor=Color.FromArgb(186,193,206),Margin=new Padding(3,0,3,8)};
+        documentation=new LinkLabel {Text=t("Microsoft documentation: controlled folder access","Documentation Microsoft : accès contrôlé aux dossiers"),
+            AutoSize=true,LinkColor=Color.FromArgb(131,188,242),ActiveLinkColor=Color.FromArgb(229,190,115),Margin=new Padding(3,4,3,14)};
+        documentation.LinkClicked+=(a,b)=>{try {using(var process=Process.Start(new ProcessStartInfo(DefenderCompatibility.Documentation){UseShellExecute=true})){}}
+            catch {MessageBox.Show(this,t("Documentation could not be opened.","Impossible d'ouvrir la documentation."),Text);}};
+        var buttons=new FlowLayoutPanel {AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.LeftToRight,WrapContents=false};
+        cancel=new Button {Text=launch?t("Return without launching","Revenir sans lancer Luciole"):t("Close diagnosis","Fermer le diagnostic"),
+            AutoSize=true,MinimumSize=new Size(220,36),DialogResult=DialogResult.No,FlatStyle=FlatStyle.Flat,
+            BackColor=Color.FromArgb(31,35,46),ForeColor=ForeColor};
+        cancel.FlatAppearance.BorderColor=Color.FromArgb(53,61,75);
+        proceed=new Button {Text=t("Continue with Luciole","Continuer avec Luciole"),AutoSize=true,MinimumSize=new Size(195,36),
+            DialogResult=DialogResult.Yes,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(229,190,115),ForeColor=Color.FromArgb(23,24,30)};
+        proceed.FlatAppearance.BorderSize=0;
+        buttons.Controls.Add(cancel);
+        if(launch)buttons.Controls.Add(proceed);
+        body.Controls.AddRange(new Control[]{heading,status,advice,documentation,buttons});
+        Controls.Add(body);
+        CancelButton=cancel;AcceptButton=cancel;
     }
 }
 
@@ -249,7 +415,7 @@ internal sealed class LauncherWindow : Form
     private string summaryEn="",summaryFr="",hintEn="",hintFr="";
     private readonly DownloadRow python, runtime, update, setup;
     private readonly Label summary, hint;
-    private readonly Button action, close;
+    private readonly Button action, close, defender;
     private bool busy, ready, handoff, started;
     private bool updateWarning, deferredUpdate;
     private string T(string en,string french) {return fr?french:en;}
@@ -293,7 +459,10 @@ internal sealed class LauncherWindow : Form
         action.FlatAppearance.BorderSize=0;
         close=new Button {Text=T("Close","Quitter"),Location=new Point(24,552),Size=new Size(100,34),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(31,35,46),ForeColor=ForeColor};
         close.FlatAppearance.BorderColor=Color.FromArgb(53,61,75);
-        Controls.AddRange(new Control[]{logo,title,badge,languageLabel,worldLabel,languageBox,worldBox,summary,hint,action,close});
+        defender=new Button {Text=T("Defender check","Diag. Defender"),Location=new Point(134,552),Size=new Size(189,34),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(31,35,46),ForeColor=ForeColor};
+        defender.FlatAppearance.BorderColor=Color.FromArgb(53,61,75);
+        defender.Click+=(s,e)=>ShowDefenderDiagnosis();
+        Controls.AddRange(new Control[]{logo,title,badge,languageLabel,worldLabel,languageBox,worldBox,summary,hint,action,close,defender});
         Summary("Preparing your application","Préparation de votre application");
         Hint("Downloads are verified before installation.","Les téléchargements sont vérifiés avant installation.");
         RefreshLanguage();
@@ -341,6 +510,7 @@ internal sealed class LauncherWindow : Form
         languageLabel.Text=preferences.Language!="en"&&preferences.Language!="fr"?"Language (app; launcher EN)":T("Language","Langue");
         worldLabel.Text=T("World / market server","Monde / serveur du marché");
         close.Text=T("Close","Quitter");
+        defender.Text=T("Defender check","Diag. Defender");
         action.Text=busy?T("Checking…","Vérification…"):ready?T("Launch Luciole","Lancer Luciole"):started?T("Retry checks","Réessayer"):T("Continue","Continuer");
         summary.Text=T(summaryEn,summaryFr);hint.Text=T(hintEn,hintFr);
         foreach(var row in new[]{python,runtime,update,setup})row.RefreshLanguage(fr);
@@ -482,7 +652,7 @@ internal sealed class LauncherWindow : Form
     private async void BeginChecks()
     {
         if(busy)return;
-        started=true;SavePreferences();busy=true;ready=false;action.Enabled=false;close.Enabled=false;
+        started=true;SavePreferences();busy=true;ready=false;action.Enabled=false;close.Enabled=false;defender.Enabled=false;
         Set(update,"Waiting","En attente",0);
         Set(setup,"Waiting","En attente",0);
         action.Text=T("Checking…","Vérification…");Summary("Preparing your application","Préparation de votre application");
@@ -511,12 +681,27 @@ internal sealed class LauncherWindow : Form
         finally
         {
             busy=false;if(!handoff) action.Text=ready?T("Launch Luciole","Lancer Luciole"):T("Retry checks","Réessayer");
-            if(!handoff){action.Enabled=true;close.Enabled=true;}
+            if(!handoff){action.Enabled=true;close.Enabled=true;defender.Enabled=true;}
         }
+    }
+    private DefenderFinding InspectDefender()
+    {
+        // Preview uses synthetic data; manual diagnosis works even before setup.
+        return preview?new DefenderFinding(CfaMode.FolderBlocking,CfaEvidence.Confirmed):DefenderCompatibility.Read();
+    }
+    private void ShowDefenderDiagnosis()
+    {
+        if(busy)return;
+        using(var dialog=new DefenderDialog(InspectDefender(),fr,false))dialog.ShowDialog(this);
     }
     private void StartLuciole()
     {
-        try {SavePreferences();Launcher.Run(app,"Luciole.cmd",false);Close();}
+        try {
+            if(!DefenderCompatibility.MayLaunch(InspectDefender(),finding=>{
+                using(var dialog=new DefenderDialog(finding,fr,true))return dialog.ShowDialog(this)==DialogResult.Yes;
+            }))return;
+            SavePreferences();Launcher.Run(app,"Luciole.cmd",false);Close();
+        }
         catch(Exception ex){hint.Text=ex.Message;}
     }
 }

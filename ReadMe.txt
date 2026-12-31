@@ -22,6 +22,8 @@ GETTING STARTED
 - The portable launcher locates Python 3.13-3.15 automatically; use Luciole.cmd --diagnose to show the actual Python and .NET runtime, without game access.
 - The engine folder contains the decoder, game profile and compressed catalogs.
 - The collector folder contains the loader source, icons and third-party licenses. Deucalion 1.5.1 is obtained separately from upstream; binaries are not included in the repository.
+- Windows Defender: the launcher warns if Controlled Folder Access may interfere with FFXIV saving its own settings after a third-party module is loaded. Luciole never changes protection settings. If saving fails, review Windows Security > Protection history and restart FFXIV without Luciole. Do not disable Defender. Any decision to authorize the verified game executable also affects loaded modules and requires a game restart.
+  https://learn.microsoft.com/en-us/defender-endpoint/controlled-folder-access-configure
 - Do not replace Deucalion without checking compatibility with the current game version.
 - Settings, local fight history and Professions session data are stored in AppData\Local.
 
@@ -120,6 +122,8 @@ PRISE EN MAIN
 - Le lanceur portable recherche Python 3.13-3.15 automatiquement ; Luciole.cmd --diagnose affiche les versions Python et .NET utilisées, sans accès au jeu.
 - Le dossier engine contient le moteur de décodage, le profil du jeu et les catalogues compressés.
 - Le dossier collector contient les sources du chargeur, les icônes et les licences tierces. Deucalion 1.5.1 est récupéré séparément depuis le projet d'origine ; les binaires ne sont pas inclus dans le dépôt.
+- Windows Defender : le lanceur avertit si le contrôle d'accès aux dossiers risque d'empêcher FFXIV d'enregistrer ses paramètres après le chargement d'un module tiers. Luciole ne change jamais les protections. En cas d'erreur, consulter Sécurité Windows > Historique de protection et redémarrer FFXIV sans Luciole. Ne pas désactiver Defender. Toute autorisation de l'exécutable vérifié du jeu concerne aussi ses modules et nécessite un redémarrage du jeu.
+  https://learn.microsoft.com/fr-fr/defender-endpoint/controlled-folder-access-configure
 - Ne pas remplacer Deucalion sans vérifier sa compatibilité avec la version actuelle du jeu.
 - Les réglages, l'historique local des combats et la session Métiers sont conservés dans AppData\Local.
 
