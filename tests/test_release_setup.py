@@ -47,6 +47,14 @@ class ReleaseSetupTests(unittest.TestCase):
         self.assertNotIn("RunAs",launcher)
         self.assertNotIn("/quiet",launcher)
 
+    def test_launcher_checks_every_required_catalog(self):
+        import re
+        script=(Path(__file__).resolve().parents[1]/"Luciole.cmd").read_text(encoding="utf-8")
+        match=re.search(r"for %%F in \(([^)]+)\)",script)
+        self.assertIsNotNone(match)
+        self.assertEqual(set(match.group(1).split()),set(setup.CATALOGS))
+        self.assertIn('%~dp0scripts\\setup_release.py" --check',script)
+
     def test_invalid_catalogs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
