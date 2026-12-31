@@ -8,6 +8,7 @@ from engine.game_version import running_client, version_matches
 from engine.coach import analyse as analyse_coach
 from engine.farm_tools_ui import FarmToolsUI, FARM_TOOLS_I18N
 from engine.breadcrumbs import BreadcrumbUI, BREADCRUMB_I18N
+from engine.professions_dashboard import ProfessionsDashboard, DASH_I18N
 from engine.leveling_ui import LevelingUI, LEVEL_I18N
 from engine.recipes import Catalog as RecipeCatalog, ResourceCatalog, value as recipe_value, level_groups, accordion_rows
 from engine.avatars import sprite as avatar_sprite, combat_motion, combat_fx, status_fx, ANIMATION_LENGTH, FX_LENGTH, farm_pose, waiting_sprite
@@ -1744,6 +1745,7 @@ I18N.update({
 })
 I18N.update(FARM_TOOLS_I18N)
 I18N.update(BREADCRUMB_I18N)
+I18N.update(DASH_I18N)
 I18N.update(LEVEL_I18N)
 LANGUAGES={lang:meta[1] for lang,meta in LOCALE_META.items()}
 def tr(lang,token,**values):
@@ -1839,7 +1841,7 @@ def clamp_desktop(x,y,w,h,bounds):
     l,t,r,b=bounds
     return max(l,min(max(l,r-w),x)),max(t,min(max(t,b-h),y))
 
-class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI):
+class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI, ProfessionsDashboard):
     W=400
     # Luciole's visual system: restrained warm dark surfaces, gold only for
     # selection and emphasis, role colors only for data.
@@ -3017,6 +3019,7 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI):
         self.finish_recipe_search()
     def farm_action(self,action,value):
         if action.startswith("tool_") and self.handle_farm_tool_action(action,value):return
+        if action=="dash_filter":self.dash_choose_job();return
         if action in ("farm_nav","farm_home","recipes"):
             self.open_farm_destination("catalog" if action=="recipes" else "home" if action=="farm_home" else value)
         elif action=="recipe_category":
@@ -3077,6 +3080,12 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI):
     def draw_farm_avatar(self,now):
         c=self.canvas;c.delete("farm_avatar")
         if not self.show_avatar or self.farm_compare or self.recipe_open or self.farm_job not in GATHER.JOB_CODES:return
+        if getattr(self,"dashboard_active",False):
+            origin=getattr(self,"dash_avatar_origin",None)
+            if origin:
+                art=avatar_sprite(c,JOBS[self.farm_job],self.avatar_gender,32,farm_pose(now-self.farm_anim_start,now))
+                if art:c.create_image(*origin,image=art,tags=("farm_avatar",))
+            return
         offset=self.farm_home_offset()
         elapsed=now-self.farm_anim_start
         pose=farm_pose(elapsed,now)
@@ -3688,15 +3697,18 @@ class Overlay(FarmToolsUI, LevelingUI, BreadcrumbUI):
 
     def _draw_layout(self):
         if self.minimized:return
-        tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None)) and not self.minimized and not self.settings_open and not self.history_open
+        tools_active=(self.mode==7 or self.mode==6 and getattr(self,"farm_tool",None) or self.dash_is_home()) and not self.minimized and not self.settings_open and not self.history_open
+        self.dashboard_active=False
         if not tools_active and hasattr(self,"tool_fields"):self.hide_tool_fields()
         if not (self.mode==6 and self.recipe_open and not getattr(self,"farm_tool",None) and self.recipe_job is not None and self.recipe_id is None and not self.minimized and not self.settings_open and not self.history_open):self.hide_recipe_search()
         c=self.canvas;c.delete("all");w=self.W;h=self.H
         self.main_tab_boxes=[];self.role_tab_boxes=[];self.global_sort_boxes=[];self.scrollbars=[];self.rank_regions=[];self.window_boxes=[]
         self.row_boxes=[];self.detail_back=None;self.credit_boxes=[];self.farm_boxes=[];self.farm_name_boxes=[];self.sale_points=[];self.breadcrumb_boxes=[]
         self.waiting_token=self.waiting_reason()
-        c.configure(width=w,height=self._physical_h)
+        c.configure(width=w,height=self._physical_h,bg=self.BG)
         if self.preview:self.root.geometry(f"{w}x{self._physical_h}")
+        if self.dash_is_home():
+            self.draw_professions_dashboard();return
         compact=w<390 or self._physical_h<470
         head_y=21
         c.create_rectangle(0,0,w,36,fill=self.PANEL,outline="")
