@@ -23,6 +23,8 @@ class DefenderLauncherTests(unittest.TestCase):
         self.assertLess(launch.index("MayLaunch("),launch.index('Launcher.Run(app,"Luciole.cmd",false)'))
         self.assertIn("defender.Click+=(s,e)=>ShowDefenderDiagnosis()",text)
         self.assertIn("new DefenderDialog(InspectDefender(),fr,false)",text)
+        self.assertIn("windowsSecurity.LinkClicked",text)
+        self.assertIn("ms-settings:windowsdefender",text)
         self.assertIn("https://learn.microsoft.com/en-us/defender-endpoint/controlled-folder-access-overview",text)
 
     @unittest.skipUnless(os.name=="nt","Native launcher requires Windows")

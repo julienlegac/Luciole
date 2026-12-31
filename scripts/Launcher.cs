@@ -109,6 +109,8 @@ internal sealed class DefenderFinding
 internal static class DefenderCompatibility
 {
     internal const string Documentation="https://learn.microsoft.com/en-us/defender-endpoint/controlled-folder-access-overview";
+    internal const string WindowsSecurity="windowsdefender://threat";
+    internal const string WindowsSecurityFallback="ms-settings:windowsdefender";
     private const string LocalSettings=@"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access";
     private const string PolicySettings=@"SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access";
     private const string ModeName="EnableControlledFolderAccess";
@@ -198,7 +200,7 @@ internal static class DefenderCompatibility
 
 internal sealed class DefenderDialog : Form
 {
-    internal readonly LinkLabel documentation;
+    internal readonly LinkLabel documentation,windowsSecurity;
     internal readonly Button cancel,proceed;
     internal DefenderDialog(DefenderFinding finding,bool fr,bool launch)
     {
@@ -221,6 +223,22 @@ internal sealed class DefenderDialog : Form
             AutoSize=true,LinkColor=Color.FromArgb(131,188,242),ActiveLinkColor=Color.FromArgb(229,190,115),Margin=new Padding(3,4,3,14)};
         documentation.LinkClicked+=(a,b)=>{try {using(var process=Process.Start(new ProcessStartInfo(DefenderCompatibility.Documentation){UseShellExecute=true})){}}
             catch {MessageBox.Show(this,t("Documentation could not be opened.","Impossible d'ouvrir la documentation."),Text);}};
+        // Open the Windows-owned settings screen only on the user's click.
+        // No setting is changed, no elevation or permission prompt is automated.
+        windowsSecurity=new LinkLabel {Text=t("Open Windows Security","Ouvrir Sécurité Windows"),
+            AutoSize=true,Font=new Font("Segoe UI Semibold",10),LinkColor=Color.FromArgb(229,190,115),
+            ActiveLinkColor=Color.FromArgb(131,188,242),Margin=new Padding(3,2,3,4)};
+        windowsSecurity.LinkClicked+=(a,b)=>{
+            foreach(string address in new[]{DefenderCompatibility.WindowsSecurity,DefenderCompatibility.WindowsSecurityFallback}) {
+                try {using(var process=Process.Start(new ProcessStartInfo(address){UseShellExecute=true})){} return;}
+                catch(System.ComponentModel.Win32Exception) {}
+                catch(InvalidOperationException) {}
+            }
+            MessageBox.Show(this,t("Open Windows Security from the Start menu.","Ouvrez Sécurité Windows depuis le menu Démarrer."),Text);
+        };
+        var route=new Label {Text=t("Virus & threat protection > Manage ransomware protection > Allow an app through Controlled folder access.",
+                "Protection contre les virus et menaces > Gérer la protection contre les rançongiciels > Autoriser une application via l’accès contrôlé aux dossiers."),
+            AutoSize=true,MaximumSize=new Size(500,0),ForeColor=Color.FromArgb(186,193,206),Margin=new Padding(3,0,3,10)};
         var buttons=new FlowLayoutPanel {AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.LeftToRight,WrapContents=false};
         cancel=new Button {Text=launch?t("Return without launching","Revenir sans lancer Luciole"):t("Close diagnosis","Fermer le diagnostic"),
             AutoSize=true,MinimumSize=new Size(220,36),DialogResult=DialogResult.No,FlatStyle=FlatStyle.Flat,
@@ -231,7 +249,7 @@ internal sealed class DefenderDialog : Form
         proceed.FlatAppearance.BorderSize=0;
         buttons.Controls.Add(cancel);
         if(launch)buttons.Controls.Add(proceed);
-        body.Controls.AddRange(new Control[]{heading,status,advice,documentation,buttons});
+        body.Controls.AddRange(new Control[]{heading,status,advice,windowsSecurity,route,documentation,buttons});
         Controls.Add(body);
         CancelButton=cancel;AcceptButton=cancel;
     }
