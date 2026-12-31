@@ -3586,12 +3586,18 @@ class Overlay(FarmToolsUI, LevelingUI):
                 line(direction*1,5,direction*6,0)
                 line(direction*5,4,direction*7,6,weight=2)
         elif target=="farm":
-            line(-5,6,4,-4,weight=2)
-            line(-6,-3,-3,-6,2,-6,6,-3,7,0,weight=1.8)
+            # A curved, pointed pick head over a diagonal handle, not a
+            # hammer or an ambiguous zigzag at small overlay sizes.
+            line(-5.5,6.5,2,-4,weight=2.6)
+            head=(-7,-2.5,-4.5,-6.5,-1,-7,2,-6.2,5,-4.1,7,-.5,
+                  7,2,4.7,-1.7,1.3,-4,-1.3,-4.6,-4.3,-4.2)
+            c.create_polygon(*[v for px,py in zip(head[::2],head[1::2])
+                                for v in (x+px*unit,y+py*unit)],fill=color,outline="")
         else:
-            line(-6,6,-2,2,1,3,6,-5,weight=1.8)
-            line(1,-5,6,-5,6,0,weight=1.8)
-            line(-6,7,6,7,weight=1)
+            # One strong upward arrow reads at 14 px without a chart's
+            # tiny bends or a baseline competing for attention.
+            line(0,6,0,-4,weight=2.5)
+            line(-5,-1,0,-6,5,-1,weight=2.5)
     def draw_main_tabs(self):
         c=self.canvas;w=self.W;self.main_tab_boxes=[]
         self.surface(12,38,w-12,65,self.PANEL,radius=7)
