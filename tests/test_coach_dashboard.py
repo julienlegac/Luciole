@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from engine.coach_dashboard import CoachDashboard
 from engine.craft_coach import RecipeStats, Plan, Step
+from engine.farm_tools_ui import FarmToolsUI
+import time
 
 class Fake(CoachDashboard):
     language='en';SUCCESS='#66aa66';farm_scroll=0;craft_coach_view='input';craft_coach_busy=False;craft_coach_result=None;craft_coach_manip=False;craft_live_source='manual';tool_notice=''
@@ -40,5 +42,36 @@ class CoachDashboardTests(unittest.TestCase):
         ui=Fake(286,280);ui.craft_coach_view='result';ui.craft_coach_result=Plan(tuple(Step('Basic Synthesis',50*i,6200,20,20) for i in range(10)),True,6200,2600,'Complete')
         ui.draw_coach_dashboard(True)
         self.assertIn('tool_craft_edit',[b[0] for b in ui.buttons]);self.assertIn('tool_craft_copy',[b[0] for b in ui.buttons]);self.assertGreater(ui.scroll[-1],0)
+
+class CraftCalculationTests(unittest.TestCase):
+    @patch('engine.craft_coach.recipe_stats',return_value=RecipeStats(81,2000,5200,80,121,105))
+    def test_real_calculation_dispatch_and_field_feedback(self,_):
+        class Coach(FarmToolsUI):
+            def tool_t(self,key,**kwargs):return key+str(kwargs)
+            def current_tool_recipe(self):return SimpleNamespace(id=4734,job=9,level=81)
+            def draw(self):pass
+            def save(self):pass
+        ui=Coach();ui.init_farm_tools();ui.farm_tool='craftcoach'
+        ui.handle_farm_tool_action('tool_craft_calc',None)
+        self.assertIn('level_input',ui.tool_notice)
+        self.assertEqual(ui.craft_coach_view,'input')
+        for field,value in (('craft_level',85),('craft_craftsmanship',2606),('craft_control',2457),('craft_cp',507)):
+            ui.tool_set(field,value)
+        ui.handle_farm_tool_action('tool_craft_calc',None)
+        self.assertEqual(ui.craft_coach_view,'result')
+        self.assertTrue(ui.craft_coach_busy)
+        self.assertEqual(ui.tool_notice,'')
+        # Real solver, via the same asynchronous path as the GUI.
+        deadline=time.monotonic()+15
+        while ui.craft_coach_busy and time.monotonic()<deadline:
+            time.sleep(.025);ui.poll_farm_tools()
+        self.assertFalse(ui.craft_coach_busy)
+        self.assertTrue(ui.craft_coach_result.complete)
+        self.assertEqual(ui.craft_coach_result.initial_cp,507)
+
+    @patch('engine.craft_coach.recipe_stats',return_value=RecipeStats(81,2000,5200,80,121,105))
+    def test_compact_feedback_in_scroll_extent(self,_):
+        ui=Fake(286,240);ui.tool_notice='Invalid level: minimum 81';ui.draw_coach_dashboard(True)
+        self.assertIn(ui.tool_notice,[label for _,label in ui.labels])
 
 if __name__=='__main__':unittest.main()

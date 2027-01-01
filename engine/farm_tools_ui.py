@@ -94,6 +94,7 @@ _lang("craft_stats_edit","Stats saisies manuellement","Manually entered stats","
 _lang("craft_stats_manual","Stats non reçues : saisir manuellement","Stats not received: enter manually","Werte nicht empfangen: eingeben","未受信：手動入力")
 _lang("craft_stats_diag","Paquets reçus : {seen} · décodés : {decoded} · non attrib. : {unassigned}","Packets: {seen} · decoded: {decoded} · unassigned: {unassigned}","Pakete: {seen} · dekodiert: {decoded} · ohne Job: {unassigned}","受信 {seen}・解析 {decoded}・未特定 {unassigned}")
 _lang("craft_stats_refresh","Récupérer stats","Use live stats","Live-Werte übernehmen","ステータス取得")
+_lang("coach_field_range","{field} : entre {low} et {high}.","{field}: enter {low}–{high}.","{field}: {low}–{high} eingeben.","{field}: {low}〜{high} を入力。")
 _lang("coach_trial","Vérifie en synthèse d'essai : états normaux supposés.","Verify in trial synthesis: normal conditions assumed.","Probefertigung prüfen: Normalzustand angenommen.","製作練習で確認。通常状態想定。")
 _lang("op_incomplete","Données partielles : les ventes sont des minima.","Partial history: observed sales are lower bounds.","Teilweise Historie: Mindestverkäufe.","一部履歴: 販売数は下限。")
 _lang("op_error","Données du marché indisponibles.","Market data unavailable.","Marktdaten fehlen.","市場データ取得不可。")
@@ -349,7 +350,8 @@ class FarmToolsUI:
         except (ValueError,TypeError,ImportError,RuntimeError) as e:
             self.tool_notice=self.tool_t("invalid") if isinstance(e,(ValueError,TypeError)) else self.tool_t("unavailable")
     def start_craft_coach(self):
-        if self.craft_coach_busy:return
+        if self.craft_coach_busy:
+            self.tool_notice=self.tool_t("coach_busy");return
         try:
             from engine.craft_coach import recipe_stats,plan_rotation
             r=self.current_tool_recipe()
@@ -357,12 +359,19 @@ class FarmToolsUI:
             stats=recipe_stats(r.id)
             if stats is None:self.tool_notice=self.tool_t("unavailable");return
             if stats.expert or stats.adjustable:self.tool_notice=self.tool_t("coach_expert");return
-            level=self.tool_integer("craft_level","",1,100)
-            craftsmanship=self.tool_integer("craft_craftsmanship","",1,10000)
-            control=self.tool_integer("craft_control","",0,10000)
-            cp=self.tool_integer("craft_cp","",0,2000)
-            initial=self.tool_integer("craft_initial",0,0,stats.quality)
-            if level<r.level or craftsmanship<stats.required_craftsmanship or control<stats.required_control:raise ValueError("level/stats")
+            # Report the first invalid field, rather than a silent return to the form.
+            fields=(("craft_level","level_input","",max(1,r.level),100),
+                    ("craft_craftsmanship","craftsmanship","",max(1,stats.required_craftsmanship),10000),
+                    ("craft_control","control","",stats.required_control,10000),
+                    ("craft_cp","cp","",0,2000),
+                    ("craft_initial","initial",0,0,stats.quality))
+            values=[]
+            for key,label,default,low,high in fields:
+                try:values.append(self.tool_integer(key,default,low,high))
+                except (ValueError,TypeError):
+                    self.tool_notice=self.tool_t("coach_field_range",field=self.tool_t(label),low=low,high=high)
+                    return
+            level,craftsmanship,control,cp,initial=values
         except (ImportError,ValueError,TypeError,AttributeError):
             self.tool_notice=self.tool_t("invalid");return
         self.craft_profiles[str(r.job)]={"level":level,"craftsmanship":craftsmanship,"control":control,"cp":cp,"manipulation":self.craft_coach_manip}

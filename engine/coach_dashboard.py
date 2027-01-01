@@ -39,7 +39,7 @@ class CoachDashboard:
             self.dash_text(l,y+27,t('unavailable' if stats is None else 'coach_expert'),11,MUTED,width=span);return
         result=self.craft_coach_result
         if self.craft_coach_view=='macro':
-            self._draw_macro_dashboard(l,r,title_y,row,small,bottom)
+            self._draw_macro_dashboard(l,r,y+icon/2,row,small,bottom)
             return
         editing=self.craft_coach_view=='input'
         final=result.steps[-1] if result and result.steps else None
@@ -82,8 +82,10 @@ class CoachDashboard:
             self.dash_button(l,y,bx,y+row,t('calc'),'tool_craft_calc',active=True,size=11 if small else 13)
             if live:self.dash_button(r-refresh_w,y,r,y+row,t('craft_stats_refresh'),'tool_craft_refresh',size=10 if small else 12)
             y+=row+pad
-            if y+8<=bottom:self.dash_text(l,y+4,self.tool_notice or t(token),9 if small else 12,GOLD if live else MUTED,width=span)
-            if y+17<=bottom:self.dash_text(l,y+14,t('coach_trial'),9 if small else 12,MUTED,width=span)
+            # Preserve validation feedback even when the small viewport ends below the button.
+            # The outer compact viewport includes this text in its scroll extent.
+            self.dash_text(l,y+4,self.tool_notice or t(token),9 if small else 12,GOLD if self.tool_notice or live else MUTED,width=span)
+            self.dash_text(l,y+14,t('coach_trial'),9 if small else 12,MUTED,width=span)
             if not live and not small and y+43<=bottom:
                 decoder=getattr(getattr(self.reader,'live',None),'decoder',None);diag=getattr(decoder,'craft_diagnostics',{})
                 self.dash_text(l,y+39,t('craft_stats_diag',seen=diag.get('received',0),decoded=diag.get('decoded',0),unassigned=diag.get('unattributed',0)),10,MUTED,width=span)
@@ -125,13 +127,13 @@ class CoachDashboard:
             else:self.dash_text(l+9,yy+33,data,12,color,width=span-22)
         if cap:self.draw_scrollbar('farm_scroll',r-3,y,bottom,len(result.steps),cap)
 
-    def _draw_macro_dashboard(self,l,r,title_y,row,small,bottom):
+    def _draw_macro_dashboard(self,l,r,recipe_bottom,row,small,bottom):
         t=self.tool_t;span=r-l;g=4 if small else 8
         language=self.craft_macro_language or macro_language(self.language)
         macro=build_macro(self.craft_coach_result,language)
-        y=title_y+row/2+8
+        y=recipe_bottom+(10 if small else 16)
         self.dash_text(l,y,t('macro_lang'),10 if small else 13,MUTED,width=span)
-        y+=12 if small else 20
+        y+=10 if small else 20
         width=(span-3*g)/4
         for i,lang in enumerate(CLIENT_LANGUAGES):
             x=l+i*(width+g)
@@ -142,9 +144,9 @@ class CoachDashboard:
         idx=max(0,min(len(macro.blocks)-1,self.craft_macro_block))
         self.craft_macro_block=idx
         self.dash_text(l,y+5,t('macro_ps',used=macro.cp_used,available=macro.cp_available),10 if small else 13,GOLD,True,width=span)
-        y+=13 if small else 20
+        y+=12 if small else 20
         self.dash_text(l,y+4,t('macro_caveat'),9 if small else 11,MUTED,width=span)
-        y+=14 if small else 20
+        y+=12 if small else 20
         if len(macro.blocks)>1:
             self.dash_text(l,y+4,t('macro_manual'),9 if small else 11,MUTED,width=span)
             y+=13 if small else 20
@@ -156,7 +158,7 @@ class CoachDashboard:
         self.dash_button(l,y,r,y+row,self.tool_notice or t('macro_copy'),'tool_macro_copy',active=True,size=11 if small else 13)
         y+=row+g
         lines=macro.blocks[idx].splitlines()
-        step=30 if small else 27
+        step=26 if small else 27
         cap=max(0,int((bottom-y)//step))
         self.farm_scroll=min(max(0,self.farm_scroll),max(0,len(lines)-max(1,cap)))
         for i,line in enumerate(lines[self.farm_scroll:self.farm_scroll+cap]):

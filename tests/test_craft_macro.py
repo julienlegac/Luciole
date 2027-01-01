@@ -62,6 +62,11 @@ class CraftMacroTests(unittest.TestCase):
             ui.draw_coach_dashboard(w<420)
             actions=[b[0] for b in ui.buttons]
             self.assertEqual(actions.count("tool_macro_lang"),4)
+            recipe_y=next(y for y,label in ui.labels if label=='Sample recipe')
+            language_y=next(y for y,label in ui.labels if label=='macro_lang')
+            recipe_icon_radius=9 if w<420 else 16
+            self.assertGreaterEqual(language_y,recipe_y+recipe_icon_radius+9)
+            self.assertTrue(all(b[2]>language_y for b in ui.buttons if b[0]=='tool_macro_lang'))
             self.assertEqual(actions.count("tool_macro_block"),2)
             self.assertIn("tool_macro_copy",actions)
             self.assertTrue(all(b[-1]<=h-ui.footer_extra()-30 for b in ui.buttons))
