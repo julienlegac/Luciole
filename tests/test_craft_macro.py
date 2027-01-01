@@ -33,11 +33,17 @@ class CraftMacroTests(unittest.TestCase):
 
     @patch("engine.craft_macro._catalog",side_effect=fixture_names)
     def test_split_without_losing_actions(self,_):
-        p=Plan(tuple(Step("Basic Synthesis",i,0,10,123) for i in range(31)),True,0,31,"Complete",initial_cp=123)
+        p=Plan(tuple(Step("Basic Synthesis",i,0,10,123) for i in range(41)),True,0,41,"Complete",initial_cp=123)
         macro=build_macro(p,"en")
-        self.assertEqual([len(x.splitlines()) for x in macro.blocks],[15,15,1])
+        self.assertEqual([len(x.splitlines()) for x in macro.blocks],[20,20,1])
         self.assertEqual(macro.cp_used,0)
-        self.assertEqual("\n".join(macro.blocks).splitlines(),['/ac "Basic Synthesis" <wait.3>']*31)
+        self.assertEqual("\n".join(macro.blocks).splitlines(),['/ac "Basic Synthesis" <wait.3>']*41)
+
+    @patch("engine.craft_macro._catalog",side_effect=fixture_names)
+    def test_native_twenty_line_capacity(self,_):
+        for count,lengths in ((19,[19]),(20,[20]),(21,[20,1])):
+            plan=Plan(tuple(Step("Basic Synthesis",i,0,10,20) for i in range(count)),True,0,count,"Complete",initial_cp=20)
+            self.assertEqual([len(x.splitlines()) for x in build_macro(plan,"en").blocks],lengths)
 
     @patch("engine.craft_macro._catalog",return_value={"names":{"en":{"Basic Synthesis":"Basic Synthesis"}}})
     def test_no_macro_for_unsafe_or_unlocalized_plan(self,_):
@@ -52,8 +58,8 @@ class CraftMacroTests(unittest.TestCase):
     @patch("engine.craft_macro._catalog",side_effect=fixture_names)
     @patch("engine.craft_coach.recipe_stats",return_value=RecipeStats(83,2600,6200,80,123,107))
     def test_macro_view_compact_and_wide(self,_,__):
-        plan=Plan(tuple(Step("Basic Synthesis",i,0,10,20) for i in range(31)),True,0,31,"Complete",initial_cp=20)
-        for w,h in ((286,280),(620,500),(1130,900)):
+        plan=Plan(tuple(Step("Basic Synthesis",i,0,10,20) for i in range(41)),True,0,41,"Complete",initial_cp=20)
+        for w,h in ((286,700),(620,500),(1130,900)):
             ui=Fake(w,h);ui.craft_coach_result=plan;ui.craft_coach_view="result"
             ui.draw_coach_dashboard(w<420)
             self.assertIn("tool_macro_open",[b[0] for b in ui.buttons])
@@ -67,14 +73,15 @@ class CraftMacroTests(unittest.TestCase):
             recipe_icon_radius=9 if w<420 else 16
             self.assertGreaterEqual(language_y,recipe_y+recipe_icon_radius+9)
             self.assertTrue(all(b[2]>language_y for b in ui.buttons if b[0]=='tool_macro_lang'))
-            self.assertEqual(actions.count("tool_macro_block"),2)
+            self.assertEqual(actions.count("tool_macro_block"),3)
             self.assertIn("tool_macro_copy",actions)
+            self.assertIn("macro_needed",[label for _,label in ui.labels]);self.assertIn("macro_order",[label for _,label in ui.labels])
             self.assertTrue(all(b[-1]<=h-ui.footer_extra()-30 for b in ui.buttons))
             self.assertTrue(ui.canvas.create_text.called)
 
     @patch("engine.craft_macro._catalog",side_effect=fixture_names)
     def test_clipboard_copies_only_selected_block(self,_):
-        ui=Mock();ui.language="en";ui.craft_coach_result=Plan(tuple(Step("Basic Synthesis",i,0,10,20) for i in range(16)),True,0,16,"Complete",initial_cp=20)
+        ui=Mock();ui.language="en";ui.craft_coach_result=Plan(tuple(Step("Basic Synthesis",i,0,10,20) for i in range(21)),True,0,21,"Complete",initial_cp=20)
         FarmToolsUI.handle_farm_tool_action(ui,"tool_macro_open",None)
         self.assertEqual(ui.craft_coach_view,"macro")
         FarmToolsUI.handle_farm_tool_action(ui,"tool_macro_block",1)

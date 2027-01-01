@@ -92,6 +92,31 @@ class CraftCoachTests(unittest.TestCase):
         p=plan_rotation(85,2606,2457,507,r)
         self.assertTrue(p.complete); self.assertEqual(p.quality,6200)
         self.assertTrue(simulate_rotation(85,2606,2457,507,r,[s.action for s in p.steps]).complete)
+    def test_trained_perfection_is_once_and_only_consumed_by_durability_loss(self):
+        r=RecipeStats(100,3000,12000,10,170,150,90,75)
+        p=simulate_rotation(100,3796,3447,504,r,['Trained Perfection','Innovation','Preparatory Touch'])
+        self.assertEqual([s.durability for s in p.steps],[10,10,10])
+        # A subsequent cost-paying Groundwork at 10 durability has reduced potency
+        # and cannot safely finish this recipe.
+        fail=simulate_rotation(100,3796,3447,504,r,['Trained Perfection','Innovation','Preparatory Touch','Groundwork'])
+        self.assertFalse(fail.complete);self.assertEqual(len(fail.steps),3)
+        duplicate=simulate_rotation(100,3796,3447,504,r,['Trained Perfection','Trained Perfection'])
+        self.assertEqual(len(duplicate.steps),1)
+        self.assertEqual(len(simulate_rotation(99,3796,3447,504,RecipeStats(99,3000,12000,80,170,150),['Trained Perfection']).steps),0)
+
+    def test_level_100_collectable_quality_first_regression(self):
+        r=RecipeStats(100,6600,12000,80,170,150,90,75,collectable=True)
+        p=plan_rotation(100,3796,3447,504,r)
+        self.assertTrue(p.complete);self.assertEqual(p.progress,6600)
+        self.assertGreater(p.quality,2167)  # legacy complete plan, same normal inputs
+        self.assertTrue(all(s.progress<6600 and s.durability>0 and s.cp>=0 for s in p.steps[:-1]))
+        self.assertGreaterEqual(p.steps[-1].cp,0)
+        self.assertEqual(sum(s.action=='Trained Perfection' for s in p.steps),1)
+        self.assertEqual(simulate_rotation(100,3796,3447,504,r,[s.action for s in p.steps]),p)
+        richer=plan_rotation(100,5400,5000,690,r)
+        self.assertTrue(richer.complete);self.assertGreaterEqual(richer.quality,11000)
+        self.assertTrue(all(s.progress<6600 and s.durability>0 for s in richer.steps[:-1]))
+
     def test_catalog_when_built(self):
         r=recipe_stats(34718)
         if r is None:self.skipTest('Generate public metadata with scripts/build_craft_coach.py')

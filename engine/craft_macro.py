@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from engine.craft_coach import _ACTIONS, _catalog
 
 CLIENT_LANGUAGES=("fr","en","de","ja")
-MAX_LINES=15
+MAX_LINES=20
 
 @dataclass(frozen=True)
 class CraftMacro:
