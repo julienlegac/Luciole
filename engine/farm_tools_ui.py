@@ -94,6 +94,9 @@ _lang("craft_stats_edit","Stats saisies manuellement","Manually entered stats","
 _lang("craft_stats_manual","Stats non reçues : saisir manuellement","Stats not received: enter manually","Werte nicht empfangen: eingeben","未受信：手動入力")
 _lang("craft_stats_diag","Paquets reçus : {seen} · décodés : {decoded} · non attrib. : {unassigned}","Packets: {seen} · decoded: {decoded} · unassigned: {unassigned}","Pakete: {seen} · dekodiert: {decoded} · ohne Job: {unassigned}","受信 {seen}・解析 {decoded}・未特定 {unassigned}")
 _lang("craft_stats_refresh","Récupérer stats","Use live stats","Live-Werte übernehmen","ステータス取得")
+_lang("coach_field_required","{field} : {actual} / {minimum} min.","{field}: {actual} / {minimum} min.","{field}: {actual} / mind. {minimum}.","{field}: {actual} / 最低 {minimum}。")
+_lang("coach_field_missing","{field} : à renseigner.","{field}: required.","{field}: fehlt.","{field}: 未入力。")
+_lang("coach_requirements","Prérequis non remplis","Requirements not met","Voraussetzungen fehlen","必要条件を満たしていません")
 _lang("coach_field_range","{field} : entre {low} et {high}.","{field}: enter {low}–{high}.","{field}: {low}–{high} eingeben.","{field}: {low}〜{high} を入力。")
 _lang("coach_trial","Vérifie en synthèse d'essai : états normaux supposés.","Verify in trial synthesis: normal conditions assumed.","Probefertigung prüfen: Normalzustand angenommen.","製作練習で確認。通常状態想定。")
 _lang("op_incomplete","Données partielles : les ventes sont des minima.","Partial history: observed sales are lower bounds.","Teilweise Historie: Mindestverkäufe.","一部履歴: 販売数は下限。")
@@ -135,6 +138,7 @@ class FarmToolsUI:
         self.craft_coach_busy=False
         self.craft_coach_queue=queue.Queue()
         self.craft_coach_view="input"
+        self.craft_validation_active=False
         self.craft_macro_language=None;self.craft_macro_block=0
         self.craft_coach_manip=False;self.craft_live_applied=None;self.craft_live_source="manual";self.craft_initial_fields=None
     def tool_t(self,key,**values):return self.t("tool_"+key,**values)
@@ -229,7 +233,7 @@ class FarmToolsUI:
                 self.tool_set("plan_qty",r.quantity)
             self.plan_quality=self.recipe_quality if r.hq else "NQ"
         elif kind=="craftcoach":
-            self.craft_coach_view="input";self.craft_coach_result=None;self.craft_coach_token=None
+            self.craft_coach_view="input";self.craft_coach_result=None;self.craft_coach_token=None;self.craft_validation_active=False
             profile=self.craft_profiles.get(str(r.job),{})
             level=getattr(self.reader.avatar,"level",None) if self.reader.avatar.job==r.job else None
             self.tool_set("craft_level",level or profile.get("level",""))
@@ -305,7 +309,7 @@ class FarmToolsUI:
             if r:self.apply_live_craft_stats(r,force=True)
         elif action=="tool_craft_manip":self.craft_coach_manip=not self.craft_coach_manip
         elif action=="tool_craft_calc":self.start_craft_coach()
-        elif action=="tool_craft_edit":self.craft_coach_view="input";self.farm_scroll=0
+        elif action=="tool_craft_edit":self.craft_coach_view="input";self.farm_scroll=0;self.craft_validation_active=False
         elif action=="tool_craft_copy":
             if value:self.root.clipboard_clear();self.root.clipboard_append(value);self.tool_notice=self.tool_t("coach_copy_ok")
         elif action=="tool_macro_open":
@@ -332,7 +336,11 @@ class FarmToolsUI:
                 self.root.clipboard_clear()
                 self.root.clipboard_append(macro.blocks[self.craft_macro_block])
                 self.tool_notice=self.tool_t("macro_copied")
-        self.draw();return True
+        self.draw()
+        if action=="tool_craft_calc" and getattr(self,"craft_validation_active",False) and getattr(self,"page_max",0):
+            # Keep validation and the clicked control in view even with a small physical window.
+            self.page_scroll=self.page_max;self.draw()
+        return True
     def start_opportunities(self):
         if self.opp_scanner and self.opp_progress and not self.opp_progress.done:return
         try:
@@ -349,9 +357,30 @@ class FarmToolsUI:
             self.farm_scroll=0
         except (ValueError,TypeError,ImportError,RuntimeError) as e:
             self.tool_notice=self.tool_t("invalid") if isinstance(e,(ValueError,TypeError)) else self.tool_t("unavailable")
+    def craft_validation(self,r,stats):
+        fields=(("craft_level","level_input","",max(1,r.level),100),
+                ("craft_craftsmanship","craftsmanship","",max(1,stats.required_craftsmanship),10000),
+                ("craft_control","control","",stats.required_control,10000),
+                ("craft_cp","cp","",0,2000),
+                ("craft_initial","initial",0,0,stats.quality))
+        values=[];errors=[]
+        for key,label,default,low,high in fields:
+            raw=self.tool_get(key,default).replace(" ","").replace("\u202f","").strip()
+            field=self.tool_t(label)
+            if not raw:
+                errors.append(self.tool_t("coach_field_missing",field=field));continue
+            try:value=int(raw) if raw.isdigit() else None
+            except (ValueError,TypeError):value=None
+            if value is not None and value<low and key in ("craft_level","craft_craftsmanship","craft_control"):
+                errors.append(self.tool_t("coach_field_required",field=field,actual=value,minimum=low))
+            elif value is None or not low<=value<=high:
+                errors.append(self.tool_t("coach_field_range",field=field,low=low,high=high))
+            else:values.append(value)
+        return values,errors
     def start_craft_coach(self):
         if self.craft_coach_busy:
             self.tool_notice=self.tool_t("coach_busy");return
+        self.craft_validation_active=False
         try:
             from engine.craft_coach import recipe_stats,plan_rotation
             r=self.current_tool_recipe()
@@ -359,18 +388,9 @@ class FarmToolsUI:
             stats=recipe_stats(r.id)
             if stats is None:self.tool_notice=self.tool_t("unavailable");return
             if stats.expert or stats.adjustable:self.tool_notice=self.tool_t("coach_expert");return
-            # Report the first invalid field, rather than a silent return to the form.
-            fields=(("craft_level","level_input","",max(1,r.level),100),
-                    ("craft_craftsmanship","craftsmanship","",max(1,stats.required_craftsmanship),10000),
-                    ("craft_control","control","",stats.required_control,10000),
-                    ("craft_cp","cp","",0,2000),
-                    ("craft_initial","initial",0,0,stats.quality))
-            values=[]
-            for key,label,default,low,high in fields:
-                try:values.append(self.tool_integer(key,default,low,high))
-                except (ValueError,TypeError):
-                    self.tool_notice=self.tool_t("coach_field_range",field=self.tool_t(label),low=low,high=high)
-                    return
+            values,errors=self.craft_validation(r,stats)
+            if errors:
+                self.craft_validation_active=True;self.tool_notice=errors[0];return
             level,craftsmanship,control,cp,initial=values
         except (ImportError,ValueError,TypeError,AttributeError):
             self.tool_notice=self.tool_t("invalid");return

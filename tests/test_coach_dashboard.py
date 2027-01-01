@@ -69,6 +69,28 @@ class CraftCalculationTests(unittest.TestCase):
         self.assertTrue(ui.craft_coach_result.complete)
         self.assertEqual(ui.craft_coach_result.initial_cp,507)
 
+    @patch('engine.craft_coach.recipe_stats',return_value=RecipeStats(100,10040,21200,70,170,150,90,75,required_craftsmanship=5620,required_control=5080))
+    def test_high_level_recipe_reports_all_deficits(self,_):
+        class Coach(FarmToolsUI):
+            def tool_t(self,key,**kwargs):return key+str(kwargs)
+            def current_tool_recipe(self):return SimpleNamespace(id=37851,job=9,level=100)
+            def draw(self):pass
+            def save(self):pass
+        ui=Coach();ui.init_farm_tools();ui.farm_tool='craftcoach'
+        for field,value in (('craft_level',95),('craft_craftsmanship',3600),('craft_control',3300),('craft_cp',500)):
+            ui.tool_set(field,value)
+        ui.handle_farm_tool_action('tool_craft_calc',None)
+        self.assertTrue(ui.craft_validation_active)
+        self.assertFalse(ui.craft_coach_busy)
+        from engine.craft_coach import recipe_stats
+        _,errors=ui.craft_validation(ui.current_tool_recipe(),recipe_stats(37851))
+        self.assertEqual(len(errors),3)
+        self.assertTrue(all('coach_field_required' in e for e in errors))
+        self.assertIn("'actual': 3600, 'minimum': 5620",errors[1])
+        self.assertIn("'actual': 3300, 'minimum': 5080",errors[2])
+        ui.handle_farm_tool_action('tool_craft_edit',None)
+        self.assertFalse(ui.craft_validation_active)
+
     @patch('engine.craft_coach.recipe_stats',return_value=RecipeStats(81,2000,5200,80,121,105))
     def test_compact_feedback_in_scroll_extent(self,_):
         ui=Fake(286,240);ui.tool_notice='Invalid level: minimum 81';ui.draw_coach_dashboard(True)

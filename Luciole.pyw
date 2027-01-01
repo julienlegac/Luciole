@@ -4012,7 +4012,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         farm_tools_view=self.mode==6 and not self.settings_open and not self.history_open
         plan_view=farm_tools_view and self.farm_tool=="planner"
         coach_view=farm_tools_view and self.farm_tool=="craftcoach"
-        virtual=max(actual,900) if plan_view and compact_layout else max(actual,700) if coach_view and compact_layout else max(actual,780) if self.settings_open and compact_layout else max(actual,1150) if market_view and compact_layout else max(actual,500)
+        virtual=max(actual,900) if plan_view and compact_layout else max(actual,700) if coach_view and (compact_layout or self.craft_coach_view=="input") else max(actual,780) if self.settings_open and compact_layout else max(actual,1150) if market_view and compact_layout else max(actual,500)
         self.H=virtual
         try:self._draw_layout()
         finally:self.H=actual

@@ -82,9 +82,22 @@ class CoachDashboard:
             self.dash_button(l,y,bx,y+row,t('calc'),'tool_craft_calc',active=True,size=11 if small else 13)
             if live:self.dash_button(r-refresh_w,y,r,y+row,t('craft_stats_refresh'),'tool_craft_refresh',size=10 if small else 12)
             y+=row+pad
-            # Preserve validation feedback even when the small viewport ends below the button.
-            # The outer compact viewport includes this text in its scroll extent.
-            self.dash_text(l,y+4,self.tool_notice or t(token),9 if small else 12,GOLD if self.tool_notice or live else MUTED,width=span)
+            # Keep the source (manual, live or saved) separate from the deficits.
+            errors=[]
+            if getattr(self,"craft_validation_active",False):
+                _,errors=self.craft_validation(rec,stats)
+                self.tool_notice=errors[0] if errors else ""
+                if not errors:self.craft_validation_active=False
+            if errors:
+                self.dash_text(l,y+4,t('coach_requirements'),10 if small else 13,'#ee8991',True,width=span)
+                y+=13 if small else 18
+                for error in errors:
+                    self.dash_text(l,y+4,error,10 if small else 12,'#ee8991',True,width=span)
+                    y+=13 if small else 18
+            elif self.tool_notice:
+                self.dash_text(l,y+4,self.tool_notice,9 if small else 12,GOLD,width=span)
+                y+=13 if small else 18
+            self.dash_text(l,y+4,t(token),9 if small else 12,GOLD if live else MUTED,width=span)
             self.dash_text(l,y+14,t('coach_trial'),9 if small else 12,MUTED,width=span)
             if not live and not small and y+43<=bottom:
                 decoder=getattr(getattr(self.reader,'live',None),'decoder',None);diag=getattr(decoder,'craft_diagnostics',{})
