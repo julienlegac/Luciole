@@ -14,7 +14,7 @@ from engine.farm_tools_ui import FarmToolsUI, FARM_TOOLS_I18N
 from engine.planner_dashboard import PlannerDashboard, PLANNER_I18N
 from engine.coach_dashboard import CoachDashboard
 from engine.history_dashboard import HistoryDashboard
-from engine.performance import context as performance_context, compare as compare_performance
+from engine.performance import context as performance_context, compare as compare_performance, SYNC_MODES
 from engine.timeline import TimelineCapture, MAX_BATTLES as TIMELINE_MAX_BATTLES, VERSION as TIMELINE_VERSION
 from engine.breadcrumbs import BreadcrumbUI, BREADCRUMB_I18N
 from engine.professions_dashboard import ProfessionsDashboard, DASH_I18N, dashboard_variant, draw_close_glyph
@@ -683,6 +683,7 @@ class Session:
     timeline: TimelineCapture=field(default_factory=TimelineCapture)
     coach_actions: list=field(default_factory=list)
     coach_seen: dict=field(default_factory=dict)
+    comparison_auto_sync: str="unknown"
     comparison_jobs: set=field(default_factory=set)
     comparison_levels: set=field(default_factory=set)
     coach_level: int|None=None
@@ -895,6 +896,14 @@ class HistoryStore:
         except sqlite3.Error:
             self.timeline_available=False
             self.db.rollback()
+        # User annotations survive regular battle-summary replacement. They are
+        # separate from observed data and from the bounded timeline retention.
+        self.sync_modes_available=True
+        try:
+            self.db.execute("CREATE TABLE IF NOT EXISTS battle_sync (id TEXT PRIMARY KEY, mode TEXT NOT NULL CHECK(mode IN ('synced','unsynced')))")
+            self.db.commit()
+        except sqlite3.Error:
+            self.sync_modes_available=False;self.db.rollback()
     def save(self,session):
         if not session or not session.full_stats or not session.history_dirty:return
         duration=session.duration() if session.duty_id else max(1,session.full_last-session.full_start)
@@ -912,6 +921,7 @@ class HistoryStore:
         observed_jobs=session.comparison_jobs
         local_job=session.jobs.get(session.local_id)
         data["comparison"]=dict(duty=session.duty_id,level=next(iter(session.comparison_levels)) if len(session.comparison_levels)==1 else None,
+            auto_sync=session.comparison_auto_sync,
             mixed=len(observed_jobs)>1 or len(session.comparison_levels)>1 or bool(observed_jobs and local_job not in observed_jobs),
             state="clear" if session.victory else "closed" if session.end else "active")
         try:
@@ -949,18 +959,21 @@ class HistoryStore:
         if self.performance_cache is not None and self.performance_cache[0]==ident:return self.performance_cache[1]
         duties=duty_catalog();key=performance_context(anchor,duties)
         if key is None:return None,[]
-        duty,own,_,job,_,_=key
+        duty,own,_,job,_,_,_=key
         zones=[str(z) for z,d in duties.items() if d==duty]
         # Only the selected player's previous recordings from this real duty.
         # Bound actual decoded rows and cache until the next successful save.
         marks=",".join("?" for _ in zones)
-        query=f"""SELECT b.data FROM battles b WHERE b.started<=? AND b.id!=?
+        annotation="s.mode" if self.sync_modes_available else "NULL"
+        join="LEFT JOIN battle_sync s ON s.id=b.id" if self.sync_modes_available else ""
+        query=f"""SELECT b.data,{annotation} FROM battles b {join} WHERE b.started<=? AND b.id!=?
                    AND json_extract(b.data,'$.local_id')=? AND CAST(json_extract(b.data,'$.zone_id') AS TEXT) IN ({marks})
                    AND EXISTS (SELECT 1 FROM json_each(b.data,'$.actors') a WHERE json_extract(a.value,'$.id')=? AND json_extract(a.value,'$.job')=?)
                    ORDER BY b.started DESC LIMIT 1000"""
         def candidates():
-            for row, in self.db.execute(query,(anchor["started"],ident,own,*zones,own,job)):
-                try:yield json.loads(row)
+            for row,mode in self.db.execute(query,(anchor["started"],ident,own,*zones,own,job)):
+                try:
+                    data=json.loads(row);data["sync_mode"]=mode;yield data
                 except (ValueError,TypeError):continue
         try:result=compare_performance(anchor,candidates(),duties)
         except (sqlite3.Error,ValueError,TypeError):result=(key,[])
@@ -1012,7 +1025,24 @@ class HistoryStore:
         return self.coach_cache[1]
     def get(self,id):
         row=self.db.execute("SELECT data FROM battles WHERE id=?",(id,)).fetchone()
-        return json.loads(row[0]) if row else None
+        if not row:return None
+        data=json.loads(row[0]);data.pop("sync_mode",None)
+        if self.sync_modes_available:
+            try:
+                annotation=self.db.execute("SELECT mode FROM battle_sync WHERE id=?",(id,)).fetchone()
+                if annotation:data["sync_mode"]=annotation[0]
+            except sqlite3.Error:pass
+        return data
+    def set_sync_mode(self,ident,mode):
+        if not self.sync_modes_available or not isinstance(mode,str) or mode not in SYNC_MODES:return False
+        try:
+            data=self.get(ident)
+            if not data or performance_context(data,duty_catalog()) is None:return False
+            if mode=="unknown":self.db.execute("DELETE FROM battle_sync WHERE id=?",(ident,))
+            else:self.db.execute("INSERT OR REPLACE INTO battle_sync VALUES (?,?)",(ident,mode))
+            self.db.commit();self.performance_cache=None;return True
+        except (sqlite3.Error,ValueError,TypeError):
+            self.db.rollback();return False
     def close(self):self.db.close()
 
 # Only the fixed, local Luciole collector requests explicit Windows UAC consent.
@@ -1237,6 +1267,18 @@ class Reader:
             self.collect_trace_count+=1
         except OSError:pass
     def feed(self,e):
+        if isinstance(e,LAB.DutySync):
+            # Accept a positive game message only in a mapped, actually entered
+            # duty, for the confirmed local actor and before any recorded combat.
+            # Leaving sync is NOT proof of an unsynced duty; if it occurs before
+            # the clear, discard the automatic annotation rather than guessing.
+            ss=self.current;t=e.t/1000
+            if (ss and ss.duty_id and self.identity_confirmed and ss.local_id==self.avatar.local==LAB.actor_id(e.target)
+                    and self.pending_zone is None and t>=ss.start and not ss.end):
+                if e.active and not ss.full_start:ss.comparison_auto_sync="synced"
+                elif not e.active and not ss.victory:ss.comparison_auto_sync="unknown"
+                ss.history_dirty=True
+            return
         if isinstance(e,LAB.CraftStats):
             # Do not let a stats packet establish identity or job. Keep only the
             # current confirmed local crafting job; no persistence of live stats.
@@ -2643,7 +2685,8 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                         self.history_id,self.history_actor=value;self.coach_open=False;self.coach_return=True;self.coach_report=True;self.history_offset=0
                     elif action=="coach_stats":self.coach_report=False;self.history_offset=0
                     elif action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0;self.coach_return=False;self.history_timeline=False;self.history_performance=False
-                    elif action=="performance":self.history_performance=True;self.performance_metric="dps";self.history_offset=0
+                    elif action=="performance":self.history_performance=True;self.performance_metric="dps";self.history_offset=0;self.performance_notice=False
+                    elif action=="performance_sync":self.performance_notice=not self.reader.history.set_sync_mode(self.history_id,value);self.history_offset=0
                     elif action=="performance_metric":self.performance_metric=value;self.history_offset=0
                     elif action=="timeline":self.history_timeline=True;self.timeline_filter="all";self.history_offset=0
                     elif action=="timeline_filter":self.timeline_filter=value;self.history_offset=0
@@ -4068,7 +4111,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.main_tab_boxes.append((target,x1,39,x2,64))
     def page_context_key(self):
         return (self.mode,self.history_open,self.settings_open,self.detail_key,
-                self.history_id,self.history_actor,self.coach_open,self.coach_choose,getattr(self,"coach_report",None),getattr(self,"history_timeline",False),getattr(self,"timeline_filter",None),getattr(self,"history_performance",False),getattr(self,"performance_metric",None),
+                self.history_id,self.history_actor,self.coach_open,self.coach_choose,getattr(self,"coach_report",None),getattr(self,"history_timeline",False),getattr(self,"timeline_filter",None),getattr(self,"history_performance",False),getattr(self,"performance_metric",None),getattr(self,"performance_notice",False),
                 self.farm_compare,self.recipe_open,self.recipe_category,self.recipe_job,
                 self.recipe_id,getattr(self,"farm_recipe_purpose",None),getattr(self,"farm_from_leveling",False),getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
                 getattr(self,"lv_category",None),self.settings_tab if self.settings_open else None)
@@ -4088,7 +4131,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         farm_tools_view=self.mode==6 and not self.settings_open and not self.history_open
         plan_view=farm_tools_view and self.farm_tool=="planner"
         coach_view=farm_tools_view and self.farm_tool=="craftcoach"
-        virtual=max(actual,740) if self.history_open and getattr(self,"history_performance",False) else max(actual,900) if plan_view and compact_layout else max(actual,700) if coach_view and (compact_layout or self.craft_coach_view=="input") else max(actual,780) if self.settings_open and compact_layout else max(actual,1150) if market_view and compact_layout else max(actual,500)
+        virtual=max(actual,790) if self.history_open and getattr(self,"history_performance",False) else max(actual,900) if plan_view and compact_layout else max(actual,700) if coach_view and (compact_layout or self.craft_coach_view=="input") else max(actual,780) if self.settings_open and compact_layout else max(actual,1150) if market_view and compact_layout else max(actual,500)
         self.H=virtual
         try:self._draw_layout()
         finally:self.H=actual

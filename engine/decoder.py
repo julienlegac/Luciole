@@ -111,6 +111,9 @@ class LocalClass:
 class CraftStats:
     t:int;actor:int;craftsmanship:int;control:int;cp:int
 @dataclass(frozen=True)
+class DutySync:
+    t:int;target:int;active:bool
+@dataclass(frozen=True)
 class GatherReceipt:
     t:int
     target:int
@@ -209,8 +212,20 @@ class Decoder:
             if kind=="gather_receipt":
                 # Verified own LogKind 67: 1049 singular, 1050 plural.
                 # 1053/1054 are duplicate notifications, 3537 is a bonus hint.
+                if len(p.body)<12:return []
+                event,code,category=struct.unpack_from("<3I",p.body)
+                # Public LogMessage sheet, explicit level-sync confirmations.
+                # Same already-decoded server message envelope; no additional
+                # opcodes, memory reads or general chat collection. Unknown or
+                # mismatched layouts are not treated as an automatic result.
+                if code in (618,619,9602,11374):
+                    if not 0x10000000<=p.target<0x20000000:return []
+                    if code in (619,9602) and category==0:return [DutySync(p.timestamp,p.target,code==9602)]
+                    if code==618 and category==1 and len(p.body)>=16 and 1<=num32(p.body,12)<=200:return [DutySync(p.timestamp,p.target,True)]
+                    if code==11374 and category==2 and len(p.body)>=20 and 1<=num32(p.body,12)<=200 and 1<=num32(p.body,16)<=2000:return [DutySync(p.timestamp,p.target,True)]
+                    return []
                 if len(p.body)<20:return []
-                event,code,category,item,qty=struct.unpack_from("<5I",p.body)
+                item,qty=struct.unpack_from("<2I",p.body,12)
                 if not 1<=item<1500000:return []
                 if code in (1049,1050):
                     # Both forms of the singular have been observed: one

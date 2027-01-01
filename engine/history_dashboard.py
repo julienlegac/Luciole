@@ -49,7 +49,12 @@ _PERF={
     "reason2":("Combat en cours, trop court ou niveaux/jobs mixtes.","Ongoing/short fight or mixed levels/jobs."),
     "scope":("Instance entière, pas un boss isolé.","Whole duty, not an individual boss."),
     "level":("Niveau observé : {level}","Observed level: {level}"),"unknown":("Niveau non enregistré","Level not recorded"),
-    "sync":("Synchronisation et équipement non vérifiés.","Sync and gear not verified."),
+    "sync":("Équipement et niveau réel de synchro non vérifiés.","Gear and actual sync level not verified."),
+    "sync_manual":("Mode déclaré manuellement (pas détecté)","Mode set manually (not detected)"),
+    "sync_auto":("Auto : mode indéterminé","Auto: mode undetermined"),
+    "sync_auto_confirmed":("Auto : synchro confirmée par le jeu","Auto: sync confirmed by game"),
+    "sync_unknown":("Auto","Auto"),"sync_synced":("Synchronisé","Synced"),"sync_unsynced":("Désynchronisé","Unsynced"),
+    "sync_error":("Impossible d’enregistrer le mode.","Could not save mode."),
     "clear":("Victoire observée","Observed victory"),"closed":("Session close, victoire non observée","Closed session, no observed victory"),
     "legacy":("Anciennes sessions : résultat inconnu","Older sessions: outcome unknown"),
     "few":("Un seul combat dans ce contexte.","Only one fight in this context."),
@@ -358,9 +363,16 @@ class HistoryDashboard:
             self.dash_text(l,y,text,10 if small else 13,color or self.MUTED,width=width);y+=16 if small else 21
         if key is None:
             note(t("unavailable"),self.TEXT);note(t("reason"));note(t("reason2"));return
-        duty,own,name,job,level,state=key
+        duty,own,name,job,level,state,mode=key
         note(job+"  •  "+t("level",level=level) if level else job+"  •  "+t("unknown"),self.TEXT)
         note(t("scope"));note(t(state));note(t("sync"));note(t("no_score"))
+        manual=battle.get("sync_mode") in ("synced","unsynced")
+        note(t("sync_manual" if manual else "sync_auto_confirmed" if mode=="synced" else "sync_auto"),self.TEXT)
+        gap=4;cell=(width-gap*2)/3;button_h=24 if small else 32
+        for i,ident in enumerate(("unknown","synced","unsynced")):
+            x=l+i*(cell+gap);self.history_dash_button("performance_sync",ident,x,y,x+cell,y+button_h,t("sync_"+ident),9 if small else 12,selected=ident==(mode if manual else "unknown"))
+        y+=button_h+8
+        if getattr(self,"performance_notice",False):note(t("sync_error"),self.DANGER)
         note(t("recorded",n=len(rows)),self.GOLD)
         if len(rows)<2:note(t("few"))
         metrics=[("dps","DPS"),("hps","HPS"),("deaths","K.O.")]

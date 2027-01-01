@@ -4,6 +4,15 @@ from __future__ import annotations
 import math
 
 MAX_RECORDS = 20
+SYNC_MODES = frozenset(("unknown", "synced", "unsynced"))
+
+def sync_mode(battle):
+    """Explicit game confirmation or deliberate override, never inferred from level or DPS."""
+    value=battle.get("sync_mode")
+    if value in ("synced","unsynced"):return value
+    # An automatic positive is supported only by an explicit game message.
+    meta=battle.get("comparison")
+    return "synced" if isinstance(meta,dict) and meta.get("auto_sync")=="synced" else "unknown"
 TANKS = frozenset(('GLA','MRD','PLD','WAR','DRK','GNB'))
 HEALERS = frozenset(('CNJ','WHM','SCH','AST','SGE'))
 COMBAT = TANKS | HEALERS | frozenset(('PGL','LNC','ARC','THM','ACN','MNK','DRG','BRD','BLM','SMN','ROG','NIN','MCH','SAM','RDM','BLU','DNC','RPR','VPR','PCT'))
@@ -53,7 +62,7 @@ def context(battle, duties):
         rotation=personal.get('rotation') or {}
         level=positive_int(rotation.get('reported_level'));state='legacy'
     if level is not None and level>100:return None
-    return (duty,own,name,job,level,state)
+    return (duty,own,name,job,level,state,sync_mode(battle))
 
 
 def record(battle):
