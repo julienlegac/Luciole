@@ -3,6 +3,7 @@
 from __future__ import annotations
 from datetime import datetime
 from engine.timeline import timeline_rows, time_label
+from engine.performance import TANKS, HEALERS, delta
 
 CARD="#20242a"
 HEAD="#30343a"
@@ -42,6 +43,24 @@ _LABELS.update({
     "from_start":("Depuis le premier effet observé","From first observed effect","Seit erstem beobachteten Effekt","最初の観測効果から"),
 })
 _LANGS=("fr","en","de","ja")
+_PERF={
+    "title":("Évolution","Performance trend"),"unavailable":("Comparaison indisponible","Comparison unavailable"),
+    "reason":("Instance, personnage ou job non confirmé.","Instance, character or job not confirmed."),
+    "reason2":("Combat en cours, trop court ou niveaux/jobs mixtes.","Ongoing/short fight or mixed levels/jobs."),
+    "scope":("Instance entière, pas un boss isolé.","Whole duty, not an individual boss."),
+    "level":("Niveau observé : {level}","Observed level: {level}"),"unknown":("Niveau non enregistré","Level not recorded"),
+    "sync":("Synchronisation et équipement non vérifiés.","Sync and gear not verified."),
+    "clear":("Victoire observée","Observed victory"),"closed":("Session close, victoire non observée","Closed session, no observed victory"),
+    "legacy":("Anciennes sessions : résultat inconnu","Older sessions: outcome unknown"),
+    "few":("Un seul combat dans ce contexte.","Only one fight in this context."),
+    "recorded":("{n} combats (20 max) jusqu'à celui choisi","{n} fights (20 max) through selected fight"),
+    "delta":("Écart au précédent combat enregistré","Change vs previous recorded fight"),
+    "no_score":("Contexte de groupe variable : pas un score.","Group context varies: not a score."),
+    "selected":("Combat sélectionné","Selected fight"),
+    "chart":("Courbe des valeurs observées","Observed values"),
+    "none":("Valeur non enregistrée","Value not recorded"),
+}
+
 
 
 def history_date(timestamp,lang):
@@ -105,7 +124,8 @@ class HistoryDashboard:
             self.history_id=None;self.history_offset=0
             self.draw_history_list_dashboard(store,compact)
             return
-        if getattr(self,"history_timeline",False):self.draw_history_timeline(data,store.get_timeline(self.history_id),compact)
+        if getattr(self,"history_performance",False):self.draw_history_performance(data,store.performance(data),compact)
+        elif getattr(self,"history_timeline",False):self.draw_history_timeline(data,store.get_timeline(self.history_id),compact)
         else:self.draw_history_detail_dashboard(data,compact)
 
     def draw_history_list_dashboard(self,store,compact):
@@ -189,8 +209,13 @@ class HistoryDashboard:
         note=zone if small else self.t("history_note")+" · "+self.t("history_count",n=len(rows))
         note_y=title_y+22 if small else title_y+39
         timeline_w=99 if small else 145
-        self.dash_text(l,note_y,note,10 if small else 13,self.MUTED,width=max(16,width-timeline_w-8))
+        perf_w=95 if small else 150
         timeline_h=20 if small else 28
+        if small or width<520:
+            self.dash_text(l,note_y,note,10,self.MUTED,width=width)
+            note_y+=24
+        else:self.dash_text(l,note_y,note,13,self.MUTED,width=max(16,width-timeline_w-perf_w-15))
+        self.history_dash_button("performance",None,r-timeline_w-perf_w-5,note_y-timeline_h/2,r-timeline_w-5,note_y+timeline_h/2,self.perf_label("title"),10 if small else 13)
         self.history_dash_button("timeline",None,r-timeline_w,note_y-timeline_h/2,r,note_y+timeline_h/2,self.history_dash_label("timeline"),10 if small else 13)
         pages,name_w,cw=history_columns(width,small)
         self.history_col=max(0,min(self.history_col,len(pages)-1))
@@ -314,3 +339,80 @@ class HistoryDashboard:
             self.dash_text(x,yy+(10 if small else 15),label,11 if small else 15,self.TEXT,True,width=max(12,r-x-8))
             self.dash_text(x,yy+(24 if small else 32),sub,9 if small else 12,self.MUTED,width=max(12,r-x-8))
         self.draw_scrollbar("history_offset",w-6,y,bottom,len(rows),cap)
+
+    def perf_label(self,key,**kwargs):
+        return _PERF[key][0 if self.language=="fr" else 1].format(**kwargs)
+
+    def draw_history_performance(self,battle,result,compact):
+        w=self.W;h=self.H-self.footer_extra();small=compact or w<390
+        l=8 if small else 12;r=w-l-4;width=r-l
+        top=40 if small else 50;bh=24 if small else 34;bw=58 if small else 80
+        t=self.perf_label
+        self.history_dash_button("back",None,r-bw,top,r,top+bh,self.t("back"),11)
+        self.dash_text(l,top+bh/2,t("title"),17 if small else 28,self.TEXT,True,width=width-bw-10)
+        y=top+bh+13;key,rows=result
+        self.dash_text(l,y,self.zone_label(battle.get("zone_id"),battle.get("zone","")),12 if small else 18,self.GOLD,True,width=width)
+        y+=20 if small else 28
+        def note(text,color=None):
+            nonlocal y
+            self.dash_text(l,y,text,10 if small else 13,color or self.MUTED,width=width);y+=16 if small else 21
+        if key is None:
+            note(t("unavailable"),self.TEXT);note(t("reason"));note(t("reason2"));return
+        duty,own,name,job,level,state=key
+        note(job+"  •  "+t("level",level=level) if level else job+"  •  "+t("unknown"),self.TEXT)
+        note(t("scope"));note(t(state));note(t("sync"));note(t("no_score"))
+        note(t("recorded",n=len(rows)),self.GOLD)
+        if len(rows)<2:note(t("few"))
+        metrics=[("dps","DPS"),("hps","HPS"),("deaths","K.O.")]
+        if job in HEALERS:metrics.append(("ehps","eHPS"))
+        elif job in TANKS:metrics.append(("dtps","DTPS"))
+        current=getattr(self,"performance_metric","dps")
+        if current not in dict(metrics):current="dps"
+        gap=4;cell=(width-gap*(len(metrics)-1))/len(metrics);button_h=24 if small else 32
+        for i,(ident,label) in enumerate(metrics):
+            x=l+i*(cell+gap);self.history_dash_button("performance_metric",ident,x,y,x+cell,y+button_h,label,10 if small else 12,selected=ident==current)
+        y+=button_h+8
+        values=[a[current] for a in rows if a[current] is not None]
+        if len(values)>=2:
+            chart_h=93 if small else 135;baseline=y+chart_h-19;left=l+10;right=r-10
+            self.surface(l,y,r,y+chart_h,CARD,radius=6)
+            upper=max(max(values),1)
+            xstep=(right-left)/max(1,len(rows)-1);py=None;px=None
+            for i,a in enumerate(rows):
+                value=a[current];x=left+i*xstep
+                if value is None:py=px=None;continue
+                yy=baseline-(chart_h-33)*value/upper
+                if px is not None:self.canvas.create_line(px,py,x,yy,fill=self.GOLD,width=2)
+                color=self.SUCCESS if a["id"]==battle.get("id") else self.GOLD
+                self.canvas.create_oval(x-3,yy-3,x+3,yy+3,fill=color,outline="")
+                px,py=x,yy
+            self.dash_text(l+6,y+8,f"{upper:,.0f}",9,self.MUTED,width=width-12)
+            self.dash_text(l+6,y+chart_h-8,datetime.fromtimestamp(rows[0]["started"]).strftime("%d/%m"),9,self.MUTED)
+            self.dash_text(r-6,y+chart_h-8,datetime.fromtimestamp(rows[-1]["started"]).strftime("%d/%m"),9,self.MUTED,False,"e")
+            y+=chart_h+12
+        elif len(rows)>=2:note(t("none"))
+        note(t("delta"))
+        rh=55 if small else 68;step=rh+4;bottom=h-29
+        cap=max(1,int((bottom-y+4)//step));records=list(reversed(rows))
+        self.history_offset=max(0,min(self.history_offset,max(0,len(records)-cap)))
+        def fmt(value,change=False):
+            if value is None:return "—"
+            return f"{value:+,.0f}" if change else f"{value:,.0f}"
+        for i,a in enumerate(records[self.history_offset:self.history_offset+cap],start=self.history_offset):
+            yy=y+(i-self.history_offset)*step
+            if yy+rh>bottom:break
+            previous=records[i+1] if i+1<len(records) else {}
+            selected=a["id"]==battle.get("id")
+            self.surface(l,yy,r,yy+rh,self.OWN_BG if selected else CARD,radius=5,outline=self.GOLD if selected else "")
+            date=datetime.fromtimestamp(a["started"]).strftime("%d/%m/%Y %H:%M")
+            self.dash_text(l+7,yy+10,date,10 if small else 13,self.TEXT,True,width=width-65)
+            self.dash_text(r-7,yy+10,duration_text(a["duration"]),10 if small else 13,self.MUTED,False,"e")
+            def label(k,title):
+                v=a.get(k);d=delta(v,previous.get(k))
+                return title+" "+fmt(v)+(f" ({fmt(d,True)})" if d is not None else "")
+            # Two columns at every width, the role-specific metric shares the K.O. row.
+            col=width/2-9
+            for j,(k,title) in enumerate(metrics):
+                self.dash_text(l+7+(j%2)*width/2,yy+27+(j//2)*(16 if small else 20),label(k,title),10 if small else 13,self.GOLD if k==current else self.TEXT,width=col)
+            self.history_boxes.append(("battle",a["id"],l,yy,r,yy+rh))
+        self.draw_scrollbar("history_offset",w-6,y,bottom,len(records),cap)
