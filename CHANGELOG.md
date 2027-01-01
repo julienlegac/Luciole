@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.3
+
+- Improve overlay stability: keep periodic refresh running after recoverable errors and add a bounded, local diagnostic log. The reported unexpected closures are not yet attributed to a confirmed cause. / Amélioration de la stabilité : reprise de l'actualisation après une erreur récupérable et journal de diagnostic local, de taille limitée. La cause des fermetures signalées n'est pas encore confirmée.
+- Remove the End shortcut for closing Luciole; use Alt+F4 or the close button. / Suppression du raccourci Fin pour quitter Luciole ; utiliser Alt+F4 ou la croix.
+- Return focus to the game with ZQSD / WASD or the left stick of an XInput controller while Luciole is focused, enabled by default and independently configurable. No forwarded input. / Retour au jeu par ZQSD / WASD ou stick gauche XInput lorsque Luciole a le focus, activé par défaut et configurable séparément. Aucune transmission de saisie.
+- Show the original waiting character until the local job and zone are confirmed. / Afficher le personnage d'attente jusqu'à la confirmation du job et de la zone.
+
 ## 2.0.2
 
 - Added an Easter egg. / Ajout d'un easter egg.
