@@ -116,6 +116,32 @@ _lang("macro_manual","Lancer les blocs dans l'ordre, manuellement.","Run blocks 
 _lang("macro_unavailable","Noms d'actions du jeu indisponibles.","Game action names unavailable.","Spielaktionsnamen nicht verfügbar.","アクション名が利用できません。")
 _lang("macro_back","Rotation","Rotation","Rotation","手順")
 
+_lang("gear", "Équipements conseillés", "Equipment suggestions", "Ausrüstungsvorschläge", "おすすめ装備")
+_lang("gear_intro", "Objets fabricables/échangeables pour ton niveau.", "Craftable/tradeable gear for your level.", "Herstellbare/handelbare Ausrüstung für deine Stufe.", "レベルに合う製作・取引可能装備。")
+_lang("gear_warning", "Équipement porté inconnu : pas de gain garanti.", "Worn gear unknown: no guaranteed upgrade.", "Angelegte Ausrüstung unbekannt: kein garantierter Gewinn.", "装備中の品は不明。向上の保証なし。")
+_lang("gear_scope", "Hors assignats/quête/marchand non vérifiés.", "Unverified scrip/quest/vendor gear excluded.", "Ungeprüfte Schein-/Quest-/Händlerausrüstung fehlt.", "未確認の取引・クエスト・販売装備は除外。")
+_lang("gear_stats", "{kind} : Hab. {c} · Ctrl {q} · PS {cp}", "{kind}: Craft {c} · Control {q} · CP {cp}", "{kind}: Kunstf. {c} · Kontr. {q} · HP {cp}", "{kind}: 作業 {c} · 加工 {q} · CP {cp}")
+_lang("gear_level", "Niv. {level} · iLvl {ilvl}", "Lv. {level} · iLvl {ilvl}", "Stufe {level} · iLvl {ilvl}", "Lv. {level} · IL {ilvl}")
+_lang("gear_craft", "Fabrication : {job} niv. {level}", "Crafted by: {job} Lv. {level}", "Herstellung: {job} Stufe {level}", "製作：{job} Lv. {level}")
+_lang("gear_market", "Hôtel des ventes (si disponible)", "Market board (if available)", "Marktbrett (falls verfügbar)", "マーケット（出品時）")
+_lang("gear_no_data", "Catalogue équipement absent : relance Setup.", "Gear catalogue missing: run Setup.", "Ausrüstungskatalog fehlt: Setup starten.", "装備データなし：Setup を実行。")
+_lang("gear_no_match", "Aucune suggestion vérifiée pour ces critères.", "No verified candidates for these criteria.", "Keine geprüften Vorschläge für diese Kriterien.", "条件に合う確認済み候補なし。")
+_lang("gear_lodestone", "Lodestone", "Lodestone", "Lodestone", "Lodestone")
+_lang("gear_recipe", "Recette", "Recipe", "Rezept", "レシピ")
+_lang("gear_shared", "Tous artisans", "All crafters", "Alle Handwerker", "全クラフター")
+_lang("gear_job_specific", "Métier sélectionné", "Selected crafter", "Gewählter Handwerker", "選択クラス")
+_lang("gear_main", "Outil principal", "Main hand", "Hauptwerkzeug", "主道具")
+_lang("gear_off", "Outil secondaire", "Off hand", "Nebenwerkzeug", "副道具")
+_lang("gear_head", "Tête", "Head", "Kopf", "頭")
+_lang("gear_body", "Torse", "Body", "Körper", "胴")
+_lang("gear_hands", "Mains", "Hands", "Hände", "手")
+_lang("gear_legs", "Jambes", "Legs", "Beine", "脚")
+_lang("gear_feet", "Pieds", "Feet", "Füße", "足")
+_lang("gear_ears", "Oreilles", "Earrings", "Ohrringe", "耳")
+_lang("gear_neck", "Cou", "Necklace", "Halskette", "首")
+_lang("gear_wrists", "Poignets", "Bracelet", "Armreif", "腕")
+_lang("gear_ring", "Anneau", "Ring", "Ring", "指")
+
 class FarmToolsUI:
     def init_farm_tools(self):
         self.farm_tool=None
@@ -139,6 +165,7 @@ class FarmToolsUI:
         self.craft_coach_queue=queue.Queue()
         self.craft_coach_view="input"
         self.craft_validation_active=False
+        self.craft_gear_choices=();self.craft_gear_loaded=False
         self.craft_macro_language=None;self.craft_macro_block=0
         self.craft_coach_manip=False;self.craft_live_applied=None;self.craft_live_source="manual";self.craft_initial_fields=None
     def tool_t(self,key,**values):return self.t("tool_"+key,**values)
@@ -233,7 +260,7 @@ class FarmToolsUI:
                 self.tool_set("plan_qty",r.quantity)
             self.plan_quality=self.recipe_quality if r.hq else "NQ"
         elif kind=="craftcoach":
-            self.craft_coach_view="input";self.craft_coach_result=None;self.craft_coach_token=None;self.craft_validation_active=False
+            self.craft_coach_view="input";self.craft_coach_result=None;self.craft_coach_token=None;self.craft_validation_active=False;self.craft_gear_choices=()
             profile=self.craft_profiles.get(str(r.job),{})
             level=getattr(self.reader.avatar,"level",None) if self.reader.avatar.job==r.job else None
             self.tool_set("craft_level",level or profile.get("level",""))
@@ -312,6 +339,24 @@ class FarmToolsUI:
         elif action=="tool_craft_edit":self.craft_coach_view="input";self.farm_scroll=0;self.craft_validation_active=False
         elif action=="tool_craft_copy":
             if value:self.root.clipboard_clear();self.root.clipboard_append(value);self.tool_notice=self.tool_t("coach_copy_ok")
+        elif action=="tool_gear_open":
+            from engine.craft_gear import catalogue,recommend
+            from engine.craft_coach import recipe_stats
+            r=self.current_tool_recipe();stats=recipe_stats(r.id) if r else None
+            request=self.craft_gear_request(r,stats) if stats else None
+            if request:
+                self.craft_gear_loaded=catalogue() is not None
+                self.craft_gear_choices=recommend(*request)
+                self.craft_coach_view="gear";self.farm_scroll=0
+        elif action=="tool_gear_back":
+            self.craft_coach_view="input";self.farm_scroll=0
+        elif action in ("tool_gear_item","tool_gear_recipe"):
+            from engine.craft_gear import lodestone_url,REGIONS
+            import webbrowser
+            item=next((x for x in self.craft_gear_choices if x.item==value),None)
+            if item and (action!="tool_gear_recipe" or item.recipes):
+                lang=self.language if self.language in REGIONS else "en"
+                webbrowser.open(lodestone_url(self.recipe_catalog.name(item.item,lang),lang,action=="tool_gear_recipe"))
         elif action=="tool_macro_open":
             from engine.craft_macro import build_macro,macro_language
             language=macro_language(self.language)
@@ -357,6 +402,16 @@ class FarmToolsUI:
             self.farm_scroll=0
         except (ValueError,TypeError,ImportError,RuntimeError) as e:
             self.tool_notice=self.tool_t("invalid") if isinstance(e,(ValueError,TypeError)) else self.tool_t("unavailable")
+    def craft_gear_request(self,r,stats):
+        if r is None or stats is None:return None
+        try:
+            level=self.tool_integer("craft_level","",1,100)
+            craftsmanship=self.tool_integer("craft_craftsmanship","",0,10000)
+            control=self.tool_integer("craft_control","",0,10000)
+        except (ValueError,TypeError):return None
+        missing_craftsmanship=max(0,stats.required_craftsmanship-craftsmanship)
+        missing_control=max(0,stats.required_control-control)
+        return (r.job,level,missing_craftsmanship,missing_control) if missing_craftsmanship or missing_control else None
     def craft_validation(self,r,stats):
         fields=(("craft_level","level_input","",max(1,r.level),100),
                 ("craft_craftsmanship","craftsmanship","",max(1,stats.required_craftsmanship),10000),

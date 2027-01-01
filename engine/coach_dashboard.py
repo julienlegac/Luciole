@@ -23,7 +23,7 @@ class CoachDashboard:
         row=24 if small else 34; pad=4 if small else 12
         # Header shares the neutral Return affordance and click routing.
         title_y=48 if small else 76; bw=78 if small else 108
-        self.dash_button(r-bw,title_y-row/2,r,title_y+row/2,t('macro_back') if self.craft_coach_view=='macro' else self.t('back'),'tool_macro_back' if self.craft_coach_view=='macro' else 'tool_back',size=11 if small else 12)
+        self.dash_button(r-bw,title_y-row/2,r,title_y+row/2,t('macro_back') if self.craft_coach_view=='macro' else self.t('back'),'tool_macro_back' if self.craft_coach_view=='macro' else 'tool_gear_back' if self.craft_coach_view=='gear' else 'tool_back',size=11 if small else 12)
         self.dash_text(l,title_y,self.t('tool_craftcoach'),13 if small else 27,TEXT,True,width=span-bw-9)
         rec=self.current_tool_recipe()
         if rec is None:return
@@ -40,6 +40,9 @@ class CoachDashboard:
         result=self.craft_coach_result
         if self.craft_coach_view=='macro':
             self._draw_macro_dashboard(l,r,y+icon/2,row,small,bottom)
+            return
+        if self.craft_coach_view=='gear':
+            self._draw_gear_dashboard(l,r,y+icon/2,row,small,bottom)
             return
         editing=self.craft_coach_view=='input'
         final=result.steps[-1] if result and result.steps else None
@@ -94,6 +97,9 @@ class CoachDashboard:
                 for error in errors:
                     self.dash_text(l,y+4,error,10 if small else 12,'#ee8991',True,width=span)
                     y+=13 if small else 18
+                if self.craft_gear_request(rec,stats):
+                    self.dash_button(l,y+6,r,y+6+row,t('gear'),'tool_gear_open',active=True,size=11 if small else 13)
+                    y+=row+pad+6
             elif self.tool_notice:
                 self.dash_text(l,y+4,self.tool_notice,9 if small else 12,GOLD,width=span)
                 y+=13 if small else 18
@@ -139,6 +145,47 @@ class CoachDashboard:
                 self.dash_text(l+9,yy+33,f"{t('coach_durability')} {prev}→{s.durability} · {t('cp')} {s.cp}",9,color,width=span-22)
             else:self.dash_text(l+9,yy+33,data,12,color,width=span-22)
         if cap:self.draw_scrollbar('farm_scroll',r-3,y,bottom,len(result.steps),cap)
+
+    def _draw_gear_dashboard(self,l,r,recipe_bottom,row,small,bottom):
+        from engine.craft_gear import book_name
+        t=self.tool_t;span=r-l;g=4 if small else 8
+        y=recipe_bottom+(10 if small else 16)
+        self.dash_text(l,y,t('gear'),12 if small else 20,GOLD,True,width=span);y+=17 if small else 25
+        for label in ('gear_intro','gear_warning','gear_scope'):
+            self.dash_text(l,y,t(label),9 if small else 12,MUTED,width=span);y+=14 if small else 19
+        choices=getattr(self,'craft_gear_choices',())
+        if not choices:
+            self.dash_text(l,y+8,t('gear_no_match' if getattr(self,'craft_gear_loaded',False) else 'gear_no_data'),10 if small else 13,GOLD,width=span)
+            return
+        height=154 if small else 166
+        cap=max(1,int((bottom-y)//height))
+        self.farm_scroll=min(max(0,self.farm_scroll),max(0,len(choices)-cap))
+        for idx,item in enumerate(choices[self.farm_scroll:self.farm_scroll+cap]):
+            yy=y+idx*height;right=r-7;left=l+8;content=right-left-6
+            self.surface(l,yy,right,yy+height-4,CARD,outline=LINE,radius=6)
+            self.image_icon('item',item.item,left+10,yy+13,20 if small else 24)
+            name=self.recipe_catalog.name(item.item,self.language)
+            self.dash_text(left+23,yy+12,name,10 if small else 14,GOLD,True,width=content-23)
+            self.dash_text(left,yy+27,t('gear_'+item.slot)+' · '+t('gear_shared' if len(item.jobs)==8 else 'gear_job_specific'),9 if small else 11,MUTED,width=content)
+            self.dash_text(left,yy+40,t('gear_level',level=item.level,ilvl=item.item_level),9 if small else 11,MUTED,width=content)
+            sy=yy+53
+            self.dash_text(left,sy,t('gear_stats',kind='NQ',c=item.base[0],q=item.base[1],cp=item.base[2]),9 if small else 11,TEXT,width=content);sy+=13
+            if item.hq:
+                self.dash_text(left,sy,t('gear_stats',kind='HQ',c=item.hq[0],q=item.hq[1],cp=item.hq[2]),9 if small else 11,GOLD,width=content);sy+=13
+            if item.recipes:
+                ident,job,level,book=item.recipes[0]
+                craft=t('gear_craft',job=self.t('recipe_job_'+str(job)),level=level)
+                label=book_name(book,self.language)
+                self.dash_text(left,sy,craft,9 if small else 11,MUTED,width=content);sy+=13
+                if label:self.dash_text(left,sy,label,9 if small else 11,MUTED,width=content);sy+=13
+            if item.market:
+                self.dash_text(left,sy,t('gear_market'),9 if small else 11,MUTED,width=content);sy+=13
+            by=yy+height-26 if small else yy+height-29
+            # Compact cards need the two distinct links beneath the acquisition labels.
+            bw=(right-left-g-5)/2
+            self.dash_button(left,by,left+bw,by+(20 if small else 24),t('gear_lodestone'),'tool_gear_item',item.item,size=9 if small else 11)
+            if item.recipes:self.dash_button(left+bw+g,by,right-5,by+(20 if small else 24),t('gear_recipe'),'tool_gear_recipe',item.item,size=9 if small else 11)
+        self.draw_scrollbar('farm_scroll',r-3,y,bottom,len(choices),cap)
 
     def _draw_macro_dashboard(self,l,r,recipe_bottom,row,small,bottom):
         t=self.tool_t;span=r-l;g=4 if small else 8

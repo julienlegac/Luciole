@@ -44,6 +44,7 @@ class BreadcrumbUI:
         if self.farm_tool=="craftcoach" and self.craft_coach_view in ("result","macro"):
             trail.append((t("crumb_rotation"),"farm_rotation" if self.craft_coach_view=="macro" else None))
             if self.craft_coach_view=="macro":trail.append((t("tool_macro"),None))
+        if self.farm_tool=="craftcoach" and self.craft_coach_view=="gear":trail.append((t("tool_gear"),None))
         if self.farm_compare:
             trail.append((item_name,None))
         return trail

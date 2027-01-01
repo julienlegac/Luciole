@@ -10,7 +10,7 @@ if /i "%~1"=="--update" goto :update
 if /i "%~1"=="--update-launcher" goto :update_launcher
 if not exist "%~dp0collector\bin\Deucalion.exe" goto :setup_missing
 if not exist "%~dp0collector\bin\deucalion-1.5.1.dll" goto :setup_missing
-for %%F in (item_jobs actions collectable_ids monsters zones duties recipes gatherables game_names_en game_names_fr game_names_de game_names_ja coach_actions craft_recipes leveling) do if not exist "%~dp0engine\%%F.json.gz" goto :setup_missing
+for %%F in (item_jobs actions collectable_ids monsters zones duties recipes gatherables game_names_en game_names_fr game_names_de game_names_ja coach_actions craft_recipes leveling craft_gear) do if not exist "%~dp0engine\%%F.json.gz" goto :setup_missing
 call :runtime_check
 if errorlevel 1 goto :runtime_missing
 if /i "%~1"=="--check" (

@@ -208,6 +208,11 @@ def build(ref: str, output: Path):
     collectable=sorted({number(r["#"]) for r in english_items if number(r.get("#"))>0 and (yes(r.get("IsCollectable")) or yes(r.get("AlwaysCollectable")))})
     emit(output,"collectable_ids",collectable)
     build_recipes(ref,output,recipe_rows,english_items)
+    if __package__:
+        from .build_craft_gear import build as build_craft_gear
+    else:
+        from build_craft_gear import build as build_craft_gear
+    build_craft_gear(ref,output,english_items,recipe_rows=recipe_rows)
     build_gatherables(ref,output,english_items)
 
 def main():
