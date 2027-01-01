@@ -4,6 +4,7 @@ import re
 
 BREADCRUMB_I18N={
     "crumb_comparison":("Comparaison","Comparison","Vergleich","比較"),
+    "crumb_raid_report":("Rapport","Report","Bericht","レポート"),
     "crumb_recipe":("Fiche","Details","Details","詳細"),
     "crumb_rotation":("Rotation","Rotation","Rotation","回し"),
     "crumb_battle":("Combat","Battle","Kampf","戦闘"),
@@ -68,7 +69,8 @@ class BreadcrumbUI:
                     trail.append((t("coach_stats_button"),None))
             else:
                 trail.append((title,"history_battle"))
-                if self.history_actor is not None:
+                if getattr(self,"raid_report_open",False):trail.append((t("crumb_raid_report"),None))
+                elif self.history_actor is not None:
                     v=next((x for x in (data or {}).get("actors",[]) if x["id"]==self.history_actor),None)
                     trail.append((self.actor_label(v["name"],v.get("npc_id")) if v else t("crumb_player"),None))
         return trail
@@ -106,7 +108,7 @@ class BreadcrumbUI:
             elif action=="farm_recipe":
                 self.farm_tool=None
         elif action in ("history_root","history_coach","history_battle","history_report"):
-            self.history_offset=0;self.coach_choose=False
+            self.history_offset=0;self.coach_choose=False;self.raid_report_open=False
             if action=="history_report":
                 self.coach_report=True
             elif action=="history_battle":

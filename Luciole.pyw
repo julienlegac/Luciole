@@ -15,6 +15,7 @@ from engine.planner_dashboard import PlannerDashboard, PLANNER_I18N
 from engine.coach_dashboard import CoachDashboard
 from engine.history_dashboard import HistoryDashboard
 from engine.performance import context as performance_context, compare as compare_performance, SYNC_MODES
+from engine.raid_report import build_report as build_raid_report, render_html as render_raid_report, label as raid_report_label
 from engine.timeline import TimelineCapture, MAX_BATTLES as TIMELINE_MAX_BATTLES, VERSION as TIMELINE_VERSION
 from engine.breadcrumbs import BreadcrumbUI, BREADCRUMB_I18N
 from engine.professions_dashboard import ProfessionsDashboard, DASH_I18N, dashboard_variant, draw_close_glyph
@@ -2005,7 +2006,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         self.icons=IconCache(enabled=not preview and not smoke);self.icon_images=collections.OrderedDict()
         self.display=dict(DISPLAY_DEFAULTS);self.detail_key=None;self.detail_session=None;self.detail_scroll=0;self.row_boxes=[];self.detail_back=None
         self.seen_victory=getattr(reader,"latest_victory",None)
-        self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_timeline=False;self.history_performance=False;self.timeline_filter="all";self.history_col=0
+        self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.raid_report_anonymized=True;self.raid_report_notice="";self.raid_report_dialog=False;self.timeline_filter="all";self.history_col=0
         self.history_sort="dps";self.history_desc=True;self.history_boxes=[];self.coach_open=False;self.coach_return=False;self.coach_job=None;self.coach_choose=False;self.coach_identity=None
         self.release=ReleaseCheck()
         self.luciole_release=ReleaseCheck(LUCIOLE_INSTALLED,LUCIOLE_RELEASE_API)
@@ -2202,7 +2203,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         elif action=="maximize":self.toggle_maximize()
         elif action=="close":self.quit_app()
         elif action=="history":
-            self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_performance=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
+            self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
         elif action=="settings":
             self.history_open=False;self.toggle_settings()
     def draw_window_buttons(self,w,waiting=False):
@@ -2524,7 +2525,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
 
     def ensure_overlay_keyboard_focus(self,_event=None):
         # Never activate the overlay or take focus from an editor/dialog.
-        if any(getattr(self,name,False) for name in ("preview","closing","minimized","recipe_editing","tool_editing","capture")):return
+        if any(getattr(self,name,False) for name in ("preview","closing","minimized","recipe_editing","tool_editing","capture","raid_report_dialog")):return
         if not hasattr(self,"u") or self.u.GetForegroundWindow()!=self.hwnd:return
         try:
             if self.root.grab_current() is None and self.root.focus_get() in (None,self.root):self.canvas.focus_set()
@@ -2532,7 +2533,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
     def moogle_key_release(self,e):
         self.moogle_mode.release(getattr(e,"keycode",None))
     def moogle_key(self,e):
-        if self.recipe_editing or getattr(self,"tool_editing",False) or self.capture or e.state & (4|8|0x20000):
+        if self.recipe_editing or getattr(self,"tool_editing",False) or getattr(self,"raid_report_dialog",False) or self.capture or e.state & (4|8|0x20000):
             self.moogle_mode.reset_keys();return
         if e.widget not in (self.root,self.canvas):
             self.moogle_mode.reset_keys();return
@@ -2546,7 +2547,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             # The final A belongs to the local Konami code, not movement.
             return "break"
     def return_allowed(self,widget):
-        return (not getattr(self,"closing",False) and not getattr(self,"minimized",False)
+        return (not getattr(self,"closing",False) and not getattr(self,"minimized",False) and not getattr(self,"raid_report_dialog",False)
                 and focus_allowed(widget,self.root,self.canvas,
                     editing=self.recipe_editing or getattr(self,"tool_editing",False),
                     capture=bool(self.capture),
@@ -2684,7 +2685,10 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                     elif action=="coach_battle":
                         self.history_id,self.history_actor=value;self.coach_open=False;self.coach_return=True;self.coach_report=True;self.history_offset=0
                     elif action=="coach_stats":self.coach_report=False;self.history_offset=0
-                    elif action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0;self.coach_return=False;self.history_timeline=False;self.history_performance=False
+                    elif action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0;self.coach_return=False;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False
+                    elif action=="raid_report":self.raid_report_open=True;self.raid_report_anonymized=True;self.raid_report_notice="";self.history_offset=0
+                    elif action in ("raid_report_anon","raid_report_names"):self.raid_report_anonymized=action=="raid_report_anon";self.raid_report_notice="";self.history_offset=0
+                    elif action=="raid_report_export":self.export_raid_report()
                     elif action=="performance":self.history_performance=True;self.performance_metric="dps";self.history_offset=0;self.performance_notice=False
                     elif action=="performance_sync":self.performance_notice=not self.reader.history.set_sync_mode(self.history_id,value);self.history_offset=0
                     elif action=="performance_metric":self.performance_metric=value;self.history_offset=0
@@ -2692,7 +2696,8 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                     elif action=="timeline_filter":self.timeline_filter=value;self.history_offset=0
                     elif action=="actor":self.history_actor=value;self.history_offset=0
                     elif action=="back":
-                        if getattr(self,"history_performance",False):self.history_performance=False
+                        if getattr(self,"raid_report_open",False):self.raid_report_open=False;self.raid_report_notice=""
+                        elif getattr(self,"history_performance",False):self.history_performance=False
                         elif getattr(self,"history_timeline",False):self.history_timeline=False
                         elif self.coach_return:
                             self.coach_return=False;self.coach_open=True;self.history_id=None;self.history_actor=None
@@ -4070,7 +4075,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if self.minimized or not self.waiting_token:return
         menu=tk.Menu(self.root,tearoff=False,bg=self.CARD,fg=self.TEXT,activebackground="#35302a",activeforeground="#e8d8ba")
         def history():
-            self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_performance=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
+            self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
         menu.add_command(label=self.t("tab_combat"),command=self.moogle_command(lambda:self.select_tab("combat")))
         menu.add_command(label=self.t("tab_farm"),command=self.moogle_command(lambda:self.select_tab("farm")))
         menu.add_separator()
@@ -4111,7 +4116,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.main_tab_boxes.append((target,x1,39,x2,64))
     def page_context_key(self):
         return (self.mode,self.history_open,self.settings_open,self.detail_key,
-                self.history_id,self.history_actor,self.coach_open,self.coach_choose,getattr(self,"coach_report",None),getattr(self,"history_timeline",False),getattr(self,"timeline_filter",None),getattr(self,"history_performance",False),getattr(self,"performance_metric",None),getattr(self,"performance_notice",False),
+                self.history_id,self.history_actor,self.coach_open,self.coach_choose,getattr(self,"coach_report",None),getattr(self,"history_timeline",False),getattr(self,"timeline_filter",None),getattr(self,"history_performance",False),getattr(self,"performance_metric",None),getattr(self,"performance_notice",False),getattr(self,"raid_report_open",False),getattr(self,"raid_report_anonymized",True),
                 self.farm_compare,self.recipe_open,self.recipe_category,self.recipe_job,
                 self.recipe_id,getattr(self,"farm_recipe_purpose",None),getattr(self,"farm_from_leveling",False),getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
                 getattr(self,"lv_category",None),self.settings_tab if self.settings_open else None)
@@ -4131,7 +4136,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         farm_tools_view=self.mode==6 and not self.settings_open and not self.history_open
         plan_view=farm_tools_view and self.farm_tool=="planner"
         coach_view=farm_tools_view and self.farm_tool=="craftcoach"
-        virtual=max(actual,790) if self.history_open and getattr(self,"history_performance",False) else max(actual,900) if plan_view and compact_layout else max(actual,700) if coach_view and (compact_layout or self.craft_coach_view=="input") else max(actual,780) if self.settings_open and compact_layout else max(actual,1150) if market_view and compact_layout else max(actual,500)
+        virtual=max(actual,790) if self.history_open and (getattr(self,"history_performance",False) or getattr(self,"raid_report_open",False)) else max(actual,900) if plan_view and compact_layout else max(actual,700) if coach_view and (compact_layout or self.craft_coach_view=="input") else max(actual,780) if self.settings_open and compact_layout else max(actual,1150) if market_view and compact_layout else max(actual,500)
         self.H=virtual
         try:self._draw_layout()
         finally:self.H=actual
@@ -4329,6 +4334,26 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                 if not group:continue
                 self.rank_group(group,ranks,x,content_top,ww,avail,row_h,header_h,compact)
         self.draw_footer(compact)
+    def raid_report_model(self,data):
+        return build_raid_report(data,self.zone_label(data.get("zone_id"),data.get("zone","")),self.language,getattr(self,"raid_report_anonymized",True),mvp_ranking)
+    def export_raid_report(self):
+        # Only the explicit Export button opens the save dialog or writes a file.
+        if not getattr(self,"raid_report_open",False) or getattr(self,"raid_report_dialog",False):return
+        from tkinter import filedialog
+        data=self.reader.history.get(self.history_id)
+        if not data:return
+        report=self.raid_report_model(data)
+        try:
+            self.raid_report_dialog=True
+            path=filedialog.asksaveasfilename(parent=self.root,title=raid_report_label("export",self.language),initialfile="Luciole-raid-report.html",defaultextension=".html",filetypes=[("HTML","*.html")])
+            if not path:return
+            output=Path(path)
+            if output.suffix.lower() not in (".html",".htm"):raise ValueError("Invalid report file type")
+            output.write_text(render_raid_report(report),encoding="utf-8")
+            self.raid_report_notice="save_ok"
+        except (OSError,ValueError,TypeError,tk.TclError):self.raid_report_notice="save_error"
+        finally:self.raid_report_dialog=False
+
     def history_metric(self,v,k):
         val=v.get(k)
         if k=="overheal" and val is None and v.get("overheal_sample") is not None:
@@ -4726,7 +4751,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         action=getattr(self,"window_return",None)
         return bool(action and action.identity.matches(hwnd))
     def keys(self):
-        if self.recipe_editing or getattr(self,"tool_editing",False):
+        if self.recipe_editing or getattr(self,"tool_editing",False) or getattr(self,"raid_report_dialog",False):
             self.hotkeys={a:True for a in self.bindings};return True
         fg=self.u.GetForegroundWindow()
         ingame=(self.edit and fg==self.hwnd) or self.is_game_window(fg)

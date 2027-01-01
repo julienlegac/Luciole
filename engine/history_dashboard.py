@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from engine.timeline import timeline_rows, time_label
 from engine.performance import TANKS, HEALERS, delta
+from engine.raid_report import label as report_label, number as report_number
 
 CARD="#20242a"
 HEAD="#30343a"
@@ -129,7 +130,8 @@ class HistoryDashboard:
             self.history_id=None;self.history_offset=0
             self.draw_history_list_dashboard(store,compact)
             return
-        if getattr(self,"history_performance",False):self.draw_history_performance(data,store.performance(data),compact)
+        if getattr(self,"raid_report_open",False):self.draw_raid_report(self.raid_report_model(data),compact)
+        elif getattr(self,"history_performance",False):self.draw_history_performance(data,store.performance(data),compact)
         elif getattr(self,"history_timeline",False):self.draw_history_timeline(data,store.get_timeline(self.history_id),compact)
         else:self.draw_history_detail_dashboard(data,compact)
 
@@ -213,15 +215,19 @@ class HistoryDashboard:
         rows=data.get("actors",[])
         note=zone if small else self.t("history_note")+" · "+self.t("history_count",n=len(rows))
         note_y=title_y+22 if small else title_y+39
-        timeline_w=99 if small else 145
-        perf_w=95 if small else 150
-        timeline_h=20 if small else 28
-        if small or width<520:
+        # Three equally visible detail actions at small widths; wide windows keep
+        # the context label alongside them when space permits.
+        action_w=84 if small else 132
+        action_h=22 if small else 28
+        if small or width<620:
             self.dash_text(l,note_y,note,10,self.MUTED,width=width)
-            note_y+=24
-        else:self.dash_text(l,note_y,note,13,self.MUTED,width=max(16,width-timeline_w-perf_w-15))
-        self.history_dash_button("performance",None,r-timeline_w-perf_w-5,note_y-timeline_h/2,r-timeline_w-5,note_y+timeline_h/2,self.perf_label("title"),10 if small else 13)
-        self.history_dash_button("timeline",None,r-timeline_w,note_y-timeline_h/2,r,note_y+timeline_h/2,self.history_dash_label("timeline"),10 if small else 13)
+            note_y+=24;action_w=(width-8)/3;button_l=l
+        else:
+            button_l=r-3*action_w-8
+            self.dash_text(l,note_y,note,13,self.MUTED,width=max(16,button_l-l-8))
+        for i,(action,label) in enumerate((("performance",self.perf_label("title")),("timeline",self.history_dash_label("timeline")),("raid_report",report_label("title",self.language)))):
+            x=button_l+i*(action_w+4)
+            self.history_dash_button(action,None,x,note_y-action_h/2,x+action_w,note_y+action_h/2,label,9 if small else 11)
         pages,name_w,cw=history_columns(width,small)
         self.history_col=max(0,min(self.history_col,len(pages)-1))
         metrics=pages[self.history_col]
@@ -284,6 +290,67 @@ class HistoryDashboard:
                                k==self.history_sort,width=colw-7)
             self.history_boxes.append(("actor",v["id"],l,y,r,y+rh))
         self.draw_scrollbar("history_offset",w-6,row_y,bottom,len(rows),cap)
+
+    def draw_raid_report(self,report,compact):
+        w=self.W;h=self.H-self.footer_extra();small=compact or w<390
+        l=8 if small else 12;r=w-l-4;width=r-l;g=4 if small else 8
+        t=lambda k:report_label(k,report['lang']);fmt=lambda v:report_number(v,report['lang'])
+        top=40 if small else 50;bh=24 if small else 34;bw=58 if small else 80
+        self.history_dash_button('back',None,r-bw,top,r,top+bh,self.t('back'),11)
+        self.dash_text(l,top+bh/2,t('title'),16 if small else 27,self.TEXT,True,width=width-bw-10)
+        y=top+bh+13
+        self.dash_text(l,y,report['zone'],12 if small else 20,self.GOLD,True,width=width);y+=17 if small else 26
+        self.dash_text(l,y,report['date']+' · '+report['duration'],10 if small else 13,self.MUTED,width=width);y+=15 if small else 21
+        self.dash_text(l,y,report['outcome']+' · '+report['sync'],9 if small else 12,self.MUTED,width=width);y+=16 if small else 22
+        cell=(width-2*g)/3
+        for i,(action,caption,selected) in enumerate((('raid_report_anon',t('anon'),report['anonymized']),('raid_report_names',t('names'),not report['anonymized']),('raid_report_export',t('export'),True))):
+            x=l+i*(cell+g);self.history_dash_button(action,None,x,y,x+cell,y+bh,caption,9 if small else 12,selected=selected)
+        y+=bh+g
+        for message in (t('privacy') if report['anonymized'] else t('names_warning'),t('not_shared')):
+            self.dash_text(l,y+6,message,9 if small else 11,self.GOLD if not report['anonymized'] else self.MUTED,width=width);y+=14 if small else 18
+        notice=getattr(self,'raid_report_notice','')
+        if notice:
+            self.dash_text(l,y+6,t(notice),10 if small else 13,self.SUCCESS if notice=='save_ok' else self.DANGER,True,width=width);y+=17 if small else 20
+        y+=g
+        self.dash_text(l,y+6,t('summary'),12 if small else 16,self.TEXT,True,width=width);y+=17 if small else 22
+        ch=39 if small else 64
+        for i,key in enumerate(('dps','hps','deaths')):
+            x=l+i*(cell+g);self.surface(x,y,x+cell,y+ch,CARD,outline=self.GOLD,radius=6)
+            self.dash_text(x+5,y+9,t(key),9 if small else 12,self.MUTED,width=cell-10)
+            self.dash_text(x+5,y+(25 if small else 42),fmt(report['totals'][key]),12 if small else 23,self.GOLD,True,width=cell-10)
+        y+=ch+g
+        self.dash_text(l,y+6,f"{len(report['rows'])} · {t('recorded')}",10 if small else 12,self.MUTED,width=width);y+=15 if small else 20
+        self.dash_text(l,y+6,t('scope'),9 if small else 11,self.MUTED,width=width);y+=17 if small else 22
+        self.dash_text(l,y+6,t('mvp'),12 if small else 17,self.GOLD,True,width=width);y+=18 if small else 24
+        if not report['mvp']:
+            self.dash_text(l,y+6,t('mvp_unavailable'),10 if small else 13,self.MUTED,width=width);y+=18 if small else 24
+        else:
+            cols=1 if small else 2;cw=(width-(cols-1)*g)/cols;rh=29 if small else 40
+            for i,row in enumerate(report['mvp']):
+                x=l+(i%cols)*(cw+g);yy=y+(i//cols)*(rh+g)
+                self.surface(x,yy,x+cw,yy+rh,CARD,radius=5)
+                self.dash_text(x+6,yy+rh/2,f"{i+1:02}",11 if small else 15,self.GOLD,True,width=22)
+                name=row['name']+' · '+(row['job'] or t('unknown'))
+                score=f"{row['score']:.1f}"+(' ~' if row['partial'] else '')
+                self.dash_text(x+30,yy+rh/2,name,10 if small else 13,self.TEXT,True,width=cw-88)
+                self.dash_text(x+cw-7,yy+rh/2,score,12 if small else 17,self.GOLD,True,'e',width=52)
+            y+=((len(report['mvp'])+cols-1)//cols)*(rh+g)
+        self.dash_text(l,y+6,t('mvp_note'),9 if small else 11,self.MUTED,width=width);y+=18 if small else 24
+        self.dash_text(l,y+6,t('contributions'),12 if small else 17,self.TEXT,True,width=width);y+=18 if small else 24
+        rows=report['rows'];rh=78 if small else 76;step=rh+g;bottom=h-29
+        cap=max(1,int((bottom-y+g)//step));self.history_offset=max(0,min(self.history_offset,max(0,len(rows)-cap)))
+        if not rows:self.dash_text(l,y+10,t('no_data'),10 if small else 13,self.MUTED,width=width)
+        for i,row in enumerate(rows[self.history_offset:self.history_offset+cap]):
+            yy=y+i*step
+            if yy+rh>bottom:break
+            self.surface(l,yy,r-6,yy+rh,CARD,radius=6)
+            x=l+7
+            if row['job'] and self.image_icon('job',row['job'],x+10,yy+12,20):x+=22
+            self.dash_text(x,yy+12,row['name']+' · '+(row['job'] or t('unknown'))+' · '+t('role_'+row['role']),10 if small else 14,self.TEXT,True,width=r-x-12)
+            values=' · '.join(t(k)+' '+fmt(row[k]) for k in ('dps','hps','deaths'))
+            self.dash_text(l+7,yy+28,values,9 if small else 12,self.MUTED,width=width-20)
+            for j,highlight in enumerate(row['highlights'][:3]):self.dash_text(l+7,yy+41+j*12,highlight,9 if small else 11,self.GOLD,width=width-20)
+        self.draw_scrollbar('history_offset',r-2,y,bottom,len(rows),cap)
 
     def draw_history_timeline(self,battle,data,compact):
         w=self.W;h=self.H-self.footer_extra();small=compact or w<390
