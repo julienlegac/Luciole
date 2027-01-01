@@ -1994,7 +1994,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
     def save(self):
         if self.preview or self.smoke:return
         nw,nh,no=self.normal_layout if self.maximized and self.normal_layout else (self.W,self.H,self.offset)
-        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"return_keyboard":getattr(self,"return_keyboard",True),"return_controller":getattr(self,"return_controller",False),"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world,"coach_identity":self.coach_identity,"catalog_favorites":sorted(self.recipe_favorites),"craft_profiles":getattr(self,"craft_profiles",{}),"role_tab_order":self.role_tab_order}),encoding="utf-8")
+        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"return_keyboard":getattr(self,"return_keyboard",True),"return_controller":getattr(self,"return_controller",True),"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world,"coach_identity":self.coach_identity,"catalog_favorites":sorted(self.recipe_favorites),"craft_profiles":getattr(self,"craft_profiles",{}),"role_tab_order":self.role_tab_order}),encoding="utf-8")
         except OSError:pass
     def nofocus(self):
         # Only the overlay's Windows styles are changed, not the game.

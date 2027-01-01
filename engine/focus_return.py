@@ -14,11 +14,11 @@ MOVE = 15_000
 
 
 def focus_options(config):
-    """Existing installs get keyboard return; controller polling remains opt-in."""
+    """Both return controls default on; preserve explicit user preferences."""
     keyboard = config.get("return_keyboard", True)
-    controller = config.get("return_controller", False)
+    controller = config.get("return_controller", True)
     return (keyboard if isinstance(keyboard, bool) else True,
-            controller if isinstance(controller, bool) else False)
+            controller if isinstance(controller, bool) else True)
 
 
 def focus_allowed(widget, root, canvas, *, editing=False, capture=False, dragging=False):

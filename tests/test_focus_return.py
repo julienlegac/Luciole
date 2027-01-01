@@ -22,10 +22,12 @@ class FocusReturnTests(unittest.TestCase):
         self.assertFalse(movement_key("a", bindings=[(65, 0)]))
 
     def test_old_preferences_and_saved_options(self):
-        self.assertEqual(focus_options({"keybinds": {"quit": [35, 0]}}), (True, False))
-        self.assertEqual(focus_options({}), (True, False))
+        self.assertEqual(focus_options({"keybinds": {"quit": [35, 0]}}), (True, True))
+        self.assertEqual(focus_options({}), (True, True))
         self.assertEqual(focus_options({"return_keyboard": False, "return_controller": True}), (False, True))
-        self.assertEqual(focus_options({"return_keyboard": 0, "return_controller": "yes"}), (True, False))
+        self.assertEqual(focus_options({"return_keyboard": True, "return_controller": False}), (True, False))
+        self.assertEqual(focus_options({"return_keyboard": False, "return_controller": False}), (False, False))
+        self.assertEqual(focus_options({"return_keyboard": 0, "return_controller": "yes"}), (True, True))
 
     def test_only_root_or_canvas_and_no_edit_capture_drag(self):
         root, canvas, entry, dialog = object(), object(), object(), object()
