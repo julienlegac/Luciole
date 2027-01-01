@@ -30,6 +30,7 @@ class OverlayLifecycleTests(unittest.TestCase):
         o.u = SimpleNamespace(GetForegroundWindow=lambda: 1,
             GetWindowTextW=lambda w,b,n: setattr(b,"value","FINAL FANTASY XIV"),
             GetAsyncKeyState=lambda k: 0x8000 if k in pressed else 0)
+        o.window_return=SimpleNamespace(identity=Mock(matches=Mock(return_value=True)))
         o.recipe_editing = False; o.edit=True; o.hwnd=2; o.settings_open=False
         o.bindings = dict(APP["DEFAULT_KEYS"], quit=(0x23,0)); o.hotkeys={}
         o.quit_app=Mock(); o.toggle_minimize=Mock()

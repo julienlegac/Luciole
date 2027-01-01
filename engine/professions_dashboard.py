@@ -6,6 +6,13 @@ import tkinter as tk
 from engine.gathering import JOB_CODES, possible_jobs, sale_plot
 from engine.recipes import normalized
 
+def draw_close_glyph(canvas,cx,cy,color):
+    """Use a single centered, symmetric close mark in every layout."""
+    x,y=round(cx),round(cy)
+    canvas.create_line(x-4,y-4,x+4,y+4,fill=color,width=2,capstyle="round")
+    canvas.create_line(x-4,y+4,x+4,y-4,fill=color,width=2,capstyle="round")
+
+
 BG="#101113"; NAV="#141518"; CARD="#181a1d"; LINE="#292c30"; HEAD="#202226"
 BUTTON="#24262a"; SELECTED="#302a22"; GOLD="#d9bc85"; TEXT="#f3f0ea"; MUTED="#969ba5"
 DASH_I18N={
@@ -161,7 +168,7 @@ class ProfessionsDashboard:
         for i,action in enumerate(("close","maximize","minimize")):
             x=w-18-i*28;y=22
             if action=="close":
-                c.create_line(x-4,y-4,x+4,y+4,fill=MUTED);c.create_line(x-4,y+4,x+4,y-4,fill=MUTED)
+                draw_close_glyph(c,x,21,MUTED)
             elif action=="minimize":c.create_line(x-4,y+3,x+4,y+3,fill=MUTED)
             else:
                 c.create_rectangle(x-4,y-4,x+4,y+4,outline=MUTED)

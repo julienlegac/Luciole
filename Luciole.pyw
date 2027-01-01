@@ -15,7 +15,7 @@ from engine.planner_dashboard import PlannerDashboard, PLANNER_I18N
 from engine.coach_dashboard import CoachDashboard
 from engine.history_dashboard import HistoryDashboard
 from engine.breadcrumbs import BreadcrumbUI, BREADCRUMB_I18N
-from engine.professions_dashboard import ProfessionsDashboard, DASH_I18N, dashboard_variant
+from engine.professions_dashboard import ProfessionsDashboard, DASH_I18N, dashboard_variant, draw_close_glyph
 from engine.leveling_ui import LevelingUI, LEVEL_I18N
 from engine.recipes import Catalog as RecipeCatalog, ResourceCatalog, value as recipe_value, level_groups, accordion_rows
 from engine.avatars import sprite as avatar_sprite, combat_motion, combat_fx, status_fx, ANIMATION_LENGTH, FX_LENGTH, farm_pose, waiting_sprite
@@ -2102,7 +2102,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.surface(x1,y1,x2,y2,self.SELECTED if active else self.PANEL,radius=5)
             color=self.WARM if active else self.MUTED
             if action=="close":
-                c.create_line(cx-4,cy-4,cx+4,cy+4,fill=color,width=2);c.create_line(cx-4,cy+4,cx+4,cy-4,fill=color,width=2)
+                draw_close_glyph(c,cx,cy,color)
             elif action=="minimize":c.create_line(cx-5,cy+4,cx+5,cy+4,fill=color,width=2)
             elif action=="maximize":
                 if self.maximized:
@@ -4603,13 +4603,14 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.seen_victory=new
             if self.display["show_mvp"] and self.display["auto_mvp"] and not self.settings_open and not self.history_open and self.enabled and abs(time.time()-new.victory)<30:
                 self.detail_key=None;self.detail_session=None;self.mode=5;self.draw()
+    def is_game_window(self,hwnd):
+        action=getattr(self,"window_return",None)
+        return bool(action and action.identity.matches(hwnd))
     def keys(self):
         if self.recipe_editing or getattr(self,"tool_editing",False):
             self.hotkeys={a:True for a in self.bindings};return True
         fg=self.u.GetForegroundWindow()
-        name=ctypes.create_unicode_buffer(256)
-        self.u.GetWindowTextW(fg,name,len(name))
-        ingame=("FINAL FANTASY XIV" in name.value.upper()) or (self.edit and fg==self.hwnd)
+        ingame=(self.edit and fg==self.hwnd) or self.is_game_window(fg)
         if not ingame:
             self.capture_prev=None
             self.hotkeys={a:True for a in self.bindings}
@@ -4646,12 +4647,12 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if not getattr(self,"startup_pending",False):self.sync_native_minimize()
         else:self.minimized=False
         if self.minimized:return
-        fg=self.u.GetForegroundWindow();name=ctypes.create_unicode_buffer(256)
-        self.u.GetWindowTextW(fg,name,len(name))
-        ingame="FINAL FANTASY XIV" in name.value.upper()
+        fg=self.u.GetForegroundWindow()
+        ingame=self.is_game_window(fg)
         if ingame:self.game_hwnd=fg
-        # Stay above FFXIV or the user's own focused Luciole controls, but
-        # demote when another desktop application becomes foreground.
+        if fg==self.hwnd and self.game_hwnd and not self.is_game_window(self.game_hwnd):self.game_hwnd=None
+        # Only the verified executable or our own controls with a verified
+        # game may be topmost; browser pages can contain the same title.
         self.topmost_requested=bool(ingame or (fg==self.hwnd and self.game_hwnd))
         if not self.enabled:
             if self.visible:self.u.ShowWindow(self.hwnd,0);self.visible=False

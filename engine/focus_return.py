@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ctypes
+import time
+from collections import OrderedDict
 from ctypes import wintypes
 from pathlib import PureWindowsPath
 
@@ -98,19 +100,22 @@ class LeftStick:
         return triggered
 
 
-def is_ffxiv_window(user32, kernel32, hwnd):
-    """Validate a visible known window using executable metadata, no game memory."""
+def _window_identity(user32, hwnd):
+    """Cheap, fresh native handle and thread/process identity checks."""
     if not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
-        return False
+        return None
     title = ctypes.create_unicode_buffer(256)
     if not user32.GetWindowTextW(hwnd, title, len(title)):
-        return False
+        return None
     if not title.value.upper().startswith("FINAL FANTASY XIV"):
-        return False
+        return None
     pid = wintypes.DWORD()
-    if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) or not pid.value:
-        return False
-    handle = kernel32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
+    thread_id = user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return (pid.value, thread_id) if thread_id and pid.value else None
+
+
+def _ffxiv_process(kernel32, pid):
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
     if not handle:
         return False
     try:
@@ -120,6 +125,47 @@ def is_ffxiv_window(user32, kernel32, hwnd):
                     and PureWindowsPath(path.value).name.casefold() == "ffxiv_dx11.exe")
     finally:
         kernel32.CloseHandle(handle)
+
+
+def is_ffxiv_window(user32, kernel32, hwnd):
+    """Validate a visible known window using executable metadata, no game memory."""
+    identity = _window_identity(user32, hwnd)
+    return bool(identity and _ffxiv_process(kernel32, identity[0]))
+
+
+class WindowIdentity:
+    """Bound the executable queries used by frequent foreground checks.
+
+    IsWindow, visibility, game title and PID/thread identity are checked on
+    every call. Never reuse a verdict after a changed or invalid HWND/PID.
+    Revalidate after a short TTL even if the native identifiers are unchanged.
+    Explicit return-to-game actions still use uncached is_ffxiv_window().
+    """
+    def __init__(self, user32, kernel32, *, clock=time.monotonic, ttl=1.0, limit=8):
+        self.u, self.k = user32, kernel32
+        self.clock, self.ttl, self.limit = clock, ttl, limit
+        self.cache = OrderedDict()
+
+    def matches(self, hwnd):
+        identity = _window_identity(self.u, hwnd)
+        if identity is None:
+            self.cache.pop(hwnd, None)
+            return False
+        now = self.clock()
+        entry = self.cache.get(hwnd)
+        if entry and entry[0] == identity and now < entry[1]:
+            self.cache.move_to_end(hwnd)
+            return entry[2]
+        valid = _ffxiv_process(self.k, identity[0])
+        # The window could close or be reused while querying process metadata.
+        if _window_identity(self.u, hwnd) != identity:
+            self.cache.pop(hwnd, None)
+            return False
+        self.cache[hwnd] = (identity, now + self.ttl, valid)
+        self.cache.move_to_end(hwnd)
+        while len(self.cache) > self.limit:
+            self.cache.popitem(last=False)
+        return valid
 
 
 def unique_ffxiv_window(user32, kernel32):
@@ -154,6 +200,7 @@ class WindowReturn:
         self.k.QueryFullProcessImageNameW.restype = wintypes.BOOL
         self.k.CloseHandle.argtypes = [wintypes.HANDLE]
         self.k.CloseHandle.restype = wintypes.BOOL
+        self.identity = WindowIdentity(self.u, self.k)
         self.pressed = set()
         self.stick = LeftStick()
 
