@@ -3,7 +3,9 @@
 from __future__ import annotations
 import argparse, collections, ctypes, datetime as dt, json, os, sys, time, gzip, functools, string, base64, math
 from engine.icons import IconCache
+from engine import diagnostics
 from engine.moogle_mode import MoogleMode
+from engine.focus_return import WindowReturn, focus_options, focus_allowed
 from engine.moogle_mascot import MoogleMascot
 from engine.nav_icons import draw_icon as draw_navigation_icon
 from engine.game_version import running_client, version_matches
@@ -536,18 +538,23 @@ def waiting_pixels(phase):
     WAIT_PIXEL_CACHE[phase]=pix
     return pix
 
-def draw_waiting_sprite(canvas,phase,ox,oy,scale=2):
-    canvas.delete("waiting_sprite")
+def draw_waiting_sprite(canvas,phase,ox,oy,scale=2,tag="waiting_sprite"):
+    canvas.delete(tag)
     art=waiting_sprite(canvas,phase)
     if art:
-        canvas.create_image(ox+32,oy+36,image=art,tags=("waiting_sprite",))
+        if scale==1:
+            # Keep the small variant alive and reuse its four transparent frames.
+            small=canvas.__dict__.setdefault("_luciole_wait_small_frames",{})
+            if phase not in small:small[phase]=art.subsample(2,2)
+            art=small[phase]
+        canvas.create_image(ox+16*scale,oy+18*scale,image=art,tags=(tag,))
         return
     rows=collections.defaultdict(dict)
     for (x,y),color in waiting_pixels(phase).items():rows[y][x]=color
     for y,line in rows.items():
         xs=sorted(line);a=last=xs[0];col=line[a]
         def run(x0,x1,color):
-            canvas.create_rectangle(ox+x0*scale,oy+y*scale,ox+(x1+1)*scale,oy+(y+1)*scale,fill=color,outline="",tags=("waiting_sprite",))
+            canvas.create_rectangle(ox+x0*scale,oy+y*scale,ox+(x1+1)*scale,oy+(y+1)*scale,fill=color,outline="",tags=(tag,))
         for x in xs[1:]:
             if x!=last+1 or line[x]!=col:
                 run(a,last,col);a=x;col=line[x]
@@ -1455,8 +1462,8 @@ def sample(reader):
 def clock(n):
     n=int(n);return f"{n//60:02d}:{n%60:02d}"
 
-DEFAULT_KEYS={"previous":(0x21,0),"next":(0x22,0),"toggle":(0x2D,0),"quit":(0x23,0)}
-ACTION_NAMES={"previous":"Catégorie précédente","next":"Catégorie suivante","toggle":"Afficher / masquer","quit":"Quitter l’overlay"}
+DEFAULT_KEYS={"previous":(0x21,0),"next":(0x22,0),"toggle":(0x2D,0)}
+ACTION_NAMES={"previous":"Catégorie précédente","next":"Catégorie suivante","toggle":"Afficher / masquer"}
 KEY_NAMES={0x08:"Retour",0x09:"Tab",0x0D:"Entrée",0x20:"Espace",0x21:"Pg haut",0x22:"Pg bas",0x23:"Fin",0x24:"Début",0x25:"Gauche",0x26:"Haut",0x27:"Droite",0x28:"Bas",0x2D:"Inser",0x2E:"Suppr",0x6A:"Pavé *",0x6B:"Pavé +",0x6D:"Pavé -",0x6E:"Pavé .",0x6F:"Pavé /"}
 KEY_NAMES.update({i:chr(i) for i in range(0x30,0x3A)})
 KEY_NAMES.update({i:chr(i) for i in range(0x41,0x5B)})
@@ -1753,6 +1760,11 @@ I18N.update(BREADCRUMB_I18N)
 I18N.update(DASH_I18N)
 I18N.update(PLANNER_I18N)
 I18N.update(LEVEL_I18N)
+I18N.update({
+    "return_keyboard":("Retour au jeu (clavier)","Return to game (keyboard)","Zurück zum Spiel (Tastatur)","ゲームに戻る（キーボード）"),
+    "return_controller":("Retour au jeu (manette)","Return to game (controller)","Zurück zum Spiel (Controller)","ゲームに戻る（コントローラー）"),
+    "return_controller_desc":("Stick gauche (XInput)","Left stick (XInput)","Linker Stick (XInput)","左スティック（XInput）"),
+})
 LANGUAGES={lang:meta[1] for lang,meta in LOCALE_META.items()}
 def tr(lang,token,**values):
     if lang in LOCALE_CATALOGS and token in ("tab_farm","mode_FARM"):token="farm_trade"
@@ -1789,6 +1801,16 @@ def translated_game_name(lang,kind,ident=None,old=None):
         match=re.fullmatch(r"(?:Zone|Monstre|Monster|Action) #(\d+)",old)
         if match:return tr(lang,key,id=match[1])
     return old or tr(lang,"unavailable")
+
+def load_keybinds(candidate):
+    """Discard legacy quit bindings while preserving supported shortcuts."""
+    loaded=dict(DEFAULT_KEYS)
+    if isinstance(candidate,dict):
+        for action,default in DEFAULT_KEYS.items():
+            value=candidate.get(action,default)
+            if isinstance(value,(list,tuple)) and len(value)==2 and type(value[0]) is int and value[0] in KEY_NAMES and type(value[1]) is int and 0<=value[1]<=7:
+                loaded[action]=tuple(value)
+    return loaded if len(set(loaded.values()))==len(DEFAULT_KEYS) else dict(DEFAULT_KEYS)
 
 def key_name(binding,lang="fr"):
     k,m=binding
@@ -1857,11 +1879,12 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
     SETTINGS=Path(os.environ.get("LOCALAPPDATA",os.environ["APPDATA"]))/"DottyRaidMeterDirect.settings.json"
     from engine import launcher_preferences as LAUNCHER_PREFS
     def __init__(self,reader,preview=False,smoke=False):
-        self.reader=reader;self.preview=preview;self.smoke=smoke;self.mode=0;self.enabled=True
+        self.reader=reader;self.preview=preview;self.smoke=smoke;self.mode=0;self.enabled=True;self.closing=False
         self.minimized=False;self.maximized=False;self.normal_layout=None;self.window_boxes=[];self.wait_sprite_origin=None
         self.detached=True;self.desktop_pos=None;self.topmost_requested=False;self.last_topmost=None;self.startup_pending=not preview and not smoke
         self.edit=True;self.drag=None;self.scroll_drag=None;self.scrollbars=[];self.rank_regions=[];self.rank_scroll={};self.rank_session=None;self.mvp_scroll=0;self.offset=None;self.game_bounds=None;self.game_hwnd=None
         self.W=400;self.H=600
+        self.return_keyboard,self.return_controller=focus_options({});self.window_return=None
         self.bindings=dict(DEFAULT_KEYS);self.settings_open=False;self.capture=None;self.capture_prev=None;self.settings_notice=""
         self.opacity=0.94;self.opacity_drag=False;self.opacity_track=(12,0,100)
         self.language="en";self.show_avatar=True;self.avatar_gender="m";self.farm_anim_start=0;self.settings_tab="general";self.cache_clear_until=0;self.cache_notice=""
@@ -1890,6 +1913,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                 if isinstance(off,list) and len(off)==2:self.offset=tuple(map(int,off))
                 pos=cfg.get("desktop_pos")
                 if isinstance(pos,list) and len(pos)==2:self.desktop_pos=tuple(map(int,pos))
+                self.return_keyboard,self.return_controller=focus_options(cfg)
                 self.opacity=max(0.25,min(1.0,float(cfg.get("opacity",0.94))))
                 lang=cfg.get("language","en")
                 if lang in LANGUAGES:self.language=lang
@@ -1907,20 +1931,12 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                 self.role_tab_order=normalize_role_tabs(cfg.get("role_tab_order"))
                 custom=cfg.get("display",{})
                 if isinstance(custom,dict):self.display.update({k:v for k,v in custom.items() if k in DISPLAY_DEFAULTS and isinstance(v,bool)})
-                candidate=cfg.get("keybinds",{})
-                if isinstance(candidate,dict):
-                    loaded={}
-                    for action,default in DEFAULT_KEYS.items():
-                        value=candidate.get(action,default)
-                        if isinstance(value,(list,tuple)) and len(value)==2 and type(value[0]) is int and value[0] in KEY_NAMES and type(value[1]) is int and 0<=value[1]<=7:
-                            loaded[action]=tuple(value)
-                        else:loaded[action]=default
-                    if len(set(loaded.values()))==len(DEFAULT_KEYS):self.bindings=loaded
+                self.bindings=load_keybinds(cfg.get("keybinds",{}))
             except (OSError,ValueError,TypeError,KeyError):pass
             self.language,self.farm_world=self.LAUNCHER_PREFS.read_preferences(
                 self.LAUNCHER_PREFS.preferences_path(self.SETTINGS),self.language,self.farm_world,LANGUAGES)
         set_luciole_app_id()
-        self.root=tk.Tk();self.root.title("Luciole (FFXIV Meter)");self.root.configure(bg=self.BG)
+        self.root=tk.Tk();self.root.protocol("WM_DELETE_WINDOW",lambda:self.quit_app("window"));self.root.bind("<Alt-F4>",self.close_shortcut);self.root.report_callback_exception=lambda t,v,tb:diagnostics.error("tk_callback",t,tb);self.root.title("Luciole (FFXIV Meter)");self.root.configure(bg=self.BG)
         self.window_icons={};self.icon_target=None
         try:self.root.iconbitmap(str(Path(__file__).with_name("collector")/"Luciole-blue.ico"))
         except (OSError,tk.TclError):pass
@@ -1936,6 +1952,9 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         self.moogle_mode=MoogleMode()
         self.moogle_mascot=MoogleMascot();self.moogle_timer=None
         self.root.bind("<KeyPress>",self.moogle_key,add="+")
+        self.root.bind("<KeyPress>",self.return_key,add="+")
+        self.root.bind("<KeyRelease>",self.return_key_release,add="+")
+        self.root.bind("<FocusOut>",self.return_focus_out,add="+")
         self.root.bind("<FocusOut>",lambda _e:self.moogle_mode.reset_keys(),add="+")
         self.hotkeys={action:False for action in DEFAULT_KEYS}
         self.visible=not preview;self.nextread=0;self.nextdraw=0;self.avatar_frame=None;self.hwnd=0;self.last_geom=None;self.waiting_token=None
@@ -1960,6 +1979,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.u.ShowWindow.argtypes=[ctypes.c_void_p,ctypes.c_int]
             self.u.SetForegroundWindow.argtypes=[ctypes.c_void_p];self.u.SetForegroundWindow.restype=ctypes.c_int
             self.u.IsIconic.argtypes=[ctypes.c_void_p];self.u.IsIconic.restype=ctypes.c_int
+            if not smoke:self.window_return=WindowReturn(self.u,ctypes.windll.kernel32)
             self.hwnd=self.u.GetParent(self.root.winfo_id()) or self.root.winfo_id()
             try:self.window_icons=load_window_icons(self.u,Path(__file__).with_name("collector")/"Luciole-blue.ico")
             except (OSError,AttributeError):pass
@@ -1974,7 +1994,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
     def save(self):
         if self.preview or self.smoke:return
         nw,nh,no=self.normal_layout if self.maximized and self.normal_layout else (self.W,self.H,self.offset)
-        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world,"coach_identity":self.coach_identity,"catalog_favorites":sorted(self.recipe_favorites),"craft_profiles":getattr(self,"craft_profiles",{}),"role_tab_order":self.role_tab_order}),encoding="utf-8")
+        try:self.SETTINGS.write_text(json.dumps({"width":nw,"height":nh,"offset":no,"detached":self.detached,"desktop_pos":self.desktop_pos,"keybinds":self.bindings,"return_keyboard":getattr(self,"return_keyboard",True),"return_controller":getattr(self,"return_controller",False),"opacity":self.opacity,"language":self.language,"show_avatar":self.show_avatar,"avatar_gender":self.avatar_gender,"display":self.display,"farm_world":self.farm_world,"coach_identity":self.coach_identity,"catalog_favorites":sorted(self.recipe_favorites),"craft_profiles":getattr(self,"craft_profiles",{}),"role_tab_order":self.role_tab_order}),encoding="utf-8")
         except OSError:pass
     def nofocus(self):
         # Only the overlay's Windows styles are changed, not the game.
@@ -2053,10 +2073,16 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             w,h=self.display_size();ox,oy=self.offset or (0,0);self.root.geometry(f"{w}x{h}{ox:+d}{oy:+d}")
         else:self.position()
         self.save()
-    def quit_app(self):
-        try:self.farm_poll();self.farm.save()
-        except (OSError,ValueError):pass
-        self.save();self.root.destroy()
+    def close_shortcut(self,_event=None):
+        self.quit_app("alt_f4")
+        return "break"
+    def quit_app(self,reason="cross"):
+        if getattr(self,"closing",False):return
+        self.closing=True;diagnostics.event("close_"+reason)
+        for action in (self.farm_poll,self.farm.save,self.save):
+            try:action()
+            except Exception as exc:diagnostics.error("close_save",type(exc),exc.__traceback__)
+        self.root.destroy()
     def window_action(self,action):
         if action=="minimize":self.toggle_minimize()
         elif action=="maximize":self.toggle_maximize()
@@ -2097,7 +2123,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         self.draw()
     def assign(self,action,k,mods):
         binding=(k,mods)
-        if k not in KEY_NAMES or not 0<=mods<=7:return False
+        if action not in DEFAULT_KEYS or k not in KEY_NAMES or not 0<=mods<=7:return False
         for other,value in self.bindings.items():
             if other!=action and value==binding:
                 self.settings_notice=self.t("conflict",action=self.t(other))
@@ -2305,6 +2331,10 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             note=self.settings_notice or t("hint_capture" if self.capture else "hint_keys")
             paragraph(left,top,span,note,11);top+=36 if small else 22 if tight else 26
             self.setting_control(left,top,left+min(span,240),top+32,t("reset"),"reset_shortcuts",size=11);top+=40
+            for key,desc in (("return_keyboard","ZQSD / WASD"),("return_controller",t("return_controller_desc"))):
+                y,rh=row(t(key),desc,55 if tight else 62 if small else 70)
+                self.settings_toggle(right-58,y+7,getattr(self,key))
+                self.settings_boxes.append(("return_focus",key,left,y,right,y+rh))
         elif self.settings_tab=="stats_tab":
             section(t("stats_tab"),t("settings_stats_desc"))
             pairs=(("settings_combat_options",tuple(DISPLAY_DEFAULTS)[:4]),("settings_detail_options",tuple(DISPLAY_DEFAULTS)[4:]))
@@ -2369,7 +2399,13 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.save()
         elif action=="shortcut":self.capture=value;self.capture_prev=None;self.settings_notice=""
         elif action=="reset_shortcuts":
+            self.return_keyboard,self.return_controller=focus_options({})
+            if self.window_return:self.window_return.reset()
             self.bindings=dict(DEFAULT_KEYS);self.capture=None;self.settings_notice=self.t("reset_done");self.save()
+        elif action=="return_focus" and value in ("return_keyboard","return_controller"):
+            setattr(self,value,not getattr(self,value))
+            if self.window_return:self.window_return.reset()
+            self.save()
         self.draw()
 
     def moogle_key(self,e):
@@ -2377,12 +2413,39 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.moogle_mode.reset_keys();return
         if e.widget not in (self.root,self.canvas):
             self.moogle_mode.reset_keys();return
-        if self.moogle_mode.feed(e.keysym) and hasattr(self,"moogle_mascot"):
-            if self.moogle_mode.enabled:
-                if self.moogle_timer is None:self.moogle_tick()
-            else:
-                if self.moogle_timer is not None:self.root.after_cancel(self.moogle_timer);self.moogle_timer=None
-                self.moogle_mascot.stop(self.canvas)
+        if self.moogle_mode.feed(e.keysym):
+            if hasattr(self,"moogle_mascot"):
+                if self.moogle_mode.enabled:
+                    if self.moogle_timer is None:self.moogle_tick()
+                else:
+                    if self.moogle_timer is not None:self.root.after_cancel(self.moogle_timer);self.moogle_timer=None
+                    self.moogle_mascot.stop(self.canvas)
+            # The final A belongs to the local Konami code, not movement.
+            return "break"
+    def return_allowed(self,widget):
+        return (not getattr(self,"closing",False) and not getattr(self,"minimized",False)
+                and focus_allowed(widget,self.root,self.canvas,
+                    editing=self.recipe_editing or getattr(self,"tool_editing",False),
+                    capture=bool(self.capture),
+                    dragging=any(getattr(self,k,None) for k in ("drag","scroll_drag","opacity_drag","role_drag")))
+                and self.root.grab_current() is None)
+    def return_key(self,e):
+        action=getattr(self,"window_return",None)
+        if action and self.return_keyboard and self.return_allowed(e.widget):
+            if action.keyboard(e.keysym,e.state,self.bindings.values(),True,self.hwnd,self.game_hwnd):
+                return "break"
+    def return_key_release(self,e):
+        action=getattr(self,"window_return",None)
+        if action:action.release(e.keysym)
+    def return_focus_out(self,_e):
+        action=getattr(self,"window_return",None)
+        if action:action.reset()
+    def poll_return_focus(self):
+        action=getattr(self,"window_return",None)
+        if not action:return
+        active=(self.return_controller and self.u.GetForegroundWindow()==self.hwnd
+                and self.return_allowed(self.root.focus_get()))
+        action.controller(active,self.hwnd,self.game_hwnd)
     def draw_moogle(self):
         mascot=getattr(self,"moogle_mascot",None)
         if mascot and self.moogle_mode.enabled and not self.minimized:
@@ -2781,6 +2844,25 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if not self.image_icon("job",job,x+size/2,y+size/2,size-4):
             self.text(x+size/2,y+size/2,job,color,7,True,"center")
     def inline_avatar(self):return self.show_avatar and (self.H>=350 or getattr(self,"mode",6)<6)
+    def combat_avatar_ready(self):
+        # Never choose a character sprite from inferred or previous-session data.
+        r=self.reader;a=r.avatar
+        return bool(r.status=="live" and r.identity_confirmed and r.job_confirmed and a.local and a.job in JOBS)
+    def combat_avatar_frame(self,now,wall):
+        if not self.combat_avatar_ready():return ("combat_wait",int(now*5)%4)
+        a=self.reader.avatar
+        mode="ko" if a.dead else a.anim if wall<a.anim_until else "idle"
+        return (a.job,self.avatar_gender,a.hp,a.maxhp,a.shield,mode,int(wall*2) if mode in ("idle","ko") else int((wall-a.anim_start)*15),tuple((k,int((wall-t)*15)) for k,t in a.active_effects(wall).items()))
+    def draw_combat_avatar(self,wall,compact,now=None):
+        offset=getattr(self,"combat_avatar_offset",88)
+        self.combat_avatar_compact=compact
+        if self.combat_avatar_ready():
+            draw_avatar(self.canvas,self.reader.avatar,wall,compact,offset_y=offset,gender=self.avatar_gender)
+        else:
+            # Keep partial combat data readable with the original waiting figure
+            # in the avatar slot. Use the avatar tag for layout and scroll moves.
+            phase=int((time.monotonic() if now is None else now)*5)%4
+            draw_waiting_sprite(self.canvas,phase,8 if compact else 16,offset,tag="avatar")
     def draw_role_tabs(self):
         self.role_tab_boxes=[];w=self.W;c=self.canvas
         drag=self.role_drag;moving=drag and drag["active"]
@@ -3213,26 +3295,41 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         return f"{n:,.0f}".replace(","," ")
     def farm_home_offset(self):
         return 36 if self.W>=520 else 67
-    def draw_farm_avatar(self,now):
+    def farm_avatar_visible(self):
+        return (self.show_avatar and not self.farm_compare and not self.recipe_open and not self.waiting_token
+                and (not self.combat_avatar_ready() or self.reader.avatar.job in GATHER.JOB_CODES))
+    def farm_avatar_frame(self,now,wall):
+        if not self.farm_avatar_visible():return ("farm_hidden",)
+        if not self.combat_avatar_ready():return ("farm_wait",int(now*5)%4)
+        return ("farm",self.reader.avatar.job,self.avatar_gender,farm_pose(wall-self.farm_anim_start,wall))
+    def draw_farm_avatar(self,now,monotonic=None):
         c=self.canvas;c.delete("farm_avatar")
-        if not self.show_avatar or self.farm_compare or self.recipe_open or self.farm_job not in GATHER.JOB_CODES:return
-        if getattr(self,"dashboard_active",False):
+        if not self.farm_avatar_visible():return
+        dashboard=getattr(self,"dashboard_active",False)
+        if dashboard:
             origin=getattr(self,"dash_avatar_origin",None)
-            if origin:
-                art=avatar_sprite(c,JOBS[self.farm_job],self.avatar_gender,32,farm_pose(now-self.farm_anim_start,now))
-                if art:c.create_image(*origin,image=art,tags=("farm_avatar",))
+            if not origin:return
+        else:
+            offset=self.farm_home_offset();origin=(28,114+offset)
+        if not self.combat_avatar_ready():
+            # A persisted ledger's last job is not proof of the current character.
+            phase=int((time.monotonic() if monotonic is None else monotonic)*5)%4
+            draw_waiting_sprite(c,phase,origin[0]-16,origin[1]-18,scale=1,tag="farm_avatar")
             return
-        offset=self.farm_home_offset()
+        job=JOBS[self.reader.avatar.job]
         elapsed=now-self.farm_anim_start
         pose=farm_pose(elapsed,now)
-        art=avatar_sprite(c,JOBS[self.farm_job],self.avatar_gender,32,pose)
+        art=avatar_sprite(c,job,self.avatar_gender,32,pose)
+        if dashboard:
+            if art:c.create_image(*origin,image=art,tags=("farm_avatar",))
+            return
         if art:
             c.create_image(28,114+offset,image=art,tags=("farm_avatar",))
             if 0<=elapsed<.9:
                 c.create_line(37,100+offset,37,106+offset,fill=self.GOLD,width=2,tags=("farm_avatar",))
                 c.create_line(34,103+offset,40,103+offset,fill=self.GOLD,width=2,tags=("farm_avatar",))
         else:
-            pixels=pixel_sprite(JOBS[self.farm_job]);dy=int(now*2)%2
+            pixels=pixel_sprite(job);dy=int(now*2)%2
             for (x,y),color in pixels.items():
                 c.create_rectangle(12+x,98+y-dy+offset,13+x,99+y-dy+offset,fill=color,outline="",tags=("farm_avatar",))
     def draw_farm_tooltip(self):
@@ -3694,7 +3791,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             priced.append((row,quote))
         total=sum(row.quantity*q.mean for row,q in priced if q and q.mean is not None)
         unpriced=sum(1 for row,q in priced if not q or q.mean is None)
-        label_x=52 if self.show_avatar and self.farm_job in GATHER.JOB_CODES else 12
+        label_x=52 if self.farm_avatar_visible() else 12
         self.surface(12,97+offset,w-12,143+offset,self.PANEL,radius=7)
         suffix=f" (+{unpriced} ?)" if unpriced else ""
         unit_label=self.farm_num(sum(row.quantity for row in rows))+" "+self.t("farm_units")
@@ -4328,7 +4425,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         c=self.canvas;w=self.W;h=self.H;extra=self.footer_extra();top=h-29-extra
         previous=set(c.find_all())
         c.create_rectangle(0,top,w,h,fill=self.BG,outline="")
-        footer=self.t("footer",prev=self.key_label(self.bindings["previous"]),next=self.key_label(self.bindings["next"]),toggle=self.key_label(self.bindings["toggle"]),quit=self.key_label(self.bindings["quit"]))
+        footer=self.t("footer",prev=self.key_label(self.bindings["previous"]),next=self.key_label(self.bindings["next"]),toggle=self.key_label(self.bindings["toggle"]),quit="Alt+F4")
         self.rule(top,diamond=False)
         by=top+4;bh=16 if extra==8 else 14
         for action,x1,x2,label in (() if getattr(self,"shell_content_offset",0) else (("history",12,84,self.t("history")),("settings",w-88,w-12,self.t("settings")))):
@@ -4358,7 +4455,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                 c.create_line(w-18+i,h-4,w-4,h-18+i,fill=self.GOLD,width=1)
         for i in c.find_all():
             if i not in previous:c.addtag_withtag("fixed_footer",i)
-        if self.inline_avatar() and not self.waiting_token and not self.settings_open and not self.history_open and self.mode<6:draw_avatar(c,self.reader.avatar,time.time(),compact,offset_y=getattr(self,"combat_avatar_offset",88),gender=self.avatar_gender)
+        if self.inline_avatar() and not self.waiting_token and not self.settings_open and not self.history_open and self.mode<6:self.draw_combat_avatar(time.time(),compact)
         self.avatar_frame=None
         if self.preview:self.root.geometry(f"{w}x{getattr(self,'_physical_h',h)}")
     def personal_rows(self,summary):
@@ -4520,20 +4617,16 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                     if fresh:self.assign(self.capture,min(fresh),mods)
                 self.capture_prev=pressed
             else:
-                for action in ("toggle","quit"):
-                    k,m=self.bindings[action]
-                    if down(k) and not self.hotkeys.get(action,False) and mods==m:
-                        if action=="toggle":self.toggle_minimize()
-                        else:self.quit_app();return False
+                k,m=self.bindings["toggle"]
+                if down(k) and not self.hotkeys.get("toggle",False) and mods==m:self.toggle_minimize()
             self.hotkeys={a:down(k) for a,(k,m) in self.bindings.items()}
             return True
-        for action,(k,m) in self.bindings.items():
-            v=down(k)
+        for action in DEFAULT_KEYS:
+            k,m=self.bindings[action];v=down(k)
             if v and not self.hotkeys.get(action,False) and mods==m:
                 if action=="previous":self.cycle(-1)
                 elif action=="next":self.cycle(1)
                 elif action=="toggle":self.toggle_minimize()
-                elif action=="quit":self.quit_app();return False
             self.hotkeys[action]=v
         return True
     def position(self):
@@ -4595,38 +4688,50 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.canvas.move(tag,0,-self.page_scroll)
             self.canvas.tag_raise("fixed_header");self.canvas.tag_raise("fixed_footer")
 
-    def tick(self):
-        if not self.preview and not self.keys():return
-        now=time.monotonic()
-        if now>=self.nextread:
-            try:self.reader.update()
-            except (OSError,ValueError):pass
-            self.farm_poll()
-            if self.icons.poll():self.nextdraw=0
-            if self.mode<6:self.maybe_mvp()
-            if self.waiting_token and self.waiting_reason()!=self.waiting_token:self.nextdraw=0
-            self.nextread=now+.25
-        if not self.minimized and now>=self.nextdraw and not self.drag and not self.opacity_drag and not self.scroll_drag and not self.role_drag:
-            try:self.draw()
-            except (OSError,ValueError):pass
-            self.nextdraw=now+1.0
+    def tick_step(self,name,action):
+        try:action()
+        except Exception as exc:diagnostics.error(name,type(exc),exc.__traceback__)
+    def poll_tick(self):
+        self.tick_step("reader",self.reader.update)
+        self.tick_step("farm_poll",self.farm_poll)
+        if self.icons.poll():self.nextdraw=0
+        if self.mode<6:self.maybe_mvp()
+        if self.waiting_token and self.waiting_reason()!=self.waiting_token:self.nextdraw=0
+    def animate_tick(self,now):
         if not self.minimized and self.waiting_token and self.show_avatar and self.wait_sprite_origin is not None:
             frame=("wait",int(now*5)%4)
             if frame!=self.avatar_frame:
                 draw_waiting_sprite(self.canvas,frame[1],*self.wait_sprite_origin);self.scroll_sprite("waiting_sprite");self.avatar_frame=frame
         elif not self.minimized and not self.settings_open and not self.history_open and self.mode==6 and not self.recipe_open and self.show_avatar:
-            wall=time.time();frame=("farm",self.farm_job,self.farm_compare,self.avatar_gender,farm_pose(wall-self.farm_anim_start,wall))
+            wall=time.time();frame=self.farm_avatar_frame(now,wall)
             if frame!=self.avatar_frame:
-                self.draw_farm_avatar(time.time());self.scroll_sprite("farm_avatar");self.avatar_frame=frame
+                self.draw_farm_avatar(wall,now);self.scroll_sprite("farm_avatar");self.avatar_frame=frame
         if not self.minimized and not self.waiting_token and not self.settings_open and not self.history_open and self.mode<6 and self.inline_avatar():
-            a=self.reader.avatar;wall=time.time()
-            mode="ko" if a.dead else a.anim if wall<a.anim_until else "idle"
-            frame=(a.job,self.avatar_gender,a.hp,a.maxhp,a.shield,mode,int(wall*2) if mode in ("idle","ko") else int((wall-a.anim_start)*15),tuple((k,int((wall-t)*15)) for k,t in a.active_effects(wall).items()))
+            wall=time.time();frame=self.combat_avatar_frame(now,wall)
             if frame!=self.avatar_frame:
-                draw_avatar(self.canvas,a,wall,self.W<390 or self.H<470,offset_y=getattr(self,"combat_avatar_offset",88),gender=self.avatar_gender);self.scroll_sprite("avatar");self.avatar_frame=frame
+                self.draw_combat_avatar(wall,getattr(self,"combat_avatar_compact",self.W<390 or self.H<470),now);self.scroll_sprite("avatar");self.avatar_frame=frame
         if not self.minimized:self.animate_loaders(now)
-        if not self.preview:self.position()
-        self.root.after(65,self.tick)
+    def tick(self):
+        try:
+            if getattr(self,"closing",False):return
+            if not self.preview:
+                self.tick_step("hotkeys",self.keys)
+                self.tick_step("return_focus",self.poll_return_focus)
+            now=time.monotonic()
+            if now>=self.nextread:
+                self.nextread=now+.25
+                self.tick_step("poll",self.poll_tick)
+            if not self.minimized and now>=self.nextdraw and not self.drag and not self.opacity_drag and not self.scroll_drag and not self.role_drag:
+                self.nextdraw=now+1.0
+                self.tick_step("draw",self.draw)
+            self.tick_step("animation",lambda:self.animate_tick(now))
+            if not self.preview:self.tick_step("position",self.position)
+        except Exception as exc:diagnostics.error("tick",type(exc),exc.__traceback__)
+        finally:
+            if not getattr(self,"closing",False):
+                try:self.root.after(65,self.tick)
+                except tk.TclError as exc:diagnostics.error("schedule",type(exc),exc.__traceback__)
+
 
 def main():
     parser=argparse.ArgumentParser()
@@ -4634,10 +4739,21 @@ def main():
     parser.add_argument("--smoke",action="store_true")
     parser.add_argument("--standalone",action="store_true")
     a=parser.parse_args()
-    reader=Reader(standalone=a.standalone and not (a.preview or a.smoke));reader.update()
-    if a.stats:return sample(reader)
-    app=Overlay(reader,a.preview,a.smoke)
-    try:app.root.mainloop()
-    finally:reader.close()
-    return 0
+    if not (a.preview or a.smoke or a.stats):diagnostics.start(LUCIOLE_INSTALLED)
+    reader=None
+    try:
+        reader=Reader(standalone=a.standalone and not (a.preview or a.smoke));reader.update()
+        if a.stats:return sample(reader)
+        app=Overlay(reader,a.preview,a.smoke)
+        app.root.mainloop()
+        diagnostics.event("mainloop_ended")
+        return 0
+    except Exception as exc:
+        diagnostics.error("startup_or_mainloop",type(exc),exc.__traceback__)
+        raise
+    finally:
+        if reader is not None:
+            try:reader.close()
+            except Exception as exc:diagnostics.error("reader_close",type(exc),exc.__traceback__)
+
 if __name__=="__main__":sys.exit(main())

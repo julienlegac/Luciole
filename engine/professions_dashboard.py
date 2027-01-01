@@ -609,7 +609,7 @@ class ProfessionsDashboard:
         world=self.farm_world+(" · "+dc if dc else "") if self.farm_world else t("farm_pick_world")
         controls=self.dash_window_controls()
         active=set()
-        show_avatar=self.show_avatar and self.farm_job in JOB_CODES and not self.waiting_token
+        show_avatar=self.farm_avatar_visible()
         if compact:
             header=c.create_rectangle(0,0,w,36,fill=BG,outline="")
             c.tag_lower(header)

@@ -31,8 +31,9 @@ GETTING STARTED
 INTERFACE AND CONTROLS
 - Your confirmed character is highlighted in gold in combat rankings and saved combat history. Drag and drop ranking tabs to reorder them; Luciole remembers the order.
 - Insert: minimize/restore in the Windows taskbar; click the taskbar icon to restore.
+- ZQSD / WASD: return focus to FFXIV while Luciole is focused (no forwarded input). Disable in Settings > Hotkeys; XInput left-stick return is optional. Not active in text fields or shortcut capture.
 - Luciole is always independently movable; drag it to any monitor and maximize it there. It remains above FFXIV when the game is foreground, but not above unrelated applications.
-- End: exit. Page Up / Page Down: switch combat categories.
+- Alt+F4 or the window close button: exit. Page Up / Page Down: switch combat categories.
 - Combat and Professions tabs remain accessible while waiting for data.
 - The square window button maximizes within the monitor work area, preserving taskbar access; press again to restore the previous size.
 - Minimizing does not stop collection. Long lists can be scrolled with the mouse wheel or vertical scrollbar.
@@ -134,7 +135,8 @@ PRISE EN MAIN
 INTERFACE ET COMMANDES
 - Votre personnage identifié est surligné en doré dans les classements et l'historique des combats. Glissez les onglets pour les réorganiser ; Luciole mémorise leur ordre.
 - Inser : réduire/restaurer dans la barre des tâches Windows ; cliquer sur l'icône pour restaurer.
-- Fin : quitter. Page haut / Page bas : changer de catégorie de combat.
+- ZQSD / WASD : redonner le focus à FFXIV lorsque Luciole a le focus, sans transmettre la touche. Désactivable dans Paramètres > Raccourcis ; retour par stick gauche XInput optionnel. Inactif pendant la saisie de texte ou l'enregistrement d'un raccourci.
+- Alt+F4 ou croix de la fenêtre : quitter. Page haut / Page bas : changer de catégorie de combat.
 - Les onglets Combat et Métiers restent accessibles pendant l'attente de données.
 - Le bouton carré agrandit la fenêtre à la zone de travail du moniteur choisi, sans masquer la barre des tâches ; appuyer de nouveau restaure la taille précédente.
 - Luciole est toujours déplaçable sur l’écran voulu. Elle reste au premier plan lorsque FFXIV est actif, sans recouvrir les autres applications.
