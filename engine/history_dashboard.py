@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from __future__ import annotations
 from datetime import datetime
+from engine.timeline import timeline_rows, time_label
 
 CARD="#20242a"
 HEAD="#30343a"
@@ -22,6 +23,24 @@ _LABELS={
     "saved":("Combats enregistrés","Recorded fights","Gespeicherte Kämpfe","記録した戦闘"),
     "all":("Toutes les données","All data","Alle Daten","全データ"),
 }
+_LABELS.update({
+    "timeline":("Chronologie","Timeline","Zeitverlauf","タイムライン"),
+    "all_events":("Tout","All","Alle","すべて"),
+    "actions":("Actions","Actions","Aktionen","アクション"),
+    "gaps":("Intervalles","Intervals","Abstände","間隔"),
+    "kos":("K.O.","K.O.","K.O.","戦闘不能"),
+    "personal":("Vos actions, K.O. observés","Your actions, observed K.O.s","Eigene Aktionen, beobachtete K.O.","自身のアクションと戦闘不能"),
+    "caveat":("Intervalle sans action observée ≥ 5 s.","Interval without an observed action ≥ 5s.","Abstand ohne beobachtete Aktion ≥ 5 s.","観測されたアクション間隔 ≥ 5秒。"),
+    "caveat2":("Cela ne prouve pas une inactivité.","This does not prove inactivity.","Kein Nachweis von Untätigkeit.","非活動の証明ではありません。"),
+    "unavailable":("Chronologie non enregistrée.","Timeline not recorded.","Zeitverlauf nicht aufgezeichnet.","タイムライン未記録。"),
+    "old":("Combat ancien ou limite de conservation atteinte.","Older battle or retention limit reached.","Alter Kampf oder Aufbewahrungslimit erreicht.","過去の戦闘または保存上限。"),
+    "empty_events":("Aucun événement observé pour ce filtre.","No observed events for this filter.","Keine beobachteten Ereignisse für diesen Filter.","該当する観測イベントなし。"),
+    "truncated":("Chronologie partielle (limite atteinte).","Partial timeline (limit reached).","Teilweiser Zeitverlauf (Limit erreicht).","タイムラインは一部のみ（上限）。"),
+    "gap":("Intervalle sans action observée","Interval without observed action","Abstand ohne beobachtete Aktion","アクション未観測間隔"),
+    "ko":("K.O. observé","Observed K.O.","Beobachtetes K.O.","戦闘不能を観測"),
+    "you":("Vous","You","Du","自分"),
+    "from_start":("Depuis le premier effet observé","From first observed effect","Seit erstem beobachteten Effekt","最初の観測効果から"),
+})
 _LANGS=("fr","en","de","ja")
 
 
@@ -86,7 +105,8 @@ class HistoryDashboard:
             self.history_id=None;self.history_offset=0
             self.draw_history_list_dashboard(store,compact)
             return
-        self.draw_history_detail_dashboard(data,compact)
+        if getattr(self,"history_timeline",False):self.draw_history_timeline(data,store.get_timeline(self.history_id),compact)
+        else:self.draw_history_detail_dashboard(data,compact)
 
     def draw_history_list_dashboard(self,store,compact):
         w=self.W;h=self.H-self.footer_extra()
@@ -168,11 +188,14 @@ class HistoryDashboard:
         rows=data.get("actors",[])
         note=zone if small else self.t("history_note")+" · "+self.t("history_count",n=len(rows))
         note_y=title_y+22 if small else title_y+39
-        self.dash_text(l,note_y,note,10 if small else 13,self.MUTED,width=width)
+        timeline_w=99 if small else 145
+        self.dash_text(l,note_y,note,10 if small else 13,self.MUTED,width=max(16,width-timeline_w-8))
+        timeline_h=20 if small else 28
+        self.history_dash_button("timeline",None,r-timeline_w,note_y-timeline_h/2,r,note_y+timeline_h/2,self.history_dash_label("timeline"),10 if small else 13)
         pages,name_w,cw=history_columns(width,small)
         self.history_col=max(0,min(self.history_col,len(pages)-1))
         metrics=pages[self.history_col]
-        sort_y=note_y+18 if small else note_y+27
+        sort_y=note_y+24 if small else note_y+32
         label=self.t("history_actor" if self.history_sort=="name" else "history_"+self.history_sort)
         label+= " ↓" if self.history_desc else " ↑"
         if len(pages)>1:
@@ -231,3 +254,63 @@ class HistoryDashboard:
                                k==self.history_sort,width=colw-7)
             self.history_boxes.append(("actor",v["id"],l,y,r,y+rh))
         self.draw_scrollbar("history_offset",w-6,row_y,bottom,len(rows),cap)
+
+    def draw_history_timeline(self,battle,data,compact):
+        w=self.W;h=self.H-self.footer_extra();small=compact or w<390
+        l=8 if small else 12;r=w-l-4;width=r-l
+        top=40 if small else 50;bh=24 if small else 34;bw=58 if small else 80
+        t=self.history_dash_label
+        self.history_dash_button("back",None,r-bw,top,r,top+bh,self.t("back"),11)
+        self.dash_text(l,top+bh/2,t("timeline"),17 if small else 28,self.TEXT,True,width=width-bw-10)
+        y=top+bh+13
+        self.dash_text(l,y,self.zone_label(battle.get("zone_id"),battle.get("zone","")),11 if small else 15,self.GOLD,True,width=width)
+        y+=18 if small else 25
+        self.dash_text(l,y,t("personal"),10 if small else 13,self.TEXT,width=width)
+        y+=14 if small else 20
+        self.dash_text(l,y,t("from_start"),9 if small else 11,self.MUTED,width=width)
+        y+=14 if small else 20
+        self.dash_text(l,y,t("caveat"),9 if small else 11,self.MUTED,width=width)
+        y+=14 if small else 18
+        self.dash_text(l,y,t("caveat2"),9 if small else 11,self.MUTED,width=width)
+        y+=13 if small else 18
+        kind=getattr(self,"timeline_filter","all")
+        rows=timeline_rows(data,battle.get("local_id"),kind)
+        if rows is None:
+            self.surface(l,y,r,y+(60 if small else 80),CARD,radius=6)
+            self.dash_text(l+7,y+15,t("unavailable"),11 if small else 15,self.TEXT,True,width=width-14)
+            self.dash_text(l+7,y+35,t("old"),9 if small else 12,self.MUTED,width=width-14)
+            return
+        gap=3 if small else 6;cell=(width-gap*3)/4;button_h=24 if small else 32
+        for i,(name,label) in enumerate((("all","all_events"),("action","actions"),("gap","gaps"),("ko","kos"))):
+            x=l+i*(cell+gap);self.history_dash_button("timeline_filter",name,x,y,x+cell,y+button_h,t(label),10 if small else 12,selected=name==kind)
+        y+=button_h+8
+        if data.get("omitted",0):
+            self.dash_text(l,y+6,t("truncated"),9 if small else 12,self.GOLD,width=width);y+=17 if small else 22
+        if not rows:
+            self.dash_text(l,y+16,t("empty_events"),10 if small else 13,self.MUTED,width=width);return
+        rh=34 if small else 45;step=rh+3;bottom=h-29
+        cap=max(1,int((bottom-y+3)//step))
+        self.history_offset=max(0,min(self.history_offset,max(0,len(rows)-cap)))
+        actors={a.get("id"):a for a in battle.get("actors",[])}
+        for i,(at,event,value,other) in enumerate(rows[self.history_offset:self.history_offset+cap]):
+            yy=y+i*step
+            if yy+rh>bottom:break
+            color=self.GOLD if event=="gap" else self.DANGER if event=="ko" else self.SUCCESS
+            self.surface(l,yy,r,yy+rh,CARD,radius=5)
+            self.surface(l,yy+3,l+3,yy+rh-3,color,radius=1)
+            tx=l+9;tw=64 if small else 100
+            self.dash_text(tx,yy+rh/2,time_label(at),10 if small else 13,color,True,width=tw-6)
+            x=tx+tw
+            if event=="action":
+                label=self.skill_label(value)
+                sub=t("actions")+" · "+self.leveling_job_name(other)
+            elif event=="gap":
+                label=f"{value/1000:.1f} s · "+t("gaps")
+                sub=t("gap")
+            else:
+                actor=actors.get(value,{})
+                name=t("you") if value==battle.get("local_id") else self.actor_label(actor.get("name",value),actor.get("npc_id"))
+                label=t("ko")+" · "+name;sub=t("kos")
+            self.dash_text(x,yy+(10 if small else 15),label,11 if small else 15,self.TEXT,True,width=max(12,r-x-8))
+            self.dash_text(x,yy+(24 if small else 32),sub,9 if small else 12,self.MUTED,width=max(12,r-x-8))
+        self.draw_scrollbar("history_offset",w-6,y,bottom,len(rows),cap)

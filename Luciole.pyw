@@ -14,6 +14,7 @@ from engine.farm_tools_ui import FarmToolsUI, FARM_TOOLS_I18N
 from engine.planner_dashboard import PlannerDashboard, PLANNER_I18N
 from engine.coach_dashboard import CoachDashboard
 from engine.history_dashboard import HistoryDashboard
+from engine.timeline import TimelineCapture, MAX_BATTLES as TIMELINE_MAX_BATTLES, VERSION as TIMELINE_VERSION
 from engine.breadcrumbs import BreadcrumbUI, BREADCRUMB_I18N
 from engine.professions_dashboard import ProfessionsDashboard, DASH_I18N, dashboard_variant, draw_close_glyph
 from engine.leveling_ui import LevelingUI, LEVEL_I18N
@@ -678,6 +679,7 @@ class Session:
     history_dirty: bool=False
     duty_id: int=0
     zone_segment: int=0
+    timeline: TimelineCapture=field(default_factory=TimelineCapture)
     coach_actions: list=field(default_factory=list)
     coach_seen: dict=field(default_factory=dict)
     coach_level: int|None=None
@@ -874,13 +876,20 @@ def coach_job_stats(records,job):
                      longest=max(longest) if longest else None)
 
 class HistoryStore:
-    """Local summaries only; no raw traffic, ACT logs, or remote storage."""
+    """Local summaries and bounded observed chronology; no raw traffic or remote storage."""
     def __init__(self,offline=False):
-        self.persistent=not offline;self.coach_cache=None;self.coach_candidate_cache=None
+        self.persistent=not offline;self.coach_cache=None;self.coach_candidate_cache=None;self.timeline_cache=None
         try:self.db=sqlite3.connect(":memory:" if offline else str(Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"DottyRaidMeterDirect.history.sqlite3"),timeout=1)
         except sqlite3.Error:self.db=sqlite3.connect(":memory:");self.persistent=False
         self.db.execute("CREATE TABLE IF NOT EXISTS battles (id TEXT PRIMARY KEY, started REAL, zone TEXT, duration REAL, actors INTEGER, data TEXT)")
         self.db.execute("CREATE INDEX IF NOT EXISTS battles_started ON battles(started DESC)");self.db.commit()
+        self.timeline_available=True
+        try:
+            self.db.execute("CREATE TABLE IF NOT EXISTS battle_timeline (id TEXT PRIMARY KEY, started REAL, payload TEXT)")
+            self.db.execute("CREATE INDEX IF NOT EXISTS timeline_started ON battle_timeline(started DESC)");self.db.commit()
+        except sqlite3.Error:
+            self.timeline_available=False
+            self.db.rollback()
     def save(self,session):
         if not session or not session.full_stats or not session.history_dirty:return
         duration=session.duration() if session.duty_id else max(1,session.full_last-session.full_start)
@@ -898,10 +907,33 @@ class HistoryStore:
         try:
             self.db.execute("INSERT OR REPLACE INTO battles VALUES (?,?,?,?,?,?)",(session.history_id,session.full_start,session.zone,duration,len(actors),json.dumps(data,ensure_ascii=False)))
             self.db.commit();session.history_dirty=False;self.coach_cache=None;self.coach_candidate_cache=None
-        except sqlite3.Error:pass
+        except sqlite3.Error:return
+        # Optional chronology never blocks the original battle summary/coach.
+        if self.timeline_available:
+            capture=session.timeline
+            sig=(capture.revision,session.full_last,len(session.hostile),len(session.official))
+            if capture.saved_signature!=sig:
+                try:
+                    payload=capture.snapshot(session.full_start,session.windows())
+                    self.db.execute("INSERT OR REPLACE INTO battle_timeline VALUES (?,?,?)",(session.history_id,session.full_start,json.dumps(payload,separators=(",",":"))))
+                    self.db.execute("DELETE FROM battle_timeline WHERE id IN (SELECT id FROM battle_timeline ORDER BY started DESC,id DESC LIMIT -1 OFFSET ?)",(TIMELINE_MAX_BATTLES,))
+                    self.db.commit();capture.saved_signature=sig;self.timeline_cache=None
+                except (sqlite3.Error,ValueError,TypeError):self.db.rollback()
     def list(self,offset,limit):
         return self.db.execute("SELECT id,started,zone,duration,actors,json_extract(data,'$.zone_id') FROM battles ORDER BY started DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()
     def count(self):return self.db.execute("SELECT count(*) FROM battles").fetchone()[0]
+    def get_timeline(self,ident):
+        if self.timeline_cache is not None and self.timeline_cache[0]==ident:return self.timeline_cache[1]
+        if not self.timeline_available:return None
+        try:row=self.db.execute("SELECT payload FROM battle_timeline WHERE id=?",(ident,)).fetchone()
+        except sqlite3.Error:return None
+        data=None
+        if row:
+            try:
+                candidate=json.loads(row[0])
+                if isinstance(candidate,dict) and candidate.get("version")==TIMELINE_VERSION and isinstance(candidate.get("events"),list):data=candidate
+            except (ValueError,TypeError):pass
+        self.timeline_cache=(ident,data);return data
     def coach_candidates(self):
         if self.coach_candidate_cache is None:
             self.coach_candidate_cache=[]
@@ -1188,7 +1220,9 @@ class Reader:
             # Capture only the confirmed local player's executed action IDs;
             # other players never enter the private Coach sequence.
             if self.current and self.identity_confirmed and LAB.actor_id(e.source)==self.avatar.local and self.avatar.job in JOBS:
-                self.current.coach_action(e.t/1000,self.avatar.job,e.action,e.sequence,self.avatar.level)
+                ss=self.current
+                ss.coach_action(e.t/1000,self.avatar.job,e.action,e.sequence,self.avatar.level)
+                if self.job_confirmed and ss.hostile and ss.timeline.action(e.t/1000,ss.zone_segment,self.avatar.job,e.action,e.sequence):ss.history_dirty=True
             return
         if isinstance(e,LAB.GatherReceipt):
             # Own successful resource receipt can establish identity without zoning.
@@ -1445,6 +1479,9 @@ class Reader:
             if hist_key in ss.full_stats or player(key) and ss.full_stats:
                 self.history_meta(e.actor);ss.full_stats[hist_key]["deaths"]+=1;ss.full_last=max(ss.full_last,t);ss.history_dirty=True
             if player(key):
+                # Only deaths of players already present in this battle, not strangers
+                # whose unrelated packets happen to be observed nearby.
+                if ss.full_stats and (key in ss.party or key==ss.local_id) and ss.timeline.ko(t,ss.zone_segment,key):ss.history_dirty=True
                 ss.party.add(key);self.sync(e.actor);ss.hostile.append(t);ss.add(t,key,"deaths",1)
             if key in ss.owners:
                 ss.active.add(ss.owners[key]);ss.hostile.append(t);ss.pet_add(t,key,"deaths",1)
@@ -1893,7 +1930,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         self.icons=IconCache(enabled=not preview and not smoke);self.icon_images=collections.OrderedDict()
         self.display=dict(DISPLAY_DEFAULTS);self.detail_key=None;self.detail_session=None;self.detail_scroll=0;self.row_boxes=[];self.detail_back=None
         self.seen_victory=getattr(reader,"latest_victory",None)
-        self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_col=0
+        self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_timeline=False;self.timeline_filter="all";self.history_col=0
         self.history_sort="dps";self.history_desc=True;self.history_boxes=[];self.coach_open=False;self.coach_return=False;self.coach_job=None;self.coach_choose=False;self.coach_identity=None
         self.release=ReleaseCheck()
         self.luciole_release=ReleaseCheck(LUCIOLE_INSTALLED,LUCIOLE_RELEASE_API)
@@ -2090,7 +2127,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         elif action=="maximize":self.toggle_maximize()
         elif action=="close":self.quit_app()
         elif action=="history":
-            self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
+            self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
         elif action=="settings":
             self.history_open=False;self.toggle_settings()
     def draw_window_buttons(self,w,waiting=False):
@@ -2572,10 +2609,13 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                     elif action=="coach_battle":
                         self.history_id,self.history_actor=value;self.coach_open=False;self.coach_return=True;self.coach_report=True;self.history_offset=0
                     elif action=="coach_stats":self.coach_report=False;self.history_offset=0
-                    elif action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0;self.coach_return=False
+                    elif action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0;self.coach_return=False;self.history_timeline=False
+                    elif action=="timeline":self.history_timeline=True;self.timeline_filter="all";self.history_offset=0
+                    elif action=="timeline_filter":self.timeline_filter=value;self.history_offset=0
                     elif action=="actor":self.history_actor=value;self.history_offset=0
                     elif action=="back":
-                        if self.coach_return:
+                        if getattr(self,"history_timeline",False):self.history_timeline=False
+                        elif self.coach_return:
                             self.coach_return=False;self.coach_open=True;self.history_id=None;self.history_actor=None
                         elif self.coach_choose:self.coach_choose=False
                         elif self.coach_open:self.coach_open=False
@@ -3951,7 +3991,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if self.minimized or not self.waiting_token:return
         menu=tk.Menu(self.root,tearoff=False,bg=self.CARD,fg=self.TEXT,activebackground="#35302a",activeforeground="#e8d8ba")
         def history():
-            self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
+            self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
         menu.add_command(label=self.t("tab_combat"),command=self.moogle_command(lambda:self.select_tab("combat")))
         menu.add_command(label=self.t("tab_farm"),command=self.moogle_command(lambda:self.select_tab("farm")))
         menu.add_separator()
@@ -3992,7 +4032,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.main_tab_boxes.append((target,x1,39,x2,64))
     def page_context_key(self):
         return (self.mode,self.history_open,self.settings_open,self.detail_key,
-                self.history_id,self.history_actor,self.coach_open,self.coach_choose,getattr(self,"coach_report",None),
+                self.history_id,self.history_actor,self.coach_open,self.coach_choose,getattr(self,"coach_report",None),getattr(self,"history_timeline",False),getattr(self,"timeline_filter",None),
                 self.farm_compare,self.recipe_open,self.recipe_category,self.recipe_job,
                 self.recipe_id,getattr(self,"farm_recipe_purpose",None),getattr(self,"farm_from_leveling",False),getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
                 getattr(self,"lv_category",None),self.settings_tab if self.settings_open else None)
