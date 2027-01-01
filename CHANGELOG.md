@@ -7,6 +7,8 @@
 - Return focus to the game with ZQSD / WASD or the left stick of an XInput controller while Luciole is focused, enabled by default and independently configurable. No forwarded input. / Retour au jeu par ZQSD / WASD ou stick gauche XInput lorsque Luciole a le focus, activé par défaut et configurable séparément. Aucune transmission de saisie.
 - Show the original waiting character until the current character/job is confirmed. / Afficher le personnage d'attente jusqu'à la confirmation du personnage et de son job.
 
+- Improved reliability of the hidden Easter egg. / Fiabilité de l'easter egg améliorée.
+
 ## 2.0.2
 
 - Added an Easter egg. / Ajout d'un easter egg.
