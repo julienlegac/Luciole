@@ -117,10 +117,11 @@ class CoachDashboard:
             self.dash_text(l,y+row+17,t('coach_no_plan'),12,MUTED,width=span);return
         copy='\n'.join(f'{i+1}. {step.label(self.language)}' for i,step in enumerate(result.steps))
         if result.complete and copy:
-            if build_macro(result,macro_language(self.language)):
+            macro=build_macro(result,macro_language(self.language))
+            if macro:
                 wing=(span-8)/3
                 self.dash_button(l+wing+4,y,r-wing-4,y+row,t('coach_copy'),'tool_craft_copy',copy,size=9 if small else 12)
-                self.dash_button(r-wing,y,r,y+row,t('macro'),'tool_macro_open',active=True,size=10 if small else 12)
+                self.dash_button(r-wing,y,r,y+row,(t('macro')+' ('+str(len(macro.blocks))+')') if len(macro.blocks)>1 else t('macro'),'tool_macro_open',active=True,size=10 if small else 12)
             else:self.dash_button(r-min(146,span*.52),y,r,y+row,t('coach_copy'),'tool_craft_copy',copy,active=True,size=10 if small else 12)
         y+=row+pad
         zero_final=result.complete and final and final.durability==0
@@ -192,6 +193,9 @@ class CoachDashboard:
         language=self.craft_macro_language or macro_language(self.language)
         macro=build_macro(self.craft_coach_result,language)
         y=recipe_bottom+(10 if small else 16)
+        if macro and len(macro.blocks)>1:
+            self.dash_text(l,y,t('macro_needed',total=len(macro.blocks)),12 if small else 17,GOLD,True,width=span);y+=17 if small else 25
+            self.dash_text(l,y,t('macro_order'),9 if small else 12,TEXT,True,width=span);y+=13 if small else 18
         self.dash_text(l,y,t('macro_lang'),10 if small else 13,MUTED,width=span)
         y+=10 if small else 20
         width=(span-3*g)/4
@@ -207,16 +211,35 @@ class CoachDashboard:
         y+=12 if small else 20
         self.dash_text(l,y+4,t('macro_caveat'),9 if small else 11,MUTED,width=span)
         y+=12 if small else 20
-        if len(macro.blocks)>1:
-            self.dash_text(l,y+4,t('macro_manual'),9 if small else 11,MUTED,width=span)
-            y+=13 if small else 20
-        arrow=29 if small else 42
-        if idx>0:self.dash_button(l,y,l+arrow,y+row,'<','tool_macro_block',idx-1,size=12)
-        if idx+1<len(macro.blocks):self.dash_button(r-arrow,y,r,y+row,'>','tool_macro_block',idx+1,size=12)
-        self.dash_text((l+r)/2,y+row/2,t('macro_block',n=idx+1,total=len(macro.blocks)),11 if small else 14,TEXT,True,'center',span-2*arrow)
+        total=len(macro.blocks);copied=getattr(self,'craft_macro_copied',set())
+        last=getattr(self,'craft_macro_last_copy',None)
+        if total>1:
+            self.dash_text(l,y+4,t('macro_paste_separate'),9 if small else 11,MUTED,width=span);y+=13 if small else 18
+            # Explicit numbered tabs, not invisible previous/next arrows. A check
+            # means copied only, never executed; language changes clear the marks.
+            tab_w=(span-(total-1)*g)/total
+            for i in range(total):
+                x=l+i*(tab_w+g)
+                label=f'{i+1}/{total}'+(' ✓' if i in copied else '')
+                self.dash_button(x,y,x+tab_w,y+row,label,'tool_macro_block',i,active=i==idx,size=10 if small else 13)
+            y+=row+g
+        else:
+            self.dash_text(l,y+row/2,t('macro_block',n=idx+1,total=total),11 if small else 14,TEXT,True,width=span)
+            y+=row+g
+        label=t('macro_copied_number' if idx in copied else 'macro_copy_number',n=idx+1,total=total)
+        can_next=idx in copied and idx+1<total
+        bx=l+(span-g)/2 if can_next else r
+        self.dash_button(l,y,bx,y+row,label,'tool_macro_copy',active=True,size=10 if small else 13)
+        if can_next:self.dash_button(bx+g,y,r,y+row,t('macro_copy_number',n=idx+2,total=total),'tool_macro_copy_next',size=10 if small else 13)
         y+=row+g
-        self.dash_button(l,y,r,y+row,self.tool_notice or t('macro_copy'),'tool_macro_copy',active=True,size=11 if small else 13)
-        y+=row+g
+        if last is not None:
+            self.dash_text(l,y+4,t('macro_copied_number',n=last+1,total=total),10 if small else 12,self.SUCCESS,True,width=span);y+=14 if small else 19
+            if can_next:
+                self.dash_text(l,y+4,t('macro_paste_next'),9 if small else 11,MUTED,width=span);y+=14 if small else 18
+            elif total>1:
+                self.dash_text(l,y+4,t('macro_copy_progress',copied=len(copied),total=total),9 if small else 11,MUTED,width=span);y+=14 if small else 18
+        else:
+            self.dash_text(l,y+4,t('macro_block',n=idx+1,total=total),10 if small else 12,MUTED,width=span);y+=14 if small else 18
         lines=macro.blocks[idx].splitlines()
         step=26 if small else 27
         cap=max(0,int((bottom-y)//step))

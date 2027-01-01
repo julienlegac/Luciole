@@ -113,6 +113,13 @@ _lang("macro_block","Macro {n}/{total}","Macro {n}/{total}","Makro {n}/{total}",
 _lang("macro_copy","Copier cette macro","Copy this macro","Makro kopieren","このマクロをコピー")
 _lang("macro_copied","Macro copiée","Macro copied","Makro kopiert","マクロをコピーしました")
 _lang("macro_manual","Lancer les blocs dans l'ordre, manuellement.","Run blocks manually in order.","Blöcke manuell der Reihe nach starten.","順番に手動実行してください。")
+_lang("macro_needed","{total} macros nécessaires","{total} macros required","{total} Makros erforderlich","{total}個のマクロが必要")
+_lang("macro_order","Exécute toutes les macros dans l’ordre.","Run every macro manually in order.","Alle Makros der Reihe nach ausführen.","全マクロを順番に手動実行。")
+_lang("macro_paste_separate","Colle chaque bloc dans une macro distincte.","Paste each block into a separate macro.","Jeden Block in ein eigenes Makro einfügen.","各ブロックを別のマクロに貼り付け。")
+_lang("macro_copy_number","Copier macro {n}/{total}","Copy macro {n}/{total}","Makro {n}/{total} kopieren","マクロ {n}/{total} をコピー")
+_lang("macro_copied_number","Macro {n}/{total} copiée","Macro {n}/{total} copied","Makro {n}/{total} kopiert","マクロ {n}/{total} コピー済み")
+_lang("macro_paste_next","Colle-la en jeu avant de copier la suivante.","Paste it in game before copying the next.","Vor dem nächsten Kopieren im Spiel einfügen.","次をコピーする前にゲームへ貼り付け。")
+_lang("macro_copy_progress","{copied}/{total} copiées · à lancer en jeu","{copied}/{total} copied · run in game","{copied}/{total} kopiert · im Spiel starten","{copied}/{total} コピー済み・ゲームで実行")
 _lang("macro_unavailable","Noms d'actions du jeu indisponibles.","Game action names unavailable.","Spielaktionsnamen nicht verfügbar.","アクション名が利用できません。")
 _lang("macro_back","Rotation","Rotation","Rotation","手順")
 
@@ -166,7 +173,7 @@ class FarmToolsUI:
         self.craft_coach_view="input"
         self.craft_validation_active=False
         self.craft_gear_choices=();self.craft_gear_loaded=False
-        self.craft_macro_language=None;self.craft_macro_block=0
+        self.craft_macro_language=None;self.craft_macro_block=0;self.craft_macro_copied=set();self.craft_macro_last_copy=None
         self.craft_coach_manip=False;self.craft_live_applied=None;self.craft_live_source="manual";self.craft_initial_fields=None
     def tool_t(self,key,**values):return self.t("tool_"+key,**values)
     def tool_focus(self,entry):
@@ -361,26 +368,33 @@ class FarmToolsUI:
             from engine.craft_macro import build_macro,macro_language
             language=macro_language(self.language)
             if build_macro(self.craft_coach_result,language):
-                self.craft_macro_language=language;self.craft_macro_block=0
+                self.craft_macro_language=language;self.craft_macro_block=0;self.craft_macro_copied=set();self.craft_macro_last_copy=None
                 self.craft_coach_view="macro";self.farm_scroll=0
         elif action=="tool_macro_back":
             self.craft_coach_view="result";self.farm_scroll=0
         elif action=="tool_macro_lang":
             from engine.craft_macro import CLIENT_LANGUAGES
             if value in CLIENT_LANGUAGES:
-                self.craft_macro_language=value;self.craft_macro_block=0;self.farm_scroll=0
+                self.craft_macro_language=value;self.craft_macro_block=0;self.craft_macro_copied=set();self.craft_macro_last_copy=None;self.farm_scroll=0
         elif action=="tool_macro_block":
             from engine.craft_macro import build_macro
             macro=build_macro(self.craft_coach_result,self.craft_macro_language)
             if macro:
                 self.craft_macro_block=max(0,min(len(macro.blocks)-1,int(value)));self.farm_scroll=0
-        elif action=="tool_macro_copy":
+        elif action in ("tool_macro_copy","tool_macro_copy_next"):
             from engine.craft_macro import build_macro
             macro=build_macro(self.craft_coach_result,self.craft_macro_language)
-            if macro and 0<=self.craft_macro_block<len(macro.blocks):
-                self.root.clipboard_clear()
-                self.root.clipboard_append(macro.blocks[self.craft_macro_block])
-                self.tool_notice=self.tool_t("macro_copied")
+            if macro:
+                idx=self.craft_macro_block
+                if action=="tool_macro_copy_next":
+                    if idx not in self.craft_macro_copied:return True
+                    idx+=1
+                if 0<=idx<len(macro.blocks):
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(macro.blocks[idx])
+                    self.craft_macro_block=idx;self.craft_macro_copied.add(idx);self.craft_macro_last_copy=idx
+                    self.farm_scroll=0
+                    self.tool_notice=self.tool_t("macro_copied_number",n=idx+1,total=len(macro.blocks))
         self.draw()
         if action=="tool_craft_calc" and getattr(self,"craft_validation_active",False) and getattr(self,"page_max",0):
             # Keep validation and the clicked control in view even with a small physical window.
