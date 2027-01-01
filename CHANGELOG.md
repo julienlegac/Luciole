@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.4
+
+- Generate native FFXIV crafting macros in FR/EN/DE/JA, with up to 20 lines per block; numbered tabs, explicit order, separate copying and copied-block feedback. Copy and run every required block manually. / Macros natives FFXIV en FR/EN/DE/JA, jusqu'à 20 lignes par bloc ; onglets numérotés, ordre explicite et copie distincte avec confirmation. Copier et exécuter manuellement tous les blocs nécessaires.
+- Prioritize quality among feasible complete crafting plans and model Trained Perfection; no guaranteed maximum quality or HQ. Always verify in trial synthesis. / Recherche de rotations complètes privilégiant la qualité et prise en compte de Main suprême ; qualité maximale et HQ non garantis. Vérifier en synthèse d'essai.
+- Display unmet crafting prerequisites with actual and required values; suggest compatible crafted/tradeable equipment by job, level and slot, with verified NQ/HQ item stats, crafting route, recipe books and Lodestone links. Current gear is unknown; no guaranteed stat gain. Setup generates the new pinned local catalog. / Prérequis artisanat chiffrés ; équipements fabricables/échangeables compatibles selon le métier, le niveau et l'emplacement, statistiques NQ/HQ, fabrication, livres requis et liens Lodestone. Équipement porté inconnu, gains non garantis. Setup génère le nouveau catalogue local épinglé.
+- Limit foreground behavior to the verified FFXIV game window, and center the close icon. / Premier plan limité à la vraie fenêtre FFXIV et croix de fermeture centrée.
+- Add History > fight details > Timeline for newly captured encounters: confirmed personal actions, observed K.O.s and intervals of at least five seconds between observed personal actions. No inferred inactivity, no reconstruction of old encounters; bounded local retention. / Ajout de la chronologie (Historique > détail du combat) pour les nouveaux combats enregistrés : actions personnelles confirmées, K.O. observés et intervalles d'au moins cinq secondes entre actions observées. Aucune inactivité déduite ni reconstruction des anciens combats ; conservation locale limitée.
+- Add regression coverage verifying market purchases are excluded from profession receipts. / Ajout d'un test de non-régression vérifiant l'exclusion des achats du marché du suivi des métiers.
+
 ## 2.0.3
 
 - Improve overlay stability: keep periodic refresh running after recoverable errors and add a bounded, local diagnostic log. The reported unexpected closures are not yet attributed to a confirmed cause. / Amélioration de la stabilité : reprise de l'actualisation après une erreur récupérable et journal de diagnostic local, de taille limitée. La cause des fermetures signalées n'est pas encore confirmée.
