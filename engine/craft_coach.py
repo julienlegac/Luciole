@@ -69,6 +69,7 @@ class Plan:
     progress: int
     message: str
     assumption: str = 'Normal condition only; estimates are not a guarantee. Confirm in trial synthesis. Replan if conditions or stats differ.'
+    initial_cp: int | None = None
 
 @dataclass(frozen=True)
 class _State:
@@ -154,7 +155,7 @@ def simulate_rotation(level, craftsmanship, control, cp, recipe, actions, initia
         if n is None:return Plan(tuple(steps),False,s.quality,s.progress,'Unsupported, invalid or unsafe action: '+action)
         s=n;steps.append(Step(action,s.progress,s.quality,s.durability,s.cp))
     complete=s.progress>=recipe.difficulty and s.quality>=recipe.required_quality
-    return Plan(tuple(steps),complete,s.quality,s.progress,'Estimated complete' if complete else 'Not completed')
+    return Plan(tuple(steps),complete,s.quality,s.progress,'Estimated complete' if complete else 'Not completed',initial_cp=cp)
 
 
 def plan_rotation(level, craftsmanship, control, cp, recipe, initial_quality=0, manipulation=False):

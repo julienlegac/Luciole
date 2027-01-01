@@ -100,6 +100,18 @@ _lang("op_error","Données du marché indisponibles.","Market data unavailable."
 
 JOBS={8:"CRP",9:"BSM",10:"ARM",11:"GSM",12:"LTW",13:"WVR",14:"ALC",15:"CUL",16:"MIN",17:"BTN",18:"FSH"}
 
+_lang("macro","Macro","Macro","Makro","マクロ")
+_lang("macro_title","Macro d'artisanat","Crafting macro","Handwerksmakro","製作マクロ")
+_lang("macro_lang","Langue du jeu","Game language","Spielsprache","ゲーム言語")
+_lang("macro_ps","PS simulés : {used}/{available}","Simulated CP: {used}/{available}","Simulierte HP: {used}/{available}","試算CP：{used}/{available}")
+_lang("macro_caveat","Test en synthèse d'essai • états normaux","Trial synthesis first • normal conditions","Erst Probesynthese • normaler Zustand","製作練習で確認・通常状態")
+_lang("macro_block","Macro {n}/{total}","Macro {n}/{total}","Makro {n}/{total}","マクロ {n}/{total}")
+_lang("macro_copy","Copier cette macro","Copy this macro","Makro kopieren","このマクロをコピー")
+_lang("macro_copied","Macro copiée","Macro copied","Makro kopiert","マクロをコピーしました")
+_lang("macro_manual","Lancer les blocs dans l'ordre, manuellement.","Run blocks manually in order.","Blöcke manuell der Reihe nach starten.","順番に手動実行してください。")
+_lang("macro_unavailable","Noms d'actions du jeu indisponibles.","Game action names unavailable.","Spielaktionsnamen nicht verfügbar.","アクション名が利用できません。")
+_lang("macro_back","Rotation","Rotation","Rotation","手順")
+
 class FarmToolsUI:
     def init_farm_tools(self):
         self.farm_tool=None
@@ -122,6 +134,7 @@ class FarmToolsUI:
         self.craft_coach_busy=False
         self.craft_coach_queue=queue.Queue()
         self.craft_coach_view="input"
+        self.craft_macro_language=None;self.craft_macro_block=0
         self.craft_coach_manip=False;self.craft_live_applied=None;self.craft_live_source="manual";self.craft_initial_fields=None
     def tool_t(self,key,**values):return self.t("tool_"+key,**values)
     def tool_focus(self,entry):
@@ -294,6 +307,30 @@ class FarmToolsUI:
         elif action=="tool_craft_edit":self.craft_coach_view="input";self.farm_scroll=0
         elif action=="tool_craft_copy":
             if value:self.root.clipboard_clear();self.root.clipboard_append(value);self.tool_notice=self.tool_t("coach_copy_ok")
+        elif action=="tool_macro_open":
+            from engine.craft_macro import build_macro,macro_language
+            language=macro_language(self.language)
+            if build_macro(self.craft_coach_result,language):
+                self.craft_macro_language=language;self.craft_macro_block=0
+                self.craft_coach_view="macro";self.farm_scroll=0
+        elif action=="tool_macro_back":
+            self.craft_coach_view="result";self.farm_scroll=0
+        elif action=="tool_macro_lang":
+            from engine.craft_macro import CLIENT_LANGUAGES
+            if value in CLIENT_LANGUAGES:
+                self.craft_macro_language=value;self.craft_macro_block=0;self.farm_scroll=0
+        elif action=="tool_macro_block":
+            from engine.craft_macro import build_macro
+            macro=build_macro(self.craft_coach_result,self.craft_macro_language)
+            if macro:
+                self.craft_macro_block=max(0,min(len(macro.blocks)-1,int(value)));self.farm_scroll=0
+        elif action=="tool_macro_copy":
+            from engine.craft_macro import build_macro
+            macro=build_macro(self.craft_coach_result,self.craft_macro_language)
+            if macro and 0<=self.craft_macro_block<len(macro.blocks):
+                self.root.clipboard_clear()
+                self.root.clipboard_append(macro.blocks[self.craft_macro_block])
+                self.tool_notice=self.tool_t("macro_copied")
         self.draw();return True
     def start_opportunities(self):
         if self.opp_scanner and self.opp_progress and not self.opp_progress.done:return

@@ -41,8 +41,9 @@ class BreadcrumbUI:
             trail.append((name,"farm_recipe"))
         if self.farm_tool and not self.farm_recipe_purpose:
             trail.append((t("tool_"+self.farm_tool),"farm_tool_input"))
-        if self.farm_tool=="craftcoach" and self.craft_coach_view=="result":
-            trail.append((t("crumb_rotation"),None))
+        if self.farm_tool=="craftcoach" and self.craft_coach_view in ("result","macro"):
+            trail.append((t("crumb_rotation"),"farm_rotation" if self.craft_coach_view=="macro" else None))
+            if self.craft_coach_view=="macro":trail.append((t("tool_macro"),None))
         if self.farm_compare:
             trail.append((item_name,None))
         return trail
@@ -85,6 +86,8 @@ class BreadcrumbUI:
             self.reset_farm_navigation()
         elif action=="farm_leveling":
             self.reset_farm_navigation();self.mode=7
+        elif action=="farm_rotation":
+            self.craft_coach_view="result";self.farm_scroll=0;self.tool_notice=""
         elif action in ("farm_picker","farm_job","farm_recipe","farm_tool_input","farm_opportunities"):
             # A jump changes only navigation, not tracked quantities, favorites, or filters.
             self.farm_compare=None;self.farm_ingredient_back=None;self.recipe_open=True

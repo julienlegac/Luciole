@@ -6,6 +6,7 @@ existing coach behaviour without altering the solver or game integration.
 """
 # SPDX-License-Identifier: GPL-3.0-only
 from engine.professions_dashboard import CARD, BUTTON, SELECTED, LINE, GOLD, TEXT, MUTED
+from engine.craft_macro import build_macro, macro_language, CLIENT_LANGUAGES
 
 class CoachDashboard:
     def draw_coach_dashboard(self,compact):
@@ -22,7 +23,7 @@ class CoachDashboard:
         row=24 if small else 34; pad=4 if small else 12
         # Header shares the neutral Return affordance and click routing.
         title_y=48 if small else 76; bw=78 if small else 108
-        self.dash_button(r-bw,title_y-row/2,r,title_y+row/2,self.t('back'),'tool_back',size=11 if small else 12)
+        self.dash_button(r-bw,title_y-row/2,r,title_y+row/2,t('macro_back') if self.craft_coach_view=='macro' else self.t('back'),'tool_macro_back' if self.craft_coach_view=='macro' else 'tool_back',size=11 if small else 12)
         self.dash_text(l,title_y,self.t('tool_craftcoach'),13 if small else 27,TEXT,True,width=span-bw-9)
         rec=self.current_tool_recipe()
         if rec is None:return
@@ -37,6 +38,9 @@ class CoachDashboard:
         if stats is None or stats.expert or stats.adjustable:
             self.dash_text(l,y+27,t('unavailable' if stats is None else 'coach_expert'),11,MUTED,width=span);return
         result=self.craft_coach_result
+        if self.craft_coach_view=='macro':
+            self._draw_macro_dashboard(l,r,title_y,row,small,bottom)
+            return
         editing=self.craft_coach_view=='input'
         final=result.steps[-1] if result and result.steps else None
         values=((t('coach_progress'),str(stats.difficulty) if editing or not result else f'{result.progress}/{stats.difficulty}'),
@@ -84,14 +88,19 @@ class CoachDashboard:
                 decoder=getattr(getattr(self.reader,'live',None),'decoder',None);diag=getattr(decoder,'craft_diagnostics',{})
                 self.dash_text(l,y+39,t('craft_stats_diag',seen=diag.get('received',0),decoded=diag.get('decoded',0),unassigned=diag.get('unattributed',0)),10,MUTED,width=span)
             return
-        self.dash_button(l,y,l+min(95,span*.36),y+row,t('edit'),'tool_craft_edit',size=10 if small else 12)
+        self.dash_button(l,y,l+min(95,(span-8)/3),y+row,t('edit'),'tool_craft_edit',size=10 if small else 12)
         if self.craft_coach_busy:
             self.draw_loader(l+12,y+row+17,6)
             self.dash_text(l+24,y+row+17,t('coach_busy'),12,GOLD,width=span-24);return
         if result is None:
             self.dash_text(l,y+row+17,t('coach_no_plan'),12,MUTED,width=span);return
         copy='\n'.join(f'{i+1}. {step.label(self.language)}' for i,step in enumerate(result.steps))
-        if result.complete and copy:self.dash_button(r-min(146,span*.52),y,r,y+row,t('coach_copy'),'tool_craft_copy',copy,active=True,size=10 if small else 12)
+        if result.complete and copy:
+            if build_macro(result,macro_language(self.language)):
+                wing=(span-8)/3
+                self.dash_button(l+wing+4,y,r-wing-4,y+row,t('coach_copy'),'tool_craft_copy',copy,size=9 if small else 12)
+                self.dash_button(r-wing,y,r,y+row,t('macro'),'tool_macro_open',active=True,size=10 if small else 12)
+            else:self.dash_button(r-min(146,span*.52),y,r,y+row,t('coach_copy'),'tool_craft_copy',copy,active=True,size=10 if small else 12)
         y+=row+pad
         zero_final=result.complete and final and final.durability==0
         self.dash_text(l,y+6,t('coach_ready' if result.complete else 'coach_no_plan'),11 if small else 15,self.SUCCESS if result.complete else GOLD,True,width=span)
@@ -115,3 +124,43 @@ class CoachDashboard:
                 self.dash_text(l+9,yy+33,f"{t('coach_durability')} {prev}→{s.durability} · {t('cp')} {s.cp}",9,color,width=span-22)
             else:self.dash_text(l+9,yy+33,data,12,color,width=span-22)
         if cap:self.draw_scrollbar('farm_scroll',r-3,y,bottom,len(result.steps),cap)
+
+    def _draw_macro_dashboard(self,l,r,title_y,row,small,bottom):
+        t=self.tool_t;span=r-l;g=4 if small else 8
+        language=self.craft_macro_language or macro_language(self.language)
+        macro=build_macro(self.craft_coach_result,language)
+        y=title_y+row/2+8
+        self.dash_text(l,y,t('macro_lang'),10 if small else 13,MUTED,width=span)
+        y+=12 if small else 20
+        width=(span-3*g)/4
+        for i,lang in enumerate(CLIENT_LANGUAGES):
+            x=l+i*(width+g)
+            self.dash_button(x,y,x+width,y+row,lang.upper(),'tool_macro_lang',lang,active=language==lang,size=10 if small else 12)
+        y+=row+g
+        if not macro:
+            self.dash_text(l,y+6,t('macro_unavailable'),10,MUTED,width=span);return
+        idx=max(0,min(len(macro.blocks)-1,self.craft_macro_block))
+        self.craft_macro_block=idx
+        self.dash_text(l,y+5,t('macro_ps',used=macro.cp_used,available=macro.cp_available),10 if small else 13,GOLD,True,width=span)
+        y+=13 if small else 20
+        self.dash_text(l,y+4,t('macro_caveat'),9 if small else 11,MUTED,width=span)
+        y+=14 if small else 20
+        if len(macro.blocks)>1:
+            self.dash_text(l,y+4,t('macro_manual'),9 if small else 11,MUTED,width=span)
+            y+=13 if small else 20
+        arrow=29 if small else 42
+        if idx>0:self.dash_button(l,y,l+arrow,y+row,'<','tool_macro_block',idx-1,size=12)
+        if idx+1<len(macro.blocks):self.dash_button(r-arrow,y,r,y+row,'>','tool_macro_block',idx+1,size=12)
+        self.dash_text((l+r)/2,y+row/2,t('macro_block',n=idx+1,total=len(macro.blocks)),11 if small else 14,TEXT,True,'center',span-2*arrow)
+        y+=row+g
+        self.dash_button(l,y,r,y+row,self.tool_notice or t('macro_copy'),'tool_macro_copy',active=True,size=11 if small else 13)
+        y+=row+g
+        lines=macro.blocks[idx].splitlines()
+        step=30 if small else 27
+        cap=max(0,int((bottom-y)//step))
+        self.farm_scroll=min(max(0,self.farm_scroll),max(0,len(lines)-max(1,cap)))
+        for i,line in enumerate(lines[self.farm_scroll:self.farm_scroll+cap]):
+            yy=y+i*step
+            self.surface(l,yy,r-7,yy+step-2,CARD,outline=LINE,radius=5)
+            self.canvas.create_text(l+6,yy+step/2,text=line,font=self.dash_font(9 if small else 12),fill=TEXT,width=span-20,anchor='w')
+        if cap:self.draw_scrollbar('farm_scroll',r-3,y,bottom,len(lines),cap)
