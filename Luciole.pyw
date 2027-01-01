@@ -1952,6 +1952,8 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         self.moogle_mode=MoogleMode()
         self.moogle_mascot=MoogleMascot();self.moogle_timer=None
         self.root.bind("<KeyPress>",self.moogle_key,add="+")
+        self.root.bind("<KeyRelease>",self.moogle_key_release,add="+")
+        self.root.bind("<FocusIn>",self.ensure_overlay_keyboard_focus,add="+")
         self.root.bind("<KeyPress>",self.return_key,add="+")
         self.root.bind("<KeyRelease>",self.return_key_release,add="+")
         self.root.bind("<FocusOut>",self.return_focus_out,add="+")
@@ -2049,7 +2051,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.minimized=True;return
         if self.minimized:
             self.minimized=False;self.last_geom=None;self.last_topmost=None
-            self.draw()
+            self.draw();self.ensure_overlay_keyboard_focus()
     def toggle_maximize(self):
         if self.minimized:self.minimized=False
         self.drag=None;self.scroll_drag=None;self.opacity_drag=False
@@ -2408,12 +2410,21 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.save()
         self.draw()
 
+    def ensure_overlay_keyboard_focus(self,_event=None):
+        # Never activate the overlay or take focus from an editor/dialog.
+        if any(getattr(self,name,False) for name in ("preview","closing","minimized","recipe_editing","tool_editing","capture")):return
+        if not hasattr(self,"u") or self.u.GetForegroundWindow()!=self.hwnd:return
+        try:
+            if self.root.grab_current() is None and self.root.focus_get() in (None,self.root):self.canvas.focus_set()
+        except tk.TclError:pass
+    def moogle_key_release(self,e):
+        self.moogle_mode.release(getattr(e,"keycode",None))
     def moogle_key(self,e):
         if self.recipe_editing or getattr(self,"tool_editing",False) or self.capture or e.state & (4|8|0x20000):
             self.moogle_mode.reset_keys();return
         if e.widget not in (self.root,self.canvas):
             self.moogle_mode.reset_keys();return
-        if self.moogle_mode.feed(e.keysym):
+        if self.moogle_mode.feed_press(e.keysym,getattr(e,"keycode",None)):
             if hasattr(self,"moogle_mascot"):
                 if self.moogle_mode.enabled:
                     if self.moogle_timer is None:self.moogle_tick()
@@ -4674,6 +4685,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.u.SetWindowPos(self.hwnd,z,x,y,dw,dh,0x0040|0x0020)
             self.u.SetForegroundWindow(self.hwnd)
             self.startup_pending=False;self.minimized=False
+            self.ensure_overlay_keyboard_focus()
             self.last_geom=geom;self.last_topmost=top;self.visible=True
         elif geom!=self.last_geom or top!=self.last_topmost or not self.visible:
             self.nofocus()

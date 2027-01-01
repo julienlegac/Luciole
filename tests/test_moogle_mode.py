@@ -98,6 +98,30 @@ class MoogleModeTests(unittest.TestCase):
         enter(overlay.canvas)
         self.assertTrue(self.mode.enabled)
 
+    def test_physical_press_repeat_keypad_and_caps_lock(self):
+        keys=("KP_Up","KP_Up","KP_Down","KP_Down","KP_Left","KP_Right","KP_Left","KP_Right","B","A")
+        codes=(38,38,40,40,37,39,37,39,66,65)
+        for key,code in zip(keys,codes):
+            self.mode.feed_press(key,code)
+            self.mode.feed_press(key,code)  # held-key repeat on Windows
+            self.mode.release(code)
+        self.assertTrue(self.mode.enabled)
+        for key,code in zip(keys,codes):
+            self.mode.feed_press(key,code)
+            self.mode.release(code)
+        self.assertFalse(self.mode.enabled)
+
+    def test_focus_repair_only_on_own_foreground_without_text_input(self):
+        o=object.__new__(APP["Overlay"]); o.preview=False; o.closing=False; o.minimized=False
+        o.recipe_editing=False; o.tool_editing=False; o.capture=None; o.hwnd=42
+        o.root=Mock(); o.canvas=Mock(); o.root.grab_current.return_value=None; o.root.focus_get.return_value=None
+        o.u=Mock(); o.u.GetForegroundWindow.return_value=7
+        o.ensure_overlay_keyboard_focus(); o.canvas.focus_set.assert_not_called()
+        o.u.GetForegroundWindow.return_value=42; o.ensure_overlay_keyboard_focus(); o.canvas.focus_set.assert_called_once()
+        o.root.focus_get.return_value=object(); o.ensure_overlay_keyboard_focus(); o.canvas.focus_set.assert_called_once()
+        o.root.focus_get.return_value=None; o.recipe_editing=True; o.ensure_overlay_keyboard_focus(); o.canvas.focus_set.assert_called_once()
+        o.recipe_editing=False; o.root.grab_current.return_value=object(); o.ensure_overlay_keyboard_focus(); o.canvas.focus_set.assert_called_once()
+
     def test_native_command_runs_even_if_sound_disabled(self):
         overlay=object.__new__(APP["Overlay"])
         overlay.moogle_mode=self.mode

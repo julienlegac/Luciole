@@ -12,6 +12,7 @@ class MoogleMode:
     def __init__(self, path=None, player=None):
         self.enabled = False
         self.keys = deque(maxlen=len(KONAMI))
+        self.held = set()
         self.path = Path(path) if path is not None else Path(__file__).with_name("moogle.wav")
         self.last_sound = None
         self.last_click_at = None
@@ -24,9 +25,25 @@ class MoogleMode:
 
     def reset_keys(self):
         self.keys.clear()
+        self.held.clear()
+
+    def feed_press(self, key, keycode):
+        # Native Tk repeats KeyPress while a key is held. A distinct second
+        # press (required for the first two pairs) has a KeyRelease in between.
+        if keycode is not None:
+            if keycode in self.held:
+                return False
+            self.held.add(keycode)
+        return self.feed(key)
+
+    def release(self, keycode):
+        self.held.discard(keycode)
 
     def feed(self, key):
-        self.keys.append(key.lower())
+        key = key.lower()
+        aliases = {"kp_up": "up", "kp_down": "down", "kp_left": "left", "kp_right": "right",
+                   "kp_8": "up", "kp_2": "down", "kp_4": "left", "kp_6": "right"}
+        self.keys.append(aliases.get(key, key))
         if tuple(self.keys) != KONAMI:
             return False
         self.reset_keys()
