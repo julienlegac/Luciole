@@ -11,10 +11,14 @@ MOVEMENT_KEYS = frozenset("zqsdwa")
 MODIFIER_MASK = 0x1 | 0x4 | 0x8 | 0x20000
 NEUTRAL = 8_000
 MOVE = 15_000
+FOCUS_SETTINGS_VERSION = 1
 
 
 def focus_options(config):
-    """Both return controls default on; preserve explicit user preferences."""
+    """Migrate pre-release settings once; preserve subsequent explicit choices."""
+    version = config.get("focus_settings_version")
+    if type(version) is not int or version < FOCUS_SETTINGS_VERSION:
+        return True, True
     keyboard = config.get("return_keyboard", True)
     controller = config.get("return_controller", True)
     return (keyboard if isinstance(keyboard, bool) else True,

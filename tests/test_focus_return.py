@@ -5,7 +5,7 @@ import runpy
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from engine.focus_return import LeftStick, WindowReturn, movement_key, is_ffxiv_window, focus_options, focus_allowed, unique_ffxiv_window
+from engine.focus_return import LeftStick, WindowReturn, movement_key, is_ffxiv_window, focus_options, focus_allowed, unique_ffxiv_window, FOCUS_SETTINGS_VERSION
 
 
 APP = runpy.run_path(str(Path(__file__).resolve().parents[1] / "Luciole.pyw"))
@@ -24,10 +24,13 @@ class FocusReturnTests(unittest.TestCase):
     def test_old_preferences_and_saved_options(self):
         self.assertEqual(focus_options({"keybinds": {"quit": [35, 0]}}), (True, True))
         self.assertEqual(focus_options({}), (True, True))
-        self.assertEqual(focus_options({"return_keyboard": False, "return_controller": True}), (False, True))
-        self.assertEqual(focus_options({"return_keyboard": True, "return_controller": False}), (True, False))
-        self.assertEqual(focus_options({"return_keyboard": False, "return_controller": False}), (False, False))
-        self.assertEqual(focus_options({"return_keyboard": 0, "return_controller": "yes"}), (True, True))
+        self.assertEqual(focus_options({"return_keyboard": True, "return_controller": False}), (True, True))
+        self.assertEqual(focus_options({"return_keyboard": False, "return_controller": False}), (True, True))
+        marked = {"focus_settings_version": FOCUS_SETTINGS_VERSION}
+        self.assertEqual(focus_options(dict(marked, return_keyboard=False, return_controller=True)), (False, True))
+        self.assertEqual(focus_options(dict(marked, return_keyboard=True, return_controller=False)), (True, False))
+        self.assertEqual(focus_options(dict(marked, return_keyboard=False, return_controller=False)), (False, False))
+        self.assertEqual(focus_options(dict(marked, return_keyboard=0, return_controller="yes")), (True, True))
 
     def test_only_root_or_canvas_and_no_edit_capture_drag(self):
         root, canvas, entry, dialog = object(), object(), object(), object()
