@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.6
 
 - Correct native crafting macros to a maximum of 15 actual lines per block; preserve every action and execution order. / Correction des macros artisanat natives : 15 lignes réelles au maximum par bloc, toutes les actions conservées dans l’ordre.
 - Track observed total instance time separately from combat duration, and avoid overlapping History controls. / Durée totale d’instance observée séparée du temps de combat et correction du chevauchement des contrôles de l’historique.
