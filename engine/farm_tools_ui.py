@@ -109,6 +109,7 @@ _lang("macro_title","Macro d'artisanat","Crafting macro","Handwerksmakro","製�
 _lang("macro_lang","Langue du jeu","Game language","Spielsprache","ゲーム言語")
 _lang("macro_ps","PS simulés : {used}/{available}","Simulated CP: {used}/{available}","Simulierte HP: {used}/{available}","試算CP：{used}/{available}")
 _lang("macro_caveat","Test en synthèse d'essai • états normaux","Trial synthesis first • normal conditions","Erst Probesynthese • normaler Zustand","製作練習で確認・通常状態")
+_lang("macro_lines","{used}/{limit} lignes","{used}/{limit} lines","{used}/{limit} Zeilen","{used}/{limit} 行")
 _lang("macro_block","Macro {n}/{total}","Macro {n}/{total}","Makro {n}/{total}","マクロ {n}/{total}")
 _lang("macro_copy","Copier cette macro","Copy this macro","Makro kopieren","このマクロをコピー")
 _lang("macro_copied","Macro copiée","Macro copied","Makro kopiert","マクロをコピーしました")

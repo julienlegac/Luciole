@@ -6,7 +6,7 @@ existing coach behaviour without altering the solver or game integration.
 """
 # SPDX-License-Identifier: GPL-3.0-only
 from engine.professions_dashboard import CARD, BUTTON, SELECTED, LINE, GOLD, TEXT, MUTED
-from engine.craft_macro import build_macro, macro_language, CLIENT_LANGUAGES
+from engine.craft_macro import build_macro, macro_language, CLIENT_LANGUAGES, MAX_LINES
 
 class CoachDashboard:
     def draw_coach_dashboard(self,compact):
@@ -207,7 +207,9 @@ class CoachDashboard:
             self.dash_text(l,y+6,t('macro_unavailable'),10,MUTED,width=span);return
         idx=max(0,min(len(macro.blocks)-1,self.craft_macro_block))
         self.craft_macro_block=idx
-        self.dash_text(l,y+5,t('macro_ps',used=macro.cp_used,available=macro.cp_available),10 if small else 13,GOLD,True,width=span)
+        line_w=min(span*.42,124)
+        self.dash_text(l,y+5,t('macro_ps',used=macro.cp_used,available=macro.cp_available),10 if small else 13,GOLD,True,width=max(16,span-line_w-6))
+        self.dash_text(r,y+5,t('macro_lines',used=len(macro.blocks[idx].splitlines()),limit=MAX_LINES),10 if small else 13,MUTED,True,'e',width=line_w)
         y+=12 if small else 20
         self.dash_text(l,y+4,t('macro_caveat'),9 if small else 11,MUTED,width=span)
         y+=12 if small else 20

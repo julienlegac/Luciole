@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Correct native crafting macros to a maximum of 15 actual lines per block; preserve every action and execution order. / Correction des macros artisanat natives : 15 lignes réelles au maximum par bloc, toutes les actions conservées dans l’ordre.
+- Track observed total instance time separately from combat duration, and avoid overlapping History controls. / Durée totale d’instance observée séparée du temps de combat et correction du chevauchement des contrôles de l’historique.
+
 ## 2.0.5
 
 - History > Performance trend: compare up to 20 recorded fights through the selected fight in a confirmed matching duty, character, job, observed level and outcome context. Explicit sync confirmation is recognized in Auto; manual synced/unsynced annotations are available. Gear and actual sync level are not inferred. / Historique > Évolution : jusqu’à 20 combats comparables de même instance, personnage, job, niveau observé et issue. Auto reconnaît une confirmation explicite de synchro ; annotations manuelles synchronisé/désynchronisé. Aucun équipement ou niveau réel de synchro déduit.

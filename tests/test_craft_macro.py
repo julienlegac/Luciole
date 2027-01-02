@@ -35,15 +35,19 @@ class CraftMacroTests(unittest.TestCase):
     def test_split_without_losing_actions(self,_):
         p=Plan(tuple(Step("Basic Synthesis",i,0,10,123) for i in range(41)),True,0,41,"Complete",initial_cp=123)
         macro=build_macro(p,"en")
-        self.assertEqual([len(x.splitlines()) for x in macro.blocks],[20,20,1])
+        self.assertEqual([len(x.splitlines()) for x in macro.blocks],[15,15,11])
         self.assertEqual(macro.cp_used,0)
         self.assertEqual("\n".join(macro.blocks).splitlines(),['/ac "Basic Synthesis" <wait.3>']*41)
 
     @patch("engine.craft_macro._catalog",side_effect=fixture_names)
-    def test_native_twenty_line_capacity(self,_):
-        for count,lengths in ((19,[19]),(20,[20]),(21,[20,1])):
-            plan=Plan(tuple(Step("Basic Synthesis",i,0,10,20) for i in range(count)),True,0,count,"Complete",initial_cp=20)
-            self.assertEqual([len(x.splitlines()) for x in build_macro(plan,"en").blocks],lengths)
+    def test_native_fifteen_line_capacity(self,_):
+        for count,lengths in ((15,[15]),(16,[15,1]),(30,[15,15]),(31,[15,15,1])):
+            actions=[ACTIONS[i%len(ACTIONS)] for i in range(count)]
+            plan=Plan(tuple(Step(a,i,0,10,20) for i,a in enumerate(actions)),True,0,count,"Complete",initial_cp=20)
+            for lang in CLIENT_LANGUAGES:
+                blocks=build_macro(plan,lang).blocks
+                self.assertEqual([len(x.splitlines()) for x in blocks],lengths)
+                self.assertEqual("\n".join(blocks).splitlines(),[f'/ac "{a}" <wait.3>' for a in actions])
 
     @patch("engine.craft_macro._catalog",return_value={"names":{"en":{"Basic Synthesis":"Basic Synthesis"}}})
     def test_no_macro_for_unsafe_or_unlocalized_plan(self,_):
@@ -86,7 +90,7 @@ class CraftMacroTests(unittest.TestCase):
         self.assertEqual(ui.craft_coach_view,"macro")
         FarmToolsUI.handle_farm_tool_action(ui,"tool_macro_block",1)
         FarmToolsUI.handle_farm_tool_action(ui,"tool_macro_copy",None)
-        ui.root.clipboard_append.assert_called_once_with('/ac "Basic Synthesis" <wait.3>')
+        ui.root.clipboard_append.assert_called_once_with('\n'.join(['/ac "Basic Synthesis" <wait.3>']*6))
 
 
 if __name__=="__main__":unittest.main()
