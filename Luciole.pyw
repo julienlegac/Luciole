@@ -14,6 +14,7 @@ from engine.farm_tools_ui import FarmToolsUI, FARM_TOOLS_I18N
 from engine.planner_dashboard import PlannerDashboard, PLANNER_I18N
 from engine.coach_dashboard import CoachDashboard
 from engine.history_dashboard import HistoryDashboard
+from engine.player_review import review_player
 from engine.performance import context as performance_context, compare as compare_performance, SYNC_MODES
 from engine.raid_report import build_report as build_raid_report, render_html as render_raid_report, label as raid_report_label
 from engine.timeline import TimelineCapture, MAX_BATTLES as TIMELINE_MAX_BATTLES, VERSION as TIMELINE_VERSION
@@ -2683,7 +2684,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                         self.coach_identity=value;self.coach_choose=False;self.coach_job=None;self.history_offset=0;self.save()
                     elif action=="coach_job":self.coach_job=value;self.history_offset=0
                     elif action=="coach_battle":
-                        self.history_id,self.history_actor=value;self.coach_open=False;self.coach_return=True;self.coach_report=True;self.history_offset=0
+                        self.history_id,self.history_actor=value;self.history_review=False;self.coach_open=False;self.coach_return=True;self.coach_report=True;self.history_offset=0
                     elif action=="coach_stats":self.coach_report=False;self.history_offset=0
                     elif action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0;self.coach_return=False;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False
                     elif action=="raid_report":self.raid_report_open=True;self.raid_report_anonymized=True;self.raid_report_notice="";self.history_offset=0
@@ -2694,7 +2695,8 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                     elif action=="performance_metric":self.performance_metric=value;self.history_offset=0
                     elif action=="timeline":self.history_timeline=True;self.timeline_filter="all";self.history_offset=0
                     elif action=="timeline_filter":self.timeline_filter=value;self.history_offset=0
-                    elif action=="actor":self.history_actor=value;self.history_offset=0
+                    elif action=="actor":self.history_actor=value;self.history_review=False;self.history_offset=0
+                    elif action=="actor_review":self.history_review=bool(value);self.history_offset=0
                     elif action=="back":
                         if getattr(self,"raid_report_open",False):self.raid_report_open=False;self.raid_report_notice=""
                         elif getattr(self,"history_performance",False):self.history_performance=False
@@ -4116,7 +4118,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.main_tab_boxes.append((target,x1,39,x2,64))
     def page_context_key(self):
         return (self.mode,self.history_open,self.settings_open,self.detail_key,
-                self.history_id,self.history_actor,self.coach_open,self.coach_choose,getattr(self,"coach_report",None),getattr(self,"history_timeline",False),getattr(self,"timeline_filter",None),getattr(self,"history_performance",False),getattr(self,"performance_metric",None),getattr(self,"performance_notice",False),getattr(self,"raid_report_open",False),getattr(self,"raid_report_anonymized",True),
+                self.history_id,self.history_actor,getattr(self,"history_review",False),self.coach_open,self.coach_choose,getattr(self,"coach_report",None),getattr(self,"history_timeline",False),getattr(self,"timeline_filter",None),getattr(self,"history_performance",False),getattr(self,"performance_metric",None),getattr(self,"performance_notice",False),getattr(self,"raid_report_open",False),getattr(self,"raid_report_anonymized",True),
                 self.farm_compare,self.recipe_open,self.recipe_category,self.recipe_job,
                 self.recipe_id,getattr(self,"farm_recipe_purpose",None),getattr(self,"farm_from_leveling",False),getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
                 getattr(self,"lv_category",None),self.settings_tab if self.settings_open else None)
@@ -4528,18 +4530,40 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             if not v:self.history_actor=None;return
             if self.coach_return and getattr(self,"coach_report",True):self.draw_coach_report(data,v,button);return
             self.text(12,76,self.fit(self.actor_label(v["name"],v.get("npc_id"))+"  "+v["job"]+"  "+self.t("history_"+v["type"]),w-24,11,True),"#e8d8ba",11,True)
+            top=94
+            if v.get("type")=="player":
+                is_review=getattr(self,"history_review",False)
+                fr=self.language=="fr"; mid=w/2
+                self.history_dash_button("actor_review",False,12,89,mid-3,114,"Statistiques" if fr else "Statistics",10,selected=not is_review)
+                self.history_dash_button("actor_review",True,mid+3,89,w-12,114,"Bilan" if fr else "Review",10,selected=is_review)
+                top=120
+                if is_review:
+                    good,review,limits=review_player(v,data,self.language)
+                    content=[]
+                    for heading,items,color in (("Points forts" if fr else "Strengths",good,self.SUCCESS),("Axes d'amélioration" if fr else "Areas to review",review,self.GOLD),("Limites des données" if fr else "Data limits",limits,self.MUTED)):
+                        if not items:continue
+                        content.append((heading,color,True))
+                        for item in items:
+                            content.extend((line,self.TEXT,False) for line in self.coach_wrap(item,w-44))
+                    step=self.row_step(22);cap=max(1,(h-34-top)//step)
+                    self.history_offset=max(0,min(self.history_offset,max(0,len(content)-cap)))
+                    for i,(label,color,bold) in enumerate(content[self.history_offset:self.history_offset+cap]):
+                        y=top+i*step;self.surface(12,y,w-12,y+step-2,self.ROW,radius=5)
+                        self.text(20,y+step/2,label,color,9,bold)
+                    self.draw_scrollbar("history_offset",w-9,top,h-30,len(content),cap)
+                    return
             lines=[(self.t("history_"+k),self.history_metric(v,k)) for k in ("dps","hps","ehps","overheal","damage","heal","taken","dtps","single","received_heal","deaths","crit","direct_pct")]
             if v.get("owner"):lines.insert(0,(self.t("history_companion"),self.actor_label(v["owner"])))
             if v["id"]==data.get("local_id"):lines=self.personal_rows(data.get("personal"))+lines
             lines.append((self.t("history_actions"),""))
             lines.extend((self.skill_label(x.get("id"),x["name"]) if x.get("id") is not None else self.skill_label(x["name"]),f"{x['damage']:,} / {x['heal']:,}") for x in sorted(v.get("skills",[]),key=lambda x:-x["damage"]-x["heal"]))
-            step=self.row_step(22);cap=max(1,(h-124)//step)
+            step=self.row_step(22);cap=max(1,(h-30-top)//step)
             self.history_offset=min(self.history_offset,max(0,len(lines)-cap))
             for i,(label,right) in enumerate(lines[self.history_offset:self.history_offset+cap]):
-                y=94+i*step;self.surface(12,y,w-12,y+step-3,"#20242a",radius=6)
+                y=top+i*step;self.surface(12,y,w-12,y+step-3,"#20242a",radius=6)
                 self.text(19,y+10+self.row_pad(),self.fit(label,w-150,9),self.TEXT,9)
                 self.text(w-19,y+10+self.row_pad(),self.fit(right,116,9),"#e8d8ba",9,True,"e")
-            self.draw_scrollbar("history_offset",w-9,94,h-30,len(lines),cap)
+            self.draw_scrollbar("history_offset",w-9,top,h-30,len(lines),cap)
             return
         # Fixed name column; metric pages adapt to available width.
         metrics=["dps","hps","taken","dtps","damage","heal","single","received_heal","deaths","crit","direct_pct","overheal","ehps","type","job"]
