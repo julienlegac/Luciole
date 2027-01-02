@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from __future__ import annotations
 from datetime import datetime
+import json
+from engine.duty_duration import duty_duration_label
 from engine.timeline import timeline_rows, time_label
 from engine.performance import TANKS, HEALERS, delta
 from engine.raid_report import label as report_label, number as report_number
@@ -168,7 +170,12 @@ class HistoryDashboard:
         self.dash_text(l,label_y,note,10 if small else 13,self.MUTED,width=width)
         if not rows:
             self.dash_text(l,list_y+row_h/2,self.t("history_empty"),11 if small else 14,self.MUTED,width=width)
-        for i,(ident,started,zone,duration,actors,zone_id) in enumerate(rows):
+        for i,row in enumerate(rows):
+            ident,started,zone,duration,actors,zone_id=row[:6]
+            duty=row[6] if len(row)>6 else None
+            try:meta=json.loads(row[7]) if len(row)>7 and row[7] else None
+            except (TypeError,ValueError):meta=None
+            duty_label=duty_duration_label(meta,self.language) if duty or meta else ""
             y=list_y+i*step
             if y+row_h>bottom:break
             self.surface(l,y,r,y+row_h,CARD,radius=6)
@@ -176,13 +183,15 @@ class HistoryDashboard:
             arrow_x=r-(13 if small else 28)
             duration_x=arrow_x-12
             duration=duration_text(duration)
-            time_size=14 if small else 17
-            time_width=self.dash_font(time_size,True).measure(duration)
+            combat_label=("Combat " if self.language=="fr" else "Combat ")+duration if duty_label else duration
+            time_size=10 if small and duty_label else 12 if duty_label else 14 if small else 17
+            time_width=max(self.dash_font(time_size,True).measure(combat_label),self.dash_font(9 if small else 11,True).measure(duty_label))
             text_width=max(16,duration_x-time_width-l-14)
             self.dash_text(l+6 if small else l+12,y+(11 if small else 16),label,11 if small else 15,self.TEXT,True,width=text_width)
             stamp=datetime.fromtimestamp(started).strftime("%d/%m %H:%M:%S")
             self.dash_text(l+6 if small else l+12,y+(25 if small else 34),stamp+" · "+self.t("history_count",n=actors),9 if small else 12,self.MUTED,width=text_width)
-            self.dash_text(duration_x,y+row_h/2,duration,time_size,self.SUCCESS,True,"e")
+            self.dash_text(duration_x,y+(10 if small else 15) if duty_label else y+row_h/2,combat_label,time_size,self.SUCCESS,True,"e")
+            if duty_label:self.dash_text(duration_x,y+(25 if small else 34),duty_label,9 if small else 11,self.GOLD,True,"e")
             self.dash_text(arrow_x,y+row_h/2,"›",15 if small else 17,self.GOLD,False,"center")
             self.history_boxes.append(("battle",ident,l,y,r,y+row_h))
         self.draw_scrollbar("history_offset",w-6,list_y,bottom,count,cap)
@@ -204,6 +213,9 @@ class HistoryDashboard:
         self.dash_text(l+crumb_w+4,top+bh/2,"/ "+detail,crumb_size,self.MUTED,width=max(12,width-bw-crumb_w-12))
         zone=self.zone_label(data.get("zone_id"),data["zone"])
         duration=duration_text(data["duration"])
+        duty=isinstance(data.get("comparison"),dict) and data["comparison"].get("duty")
+        duty_label=duty_duration_label(data.get("duty_duration"),self.language) if duty or data.get("duty_duration") else ""
+        if duty_label:duration=("Combat " if self.language=="fr" else "Combat ")+duration
         title_y=top+35 if small else top+27
         title=self.history_dash_label("detail") if small else zone
         time_size=14 if small else 23
@@ -216,7 +228,10 @@ class HistoryDashboard:
         rows=data.get("actors",[])
         note=zone if small else self.t("history_note")+" · "+self.t("history_count",n=len(rows))
         note_y=title_y+22 if small else title_y+39
-        # Three equally visible detail actions at small widths; wide windows keep
+        if duty_label:
+            self.dash_text(r,note_y,duty_label,10 if small else 13,self.GOLD,True,"e")
+            note_y+=18
+        # Four equally visible detail actions at small widths; wide windows keep
         # the context label alongside them when space permits.
         action_w=84 if small else 132
         action_h=22 if small else 28

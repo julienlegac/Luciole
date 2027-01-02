@@ -16,6 +16,7 @@ from engine.coach_dashboard import CoachDashboard
 from engine.history_dashboard import HistoryDashboard
 from engine.player_review import review_player
 from engine.history_mvp import capture_rankings, history_rankings
+from engine.duty_duration import DutyDuration, duty_duration_label
 from engine.performance import context as performance_context, compare as compare_performance, SYNC_MODES
 from engine.raid_report import build_report as build_raid_report, render_html as render_raid_report, label as raid_report_label
 from engine.timeline import TimelineCapture, MAX_BATTLES as TIMELINE_MAX_BATTLES, VERSION as TIMELINE_VERSION
@@ -682,6 +683,7 @@ class Session:
     full_last: float=0
     history_dirty: bool=False
     duty_id: int=0
+    duty_clock: DutyDuration|None=None
     zone_segment: int=0
     timeline: TimelineCapture=field(default_factory=TimelineCapture)
     coach_actions: list=field(default_factory=list)
@@ -923,6 +925,7 @@ class HistoryStore:
         data=dict(id=session.history_id,started=session.full_start,zone=session.zone,zone_id=session.zone_id,duration=duration,actors=actors,local_id=session.local_id,personal=session.personal_summary())
         observed_jobs=session.comparison_jobs
         local_job=session.jobs.get(session.local_id)
+        if session.duty_clock is not None:data["duty_duration"]=session.duty_clock.snapshot()
         data["comparison"]=dict(duty=session.duty_id,level=next(iter(session.comparison_levels)) if len(session.comparison_levels)==1 else None,
             auto_sync=session.comparison_auto_sync,
             mixed=len(observed_jobs)>1 or len(session.comparison_levels)>1 or bool(observed_jobs and local_job not in observed_jobs),
@@ -950,7 +953,7 @@ class HistoryStore:
                     self.db.commit();capture.saved_signature=sig;self.timeline_cache=None
                 except (sqlite3.Error,ValueError,TypeError):self.db.rollback()
     def list(self,offset,limit):
-        return self.db.execute("SELECT id,started,zone,duration,actors,json_extract(data,'$.zone_id') FROM battles ORDER BY started DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()
+        return self.db.execute("SELECT id,started,zone,duration,actors,json_extract(data,'$.zone_id'),json_extract(data,'$.comparison.duty'),json_extract(data,'$.duty_duration') FROM battles ORDER BY started DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()
     def count(self):return self.db.execute("SELECT count(*) FROM battles").fetchone()[0]
     def get_timeline(self,ident):
         if self.timeline_cache is not None and self.timeline_cache[0]==ident:return self.timeline_cache[1]
@@ -1194,7 +1197,8 @@ class Reader:
     def selected(self):
         if self.initialized and self.current and self.current.hostile:return self.current
         return self.last_combat or (self.current if self.initialized else None)
-    def remember(self,t):
+    def remember(self,t,reason="interrupted"):
+        if self.current and self.current.duty_clock is not None:self.current.duty_clock.close(t,reason)
         if self.current and self.current.hostile:
             self.current.end=self.current.last or t
             self.current.history_dirty=True
@@ -1254,6 +1258,7 @@ class Reader:
         skill[e.kind]+=e.amount;skill["hits"]+=1
     def start_live_session(self,t,zone=None):
         self.current=Session(str(zone) if zone is not None else "unknown",self.zones.get(zone,f"Zone #{zone}") if zone is not None else "Zone inconnue",t,duty_id=self.duties.get(zone,0))
+        if self.current.duty_id:self.current.duty_clock=DutyDuration(t,last=t)
         self.initialized=True;self.latest_victory=None;self.targeted.clear();self.targeted_order.clear();self.enemies.clear();self.finished=False;self.pending_heals.clear();self.hp_dirty.clear();self.last_hp_effect.clear();self.defense_snapshots.clear()
     def refresh_local(self,actor,job,t,name=None):
         key=LAB.actor_id(actor)
@@ -1342,6 +1347,7 @@ class Reader:
                 except OSError:pass
             return
         model=self.model;t=e.t/1000
+        if self.current and self.current.duty_clock is not None:self.current.duty_clock.observe(t)
         if isinstance(e,LAB.Zone):
             # One transition can emit both PrepareZoning and InitZone. Do not
             # reset identities or fight data twice when the arrival confirms it.
@@ -1350,6 +1356,7 @@ class Reader:
                 self.pending_zone=None
                 model.zone=e.territory
                 if self.current:
+                    if self.current.duty_clock is not None:self.current.duty_clock.confirm_entry(t);self.current.history_dirty=True
                     self.current.zone_id=str(e.territory);self.current.zone=self.zones.get(e.territory,f"Zone #{e.territory}");self.current.duty_id=self.duties.get(e.territory,0)
                 if e.actor and not self.identity_confirmed:self.confirm_self(e.actor,model.actor_jobs.get(e.actor),t)
                 return
@@ -1371,8 +1378,14 @@ class Reader:
                             and e.actor in model.names and e.actor not in model.cached)
             local_name=model.names.get(e.actor) if same_local else None
             local_job=model.actor_jobs.get(e.actor) if same_local and self.job_confirmed else None
-            self.remember(t);model.add(e)
+            next_duty=self.duties.get(e.territory,0)
+            actor_compatible=not e.actor or not model.local_actor or e.actor==model.local_actor
+            observed_transition=bool(ss and ss.zone_id!="unknown" and ss.zone_id!=str(e.territory) and ss.duty_id!=next_duty and actor_compatible)
+            self.remember(t,"exit" if observed_transition else "interrupted");model.add(e)
             self.start_live_session(t,e.territory)
+            if self.current.duty_clock is not None and observed_transition:
+                if e.phase=="init":self.current.duty_clock.entered=True
+                elif e.phase=="prepare":self.current.duty_clock.pending_entry=True
             old_level=self.avatar.level if same_local and local_job else None
             self.avatar=AvatarState();self.identity_confirmed=False;self.job_confirmed=False
             if e.actor:
@@ -1507,6 +1520,7 @@ class Reader:
                 before=prior if clean and prior and prior.maxhp and 0<=prior.hp<=prior.maxhp and 0<=e.t-prior.t<=2000 else None
                 self.pending_heals[e.target]=(ss,e,before,credit)
             if e.kind=="damage":
+                if ss.duty_clock is not None:ss.duty_clock.hostile(t)
                 if is_src or pet_src:
                     if not (is_dst or pet_dst):self.enemies.add(e.target)
                 elif is_dst or pet_dst:self.enemies.add(e.source)
@@ -1578,7 +1592,9 @@ class Reader:
             if key==self.avatar.local:
                 self.avatar.hp=0;self.avatar.dead=True;self.avatar.shield=None;self.avatar.death_time=t;self.avatar.react("ko",t)
         elif isinstance(e,LAB.Victory):
-            if ss.eligible and ss.local_id:ss.victory=t;self.latest_victory=ss;self.finished=True;ss.history_dirty=True
+            if ss.eligible and ss.local_id:
+                ss.victory=t;self.latest_victory=ss;self.finished=True;ss.history_dirty=True
+                if ss.duty_clock is not None:ss.duty_clock.complete(t)
 
 def sample(reader):
     s=reader.selected
@@ -4088,6 +4104,9 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         physical=getattr(self,"_physical_h",self.H)
         h=min(self.H,physical) if self.mode<6 else self.H
         bottom=max(top+94,h-self.footer_extra()-30)
+        duty=getattr(self.reader,"current",None) if hasattr(self,"reader") else None
+        if duty is not None and duty.duty_clock is not None and self.reader.status=="live" and self.mode<6:
+            self.dash_text(12,top+8,duty_duration_label(duty.duty_clock.snapshot(time.time()),self.language),10,self.GOLD,True,width=w-24);top+=19
         self.draw_wait_panel(12,top,w-12,bottom,self.waiting_token,small,self.combat_initialization_needed())
 
     def wait_menu(self,e):
@@ -4317,8 +4336,9 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.dash_text(label_x,head+(25 if tiny else 34 if small else 41),self.t("combat_location",zone=zone_label),11 if small else 13,self.GOLD,width=info_right-label_x-10)
             state=self.t("live" if s is self.reader.current and s.hostile and not self.reader.finished and time.time()-s.last<=20 else "last")
             self.dash_text(label_x,head+(38 if tiny else 49 if small else 60),self.t("combat",n=len(s.party),time=clock(s.duration()),state=state),10 if small else 12,self.MUTED,width=info_right-label_x-10)
+            if duty_text:self.dash_text(label_x,head+(51 if tiny else 66 if small else 77),duty_text,10 if small else 12,self.GOLD,True,width=info_right-label_x-10)
             metrics=((self.t("team_dps"),self.brief_stat(sum(v["dps"] for v in players)),COLORS["DPS"]),(self.t("team_hps"),self.brief_stat(sum(v["hps"] for v in players)),COLORS["HEAL"]),(self.t("team_ko"),str(sum(v["deaths"] for v in players)),self.TEXT))
-            mx=info_right+8 if wide else label_x;yy=head+15 if wide else head+(46 if tiny else 61 if small else 74);hh=76 if wide else 25
+            mx=info_right+8 if wide else label_x;yy=head+15 if wide else head+(46 if tiny else 61 if small else 74)+duty_extra;hh=76 if wide else 25
             cw=(w-mx-24-8)/3
             for i,(label,value,color) in enumerate(metrics):
                 x=mx+i*(cw+4);self.surface(x,yy,x+cw,yy+hh,"#242830",radius=6)
@@ -4528,7 +4548,8 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.history_offset=min(self.history_offset,max(0,n-cap))
             rows=store.list(self.history_offset,cap)
             if not rows:self.text(12,85,self.fit(self.t("history_empty"),w-24,9),self.MUTED,9)
-            for i,(ident,started,zone,duration,actors,zone_id) in enumerate(rows):
+            for i,row in enumerate(rows):
+                ident,started,zone,duration,actors,zone_id=row[:6]
                 y=68+i*step;self.surface(12,y,w-12,y+step-3,self.ROW,radius=5)
                 label=dt.datetime.fromtimestamp(started).strftime("%d/%m %H:%M:%S")
                 self.text(20,y+10+self.row_pad(),self.fit(self.zone_label(zone_id,zone),w-105,10,True),self.TEXT,10,True)
