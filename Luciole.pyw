@@ -15,6 +15,7 @@ from engine.planner_dashboard import PlannerDashboard, PLANNER_I18N
 from engine.coach_dashboard import CoachDashboard
 from engine.history_dashboard import HistoryDashboard
 from engine.player_review import review_player
+from engine.history_mvp import capture_rankings, history_rankings
 from engine.performance import context as performance_context, compare as compare_performance, SYNC_MODES
 from engine.raid_report import build_report as build_raid_report, render_html as render_raid_report, label as raid_report_label
 from engine.timeline import TimelineCapture, MAX_BATTLES as TIMELINE_MAX_BATTLES, VERSION as TIMELINE_VERSION
@@ -926,6 +927,13 @@ class HistoryStore:
             auto_sync=session.comparison_auto_sync,
             mixed=len(observed_jobs)>1 or len(session.comparison_levels)>1 or bool(observed_jobs and local_job not in observed_jobs),
             state="clear" if session.victory else "closed" if session.end else "active")
+        # Snapshot exactly what live rankings compute for hostile windows.
+        # Whole duty, including internal phases; never compare a later fight.
+        snapshot=getattr(session,"history_mvp_final",None)
+        if snapshot is None and session.hostile:
+            snapshot=capture_rankings(session.ranked(),mvp_ranking,role_ranking,heal_metric,scope="duty" if session.duty_id else "fight",state=data["comparison"]["state"])
+        if session.end and snapshot is not None:session.history_mvp_final=snapshot
+        data["mvp_snapshot"]=snapshot
         try:
             self.db.execute("INSERT OR REPLACE INTO battles VALUES (?,?,?,?,?,?)",(session.history_id,session.full_start,session.zone,duration,len(actors),json.dumps(data,ensure_ascii=False)))
             self.db.commit();session.history_dirty=False;self.coach_cache=None;self.coach_candidate_cache=None;self.performance_cache=None
@@ -2013,7 +2021,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         self.icons=IconCache(enabled=not preview and not smoke);self.icon_images=collections.OrderedDict()
         self.display=dict(DISPLAY_DEFAULTS);self.detail_key=None;self.detail_session=None;self.detail_scroll=0;self.row_boxes=[];self.detail_back=None
         self.seen_victory=getattr(reader,"latest_victory",None)
-        self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.raid_report_anonymized=True;self.raid_report_notice="";self.raid_report_dialog=False;self.timeline_filter="all";self.history_col=0
+        self.history_open=False;self.history_id=None;self.history_actor=None;self.history_offset=0;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.history_mvp_open=False;self.raid_report_anonymized=True;self.raid_report_notice="";self.raid_report_dialog=False;self.timeline_filter="all";self.history_col=0
         self.history_sort="dps";self.history_desc=True;self.history_boxes=[];self.coach_open=False;self.coach_return=False;self.coach_job=None;self.coach_choose=False;self.coach_identity=None
         self.release=ReleaseCheck()
         self.luciole_release=ReleaseCheck(LUCIOLE_INSTALLED,LUCIOLE_RELEASE_API)
@@ -2210,7 +2218,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         elif action=="maximize":self.toggle_maximize()
         elif action=="close":self.quit_app()
         elif action=="history":
-            self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
+            self.history_open=not self.history_open;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.history_mvp_open=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
         elif action=="settings":
             self.history_open=False;self.toggle_settings()
     def draw_window_buttons(self,w,waiting=False):
@@ -2692,7 +2700,9 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                     elif action=="coach_battle":
                         self.history_id,self.history_actor=value;self.history_review=False;self.coach_open=False;self.coach_return=True;self.coach_report=True;self.history_offset=0
                     elif action=="coach_stats":self.coach_report=False;self.history_offset=0
-                    elif action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0;self.coach_return=False;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False
+                    elif action=="battle":self.history_id=value;self.history_actor=None;self.history_offset=0;self.coach_return=False;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.history_mvp_open=False
+                    elif action=="history_mvp":self.history_mvp_open=True;self.history_mvp_category="MVP";self.history_offset=0
+                    elif action=="history_mvp_category":self.history_mvp_category=value;self.history_offset=0
                     elif action=="raid_report":self.raid_report_open=True;self.raid_report_anonymized=True;self.raid_report_notice="";self.history_offset=0
                     elif action in ("raid_report_anon","raid_report_names"):self.raid_report_anonymized=action=="raid_report_anon";self.raid_report_notice="";self.history_offset=0
                     elif action=="raid_report_export":self.export_raid_report()
@@ -2704,7 +2714,8 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
                     elif action=="actor":self.history_actor=value;self.history_review=False;self.history_offset=0
                     elif action=="actor_review":self.history_review=bool(value);self.history_offset=0
                     elif action=="back":
-                        if getattr(self,"raid_report_open",False):self.raid_report_open=False;self.raid_report_notice=""
+                        if getattr(self,"history_mvp_open",False):self.history_mvp_open=False
+                        elif getattr(self,"raid_report_open",False):self.raid_report_open=False;self.history_mvp_open=False;self.raid_report_notice=""
                         elif getattr(self,"history_performance",False):self.history_performance=False
                         elif getattr(self,"history_timeline",False):self.history_timeline=False
                         elif self.coach_return:
@@ -4083,7 +4094,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
         if self.minimized or not self.waiting_token:return
         menu=tk.Menu(self.root,tearoff=False,bg=self.CARD,fg=self.TEXT,activebackground="#35302a",activeforeground="#e8d8ba")
         def history():
-            self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
+            self.history_open=True;self.settings_open=False;self.history_id=None;self.history_actor=None;self.history_timeline=False;self.history_performance=False;self.raid_report_open=False;self.history_mvp_open=False;self.history_offset=0;self.coach_open=False;self.coach_return=False;self.coach_choose=False;self.draw()
         menu.add_command(label=self.t("tab_combat"),command=self.moogle_command(lambda:self.select_tab("combat")))
         menu.add_command(label=self.t("tab_farm"),command=self.moogle_command(lambda:self.select_tab("farm")))
         menu.add_separator()
@@ -4124,7 +4135,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.main_tab_boxes.append((target,x1,39,x2,64))
     def page_context_key(self):
         return (self.mode,self.history_open,self.settings_open,self.detail_key,
-                self.history_id,self.history_actor,getattr(self,"history_review",False),self.coach_open,self.coach_choose,getattr(self,"coach_report",None),getattr(self,"history_timeline",False),getattr(self,"timeline_filter",None),getattr(self,"history_performance",False),getattr(self,"performance_metric",None),getattr(self,"performance_notice",False),getattr(self,"raid_report_open",False),getattr(self,"raid_report_anonymized",True),
+                self.history_id,self.history_actor,getattr(self,"history_review",False),self.coach_open,self.coach_choose,getattr(self,"coach_report",None),getattr(self,"history_timeline",False),getattr(self,"timeline_filter",None),getattr(self,"history_performance",False),getattr(self,"performance_metric",None),getattr(self,"performance_notice",False),getattr(self,"raid_report_open",False),getattr(self,"raid_report_anonymized",True),getattr(self,"history_mvp_open",False),getattr(self,"history_mvp_category",None),
                 self.farm_compare,self.recipe_open,self.recipe_category,self.recipe_job,
                 self.recipe_id,getattr(self,"farm_recipe_purpose",None),getattr(self,"farm_from_leveling",False),getattr(self,"farm_tool",None),getattr(self,"craft_coach_view",None),
                 getattr(self,"lv_category",None),self.settings_tab if self.settings_open else None)
@@ -4361,6 +4372,8 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
             self.raid_report_notice="save_ok"
         except (OSError,ValueError,TypeError,tk.TclError):self.raid_report_notice="save_error"
         finally:self.raid_report_dialog=False
+
+    def history_mvp_model(self,data):return history_rankings(data,mvp_ranking,role_ranking,heal_metric)
 
     def history_metric(self,v,k):
         val=v.get(k)

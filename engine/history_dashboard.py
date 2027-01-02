@@ -130,7 +130,8 @@ class HistoryDashboard:
             self.history_id=None;self.history_offset=0
             self.draw_history_list_dashboard(store,compact)
             return
-        if getattr(self,"raid_report_open",False):self.draw_raid_report(self.raid_report_model(data),compact)
+        if getattr(self,"history_mvp_open",False):self.draw_history_mvp(data,self.history_mvp_model(data),compact)
+        elif getattr(self,"raid_report_open",False):self.draw_raid_report(self.raid_report_model(data),compact)
         elif getattr(self,"history_performance",False):self.draw_history_performance(data,store.performance(data),compact)
         elif getattr(self,"history_timeline",False):self.draw_history_timeline(data,store.get_timeline(self.history_id),compact)
         else:self.draw_history_detail_dashboard(data,compact)
@@ -221,11 +222,11 @@ class HistoryDashboard:
         action_h=22 if small else 28
         if small or width<620:
             self.dash_text(l,note_y,note,10,self.MUTED,width=width)
-            note_y+=24;action_w=(width-8)/3;button_l=l
+            note_y+=24;action_w=(width-12)/4;button_l=l
         else:
-            button_l=r-3*action_w-8
+            button_l=r-4*action_w-12
             self.dash_text(l,note_y,note,13,self.MUTED,width=max(16,button_l-l-8))
-        for i,(action,label) in enumerate((("performance",self.perf_label("title")),("timeline",self.history_dash_label("timeline")),("raid_report",report_label("title",self.language)))):
+        for i,(action,label) in enumerate((("performance",self.perf_label("title")),("timeline",self.history_dash_label("timeline")),("raid_report",("Rapport" if self.language=="fr" else "Report") if small else report_label("title",self.language)),("history_mvp","MVP"))):
             x=button_l+i*(action_w+4)
             self.history_dash_button(action,None,x,note_y-action_h/2,x+action_w,note_y+action_h/2,label,9 if small else 11)
         pages,name_w,cw=history_columns(width,small)
@@ -290,6 +291,46 @@ class HistoryDashboard:
                                k==self.history_sort,width=colw-7)
             self.history_boxes.append(("actor",v["id"],l,y,r,y+rh))
         self.draw_scrollbar("history_offset",w-6,row_y,bottom,len(rows),cap)
+
+    def draw_history_mvp(self,data,model,compact):
+        w=self.W;h=self.H-self.footer_extra();small=compact or w<390
+        l=8 if small else 12;r=w-l-4;width=r-l
+        fr=self.language=="fr";top=40 if small else 50;bh=24 if small else 34;bw=58 if small else 80
+        self.history_dash_button("back",None,r-bw,top,r,top+bh,self.t("back"),11)
+        self.dash_text(l,top+bh/2,"Classements MVP" if fr else "MVP rankings",17 if small else 27,self.TEXT,True,width=width-bw-10)
+        y=top+bh+14
+        self.dash_text(l,y,self.zone_label(data.get("zone_id"),data.get("zone","")),12 if small else 20,self.GOLD,True,width=width);y+=20 if small else 28
+        if not model:
+            self.dash_text(l,y,"Classement indisponible" if fr else "Ranking unavailable",11,self.MUTED,width=width);return
+        scope=model.get("scope");state=model.get("state");version=model.get("version")
+        note=("Recalculé • historique" if fr else "Recomputed • history") if scope=="recalculated" else ("Instantané • instance entière" if fr else "Snapshot • whole duty") if scope=="duty" else ("Instantané • combat" if fr else "Snapshot • fight")
+        self.dash_text(l,y,note,10,self.MUTED,width=width);y+=16
+        status={"clear":("Victoire observée","Observed victory"),"closed":("Session close","Closed session"),"active":("Provisoire","Provisional")}.get(state,("État inconnu","Unknown state"))[0 if fr else 1]
+        self.dash_text(l,y,status+f" • v{version}",9,self.MUTED,width=width);y+=20
+        category=getattr(self,"history_mvp_category","MVP")
+        if category not in ("MVP","TANK","DPS","HEAL"):category="MVP"
+        cell=(width-12)/4
+        for i,k in enumerate(("MVP","TANK","DPS","HEAL")):
+            x=l+i*(cell+4);self.history_dash_button("history_mvp_category",k,x,y,x+cell,y+bh,k,10 if small else 12,selected=k==category)
+        y+=bh+12
+        metric=model.get("metrics",{}).get(category)
+        metric_label={"score":"Score MVP","single":"Coups monocibles" if fr else "Single-target hits","dps":"DPS","hps":"HPS bruts" if fr else "Raw HPS","ehps":"eHPS"}.get(metric,"N/D")
+        self.dash_text(l,y,metric_label,10,self.GOLD,True,width=width);y+=14
+        self.dash_text(l,y,("~ Partiel • pas une note absolue" if fr else "~ Partial • not an absolute grade") if category=="MVP" else ("Tous les joueurs observés" if fr else "All observed players"),9,self.MUTED,width=width);y+=13
+        rows=model["tables"].get(category,[])
+        if not rows:self.dash_text(l,y,"Aucun classement disponible" if fr else "No ranking available",10,self.MUTED,width=width);return
+        rh=44 if small else 52;step=rh+4;bottom=h-30;cap=max(1,int((bottom-y)//step));self.history_offset=max(0,min(self.history_offset,max(0,len(rows)-cap)))
+        for i,v in enumerate(rows[self.history_offset:self.history_offset+cap]):
+            yy=y+i*step;self.surface(l,yy,r,yy+rh,CARD,radius=6)
+            value=v.get("value");value="N/D" if value is None else ("~" if v.get("partial") else "")+f"{value:,.1f}"
+            rank=v.get("rank");name=self.actor_label(v.get("name",""),None)
+            self.dash_text(l+6,yy+13,(f"#{rank}" if rank is not None else "—")+"  "+name,10 if small else 13,self.TEXT,True,width=max(30,width-105))
+            self.dash_text(r-7,yy+13,value,11 if small else 15,self.GOLD,True,"e")
+            sub=str(v.get("job") or "?")+" • "+str(v.get("role") or "?")
+            if v.get("deaths") is not None: sub+=f" • {v['deaths']:.0f} K.O."
+            if category=="MVP" and v.get("coverage") is not None:sub+=f" • {v['coverage']:.0%}"
+            self.dash_text(l+6,yy+30,sub,9 if small else 11,self.MUTED,width=width-12)
+        self.draw_scrollbar("history_offset",w-6,y,bottom,len(rows),cap)
 
     def draw_raid_report(self,report,compact):
         w=self.W;h=self.H-self.footer_extra();small=compact or w<390

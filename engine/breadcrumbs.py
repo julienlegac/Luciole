@@ -69,7 +69,8 @@ class BreadcrumbUI:
                     trail.append((t("coach_stats_button"),None))
             else:
                 trail.append((title,"history_battle"))
-                if getattr(self,"raid_report_open",False):trail.append((t("crumb_raid_report"),None))
+                if getattr(self,"history_mvp_open",False):trail.append(("MVP",None))
+                elif getattr(self,"raid_report_open",False):trail.append((t("crumb_raid_report"),None))
                 elif self.history_actor is not None:
                     v=next((x for x in (data or {}).get("actors",[]) if x["id"]==self.history_actor),None)
                     trail.append((self.actor_label(v["name"],v.get("npc_id")) if v else t("crumb_player"),None))
@@ -108,7 +109,7 @@ class BreadcrumbUI:
             elif action=="farm_recipe":
                 self.farm_tool=None
         elif action in ("history_root","history_coach","history_battle","history_report"):
-            self.history_offset=0;self.coach_choose=False;self.raid_report_open=False
+            self.history_offset=0;self.coach_choose=False;self.raid_report_open=False;self.history_mvp_open=False
             if action=="history_report":
                 self.coach_report=True
             elif action=="history_battle":
