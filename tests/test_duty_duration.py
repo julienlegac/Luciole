@@ -45,6 +45,41 @@ class DutyDurationTests(unittest.TestCase):
         self.assertIn("Duty: 00:50 (ongoing)",[c.args[2] for c in o.dash_text.call_args_list]);self.assertEqual(o.draw_wait_panel.call_args.args[1],85)
         o.reader.status="unavailable";o.dash_text.reset_mock();O.draw_wait(o,66);o.dash_text.assert_not_called()
 
+    def test_history_instance_header_real_tk_bounds(self):
+        import tkinter as tk
+        from engine.professions_dashboard import ProfessionsDashboard
+        try:root=tk.Tk();root.withdraw()
+        except tk.TclError:self.skipTest("No Tk display")
+        try:
+            for w,h in ((286,350),(390,500),(620,500),(680,500),(1172,900),(1880,980)):
+                for lang in ("fr","en"):
+                    for duration in (None,{"seconds":59999,"entry_observed":False,"end":"interrupted","complete":False},{"seconds":7200,"complete":True}):
+                        o=test_history_dashboard.HistoryDashboardTests().fixture(w,h,w<390);o.root=root;o.canvas=tk.Canvas(root,width=w,height=h);o.language=lang;o.history_id=1
+                        for fn in ("dash_text","dash_font","dash_fit"):
+                            setattr(o,fn,getattr(ProfessionsDashboard,fn).__get__(o))
+                        data=o.reader.history.get.return_value;data["zone"]="Long name of a duty with many words / Donjon très long au nom très long";data["comparison"]={"duty":38};data["duty_duration"]=duration
+                        o.draw_history_dashboard(w<390);root.update_idletasks()
+                        label=duty_duration_label(duration,lang);match=[i for i in o.canvas.find_all() if o.canvas.type(i)=="text" and o.canvas.itemcget(i,"text")==label];self.assertEqual(len(match),1,(w,lang,label))
+                        bounds=o.canvas.bbox(match[0]);self.assertGreaterEqual(bounds[0],0);self.assertLessEqual(bounds[2],w)
+                        buttons=[b for b in o.history_boxes if b[0] in ("performance","timeline","raid_report","history_mvp")];self.assertEqual(len(buttons),4)
+                        for b in buttons:self.assertLess(bounds[3]+3,b[3],(w,lang,b,bounds))
+                        # All four buttons have mutually exclusive hitboxes and actual rendered text inside them.
+                        for j,b in enumerate(buttons):
+                            self.assertTrue(0<=b[2]<b[4]<=w and b[3]<b[5]<h)
+                            if j:self.assertLess(buttons[j-1][4],b[2])
+                            texts=[i for i in o.canvas.find_all() if o.canvas.type(i)=="text" and b[2]<o.canvas.coords(i)[0]<b[4] and b[3]<o.canvas.coords(i)[1]<b[5]]
+                            self.assertEqual(len(texts),1)
+                            bb=o.canvas.bbox(texts[0]);self.assertTrue(b[2]<=bb[0] and bb[2]<=b[4] and b[3]<=bb[1] and bb[3]<=b[5],(w,lang,b,bb))
+                        # Exercise the actual overlay click dispatcher at the center of each hitbox.
+                        o.edit=True;o.recipe_editing=False;o.minimized=False;o.window_boxes=[];o.settings_open=False;o.main_tab_boxes=[];o.role_tab_boxes=[];o.global_sort_boxes=[];o.history_open=True;o.bar_at=lambda *_:None;o.moogle_click=Mock();o.draw=Mock()
+                        flags={"performance":"history_performance","timeline":"history_timeline","raid_report":"raid_report_open","history_mvp":"history_mvp_open"}
+                        for b in buttons:
+                            for f in flags.values():setattr(o,f,False)
+                            APP["Overlay"].mouse_down(o,SimpleNamespace(x=(b[2]+b[4])/2,y=(b[3]+b[5])/2))
+                            self.assertTrue(getattr(o,flags[b[0]]),(w,lang,b[0]))
+                        o.canvas.destroy()
+        finally:root.destroy()
+
     def test_history_render_both_times(self):
         for w,h in ((286,350),(620,500),(1172,900)):
             o=test_history_dashboard.HistoryDashboardTests().fixture(w,h,w<390);o.history_id=1;d=o.reader.history.get.return_value;d["comparison"]={"duty":38};d["duty_duration"]={"seconds":610,"entry_observed":True,"end":"victory","complete":True}

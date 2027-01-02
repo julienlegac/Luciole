@@ -229,8 +229,10 @@ class HistoryDashboard:
         note=zone if small else self.t("history_note")+" · "+self.t("history_count",n=len(rows))
         note_y=title_y+22 if small else title_y+39
         if duty_label:
-            self.dash_text(r,note_y,duty_label,10 if small else 13,self.GOLD,True,"e")
-            note_y+=18
+            # Standalone status row: action buttons are vertically centered on
+            # the following row, so their top edge must clear the text bbox.
+            self.dash_text(r,note_y,duty_label,10 if small else 13,self.GOLD,True,"e",width=width-4)
+            note_y+=28 if small else 36
         # Four equally visible detail actions at small widths; wide windows keep
         # the context label alongside them when space permits.
         action_w=84 if small else 132
