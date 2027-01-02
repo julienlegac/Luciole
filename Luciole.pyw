@@ -166,7 +166,7 @@ def mvp_ranking(ranks,limit=4):
     return ordered if limit is None else ordered[:limit]
 def heal_values(s,duration):
     if s["heal"]<=0:return None,None
-    if s["heal_checked"]!=s["heal"]:return None,None
+    if s["heal_checked"]!=s["heal"] or not 0<=s["effective_heal"]<=s["heal_checked"]:return None,None
     return s["effective_heal"]/duration,100*(s["heal"]-s["effective_heal"])/s["heal"]
 def heal_sample(s):
     """Confirmed portion only, never extrapolate it into total effective HPS."""
@@ -1385,7 +1385,7 @@ class Reader:
                 expected=min(before.maxhp,before.hp+heal.amount) if before else None
                 valid=ss is self.current and 0<=e.t-heal.t<=2000 and (before is None or maximum==before.maxhp)
                 useful=None
-                if valid and e.sequence==heal.sequence:
+                if valid and heal.sequence and e.sequence==heal.sequence:
                     if before is not None and e.hp==expected:
                         useful=e.hp-before.hp
                     elif before is None and e.maxhp and heal.amount<=e.hp<e.maxhp:
@@ -1401,7 +1401,12 @@ class Reader:
                     self.pending_heals.pop(e.actor,None)
                 elif not (valid and e.sequence is None and before is not None and e.hp in (before.hp,expected)):
                     self.pending_heals.pop(e.actor,None)
-            self.hp_dirty.discard(e.actor)
+            # A delayed result for another action does not establish a fresh
+            # before-HP for the next heal. Sequence zero is not a correlation.
+            latest=self.last_hp_effect.get(e.actor)
+            if latest and (e.t<latest[0] or (e.sequence is not None and (not e.sequence or e.sequence!=latest[1]))):
+                self.hp_dirty.add(e.actor)
+            else:self.hp_dirty.discard(e.actor)
         if isinstance(e,LAB.Death):
             self.pending_heals.pop(e.actor,None);self.hp_dirty.add(e.actor);self.last_hp_effect.pop(e.actor,None);self.defense_snapshots.pop(e.actor,None)
         # Any competing effect invalidates attribution; don't guess a prior HP.
@@ -1746,7 +1751,8 @@ def load_locales():
 LOCALE_META,LOCALE_CATALOGS=load_locales()
 # New optional strings fall back to English in the existing translated catalogs.
 I18N.update({
-    "stat_oh_sample":("v\u00e9rifi\u00e9s","checked","gepr\u00fcft","\u78ba\u8a8d\u6e08\u307f"),
+    "stat_oh_sample":("des soins v\u00e9rifi\u00e9s","of healing checked","der Heilung gepr\u00fcft","\u56de\u5fa9\u78ba\u8a8d\u6e08\u307f"),
+    "stat_oh_partial":("Partiel","Partial","Teilweise","\u4e00\u90e8"),
     "luciole_update_current":("\u00c0 jour","Up to date","Aktuell","\u6700\u65b0"),
     "luciole_update_newer":("Relancer Luciole.exe pour la mise \u00e0 jour","Reopen Luciole.exe to update","Luciole.exe zum Update neu starten","Luciole.exe\u3092\u518d\u8d77\u52d5\u3057\u3066\u66f4\u65b0"),
     "personal_title":("BILAN PERSONNEL","PERSONAL REVIEW","PERSÖNLICHE AUSWERTUNG","個人レポート"),
@@ -3157,7 +3163,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
     def overheal_label(self,v):
         if v.get("overheal") is not None:return f"Overheal {v['overheal']:.0f}%"
         if v.get("overheal_sample") is not None:
-            return f"Overheal ~{v['overheal_sample']:.0f}% ({v['heal_coverage']:.0f}% {self.t('stat_oh_sample')})"
+            return f"OH {self.t('stat_oh_partial')} : {v['overheal_sample']:.0f}% ({v['heal_coverage']:.0f}% {self.t('stat_oh_sample')})"
         return self.t("stat_oh_unknown")
     def role_primary(self,r,v,heal_key="hps"):
         if r=="DPS":return f"{self.brief_stat(v['dps'])} DPS"
@@ -4359,7 +4365,7 @@ class Overlay(FarmToolsUI, PlannerDashboard, CoachDashboard, HistoryDashboard, L
     def history_metric(self,v,k):
         val=v.get(k)
         if k=="overheal" and val is None and v.get("overheal_sample") is not None:
-            return f"~{v['overheal_sample']:.1f}% ({v['heal_coverage']:.0f}% {self.t('stat_oh_sample')})"
+            return f"{self.t('stat_oh_partial')} {v['overheal_sample']:.1f}% ({v['heal_coverage']:.0f}% {self.t('stat_oh_sample')})"
         if val is None:return self.t("unavailable")
         if k=="type":return self.t("history_"+val)
         if k=="job":return str(val)

@@ -606,6 +606,29 @@ class OfflineTests(unittest.TestCase):
             self.assertIsNone(actor["ehps"])
         finally:reader.history.close()
 
+    def test_zero_sequence_and_delayed_result_are_not_heal_confirmation(self):
+        reader=APP["Reader"](offline=True)
+        a,b,npc=0x10000001,0x10000002,0x40000001
+        try:
+            reader.feed(LAB.Identity(100000,a,"Fixture healer",24,True))
+            reader.feed(LAB.Identity(100000,b,"Fixture tank",32))
+            reader.feed(LAB.Effect(100000,b,npc,7,1,"damage",200))
+            reader.feed(LAB.State(101000,b,700,1000,None,None))
+            reader.feed(LAB.Effect(101100,a,b,123,0,"heal",500))
+            reader.feed(LAB.State(101200,b,1000,1000,None,None,sequence=0))
+            self.assertIsNone(reader.current.ranked()["HEAL"][0]["overheal"])
+            # A different, delayed result must not become the before-HP of the next heal.
+            reader.feed(LAB.Effect(101300,npc,b,7,9,"damage",300))
+            reader.feed(LAB.State(101400,b,700,1000,None,None,sequence=8))
+            reader.feed(LAB.Effect(101500,a,b,123,10,"heal",500))
+            reader.feed(LAB.State(101600,b,1000,1000,None,None,sequence=10))
+            r=reader.current.ranked()["HEAL"][0]
+            self.assertIsNone(r["overheal"]);self.assertIsNone(r["overheal_sample"]);self.assertIsNone(r["heal_coverage"])
+            reader.history.save(reader.current)
+            v=next(x for x in reader.history.get(reader.current.history_id)["actors"] if x["id"]==LAB.actor_id(a))
+            self.assertIsNone(v["overheal"]);self.assertEqual(v["heal"],1000)
+        finally:reader.history.close()
+
     def test_matched_full_result_below_cap_without_prior_snapshot(self):
         reader=APP["Reader"](offline=True)
         a,b,npc=0x10000001,0x10000002,0x40000001

@@ -13,7 +13,7 @@ class PlayerReviewTests(unittest.TestCase):
         self.assertTrue(any("25 HPS" in x for x in good));self.assertTrue(any("75%" in x for x in review))
         a.update(ehps=None,overheal=None,overheal_sample=99,heal_coverage=20)
         good,review,limits=review_player(a,{},"en")
-        self.assertFalse(any("99" in x for x in review));self.assertTrue(any("partial" in x for x in limits))
+        self.assertFalse(any("99" in x for x in review));self.assertTrue(any("19.8–99.8%" in x and "20% verified" in x for x in limits))
         a=dict(type="player",job="DRK",guard_checked=4,guard_observed=2,deaths=1,taken=10000)
         good,review,limits=review_player(a,{},"fr")
         self.assertTrue(any("2/4" in x for x in good)); self.assertTrue(any("2/4" in x for x in review));self.assertTrue(any("K.O." in x for x in review))

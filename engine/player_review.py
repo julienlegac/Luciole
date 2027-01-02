@@ -34,8 +34,13 @@ def review_player(actor, battle, lang="en"):
         if over is not None and over<=100 and exact is not None and raw is not None and raw>0 and (coverage is None or coverage==100):
             if over>=OVERHEAL_REVIEW_PCT: review.append(t(f"Overheal vérifié : {fmt(over)} % (seuil descriptif ≥ 50 %). Revoir les soins excédentaires selon la phase.",f"Verified overheal: {fmt(over)}% (descriptive threshold ≥ 50%). Review excess healing in context."))
             else: good.append(t(f"Soins excédentaires vérifiés : {fmt(over)} % (moins de la moitié).",f"Verified overheal: {fmt(over)}% (less than half)."))
-        else: limits.append(t("Overheal incomplet ou indisponible : aucune extrapolation.","Overheal partial or unavailable: no extrapolation."))
-        limits.append(t("Les boucliers et besoins du groupe ne sont pas entièrement mesurés.","Shields and group healing needs are not fully measured."))
+        else:
+            sample=val("overheal_sample")
+            if sample is not None and 0<=sample<=100 and coverage is not None and 0<coverage<100:
+                low=sample*coverage/100;high=low+100-coverage
+                limits.append(t(f"Overheal : {fmt(sample)} % sur {fmt(coverage)} % du montant direct vérifié. Total possible : {low:.1f}–{high:.1f} % ; pas d'estimation unique.",f"Overheal: {fmt(sample)}% of the {fmt(coverage)}% verified direct-heal amount. Possible total: {low:.1f}–{high:.1f}%; no single estimate."))
+            else: limits.append(t("Overheal incomplet ou indisponible : aucune extrapolation.","Overheal partial or unavailable: no extrapolation."))
+        limits.append(t("Les soins périodiques et l’absorption des boucliers ne sont pas attribués aux soins directs ; besoins du groupe non établis.","Periodic healing and shield absorption are not attributed to direct healing; group needs are unconfirmed."))
     if role=="TANK":
         observed,checked=val("guard_observed"),val("guard_checked")
         if checked is not None and checked>0 and observed is not None and 0<observed<=checked:
@@ -50,5 +55,6 @@ def review_player(actor, battle, lang="en"):
     if actor.get("id") is not None and actor.get("id")==battle.get("local_id") and isinstance(meta,dict) and not meta.get("mixed"):
         level=metric(meta.get("level"))
         if level is not None and level>0: limits.append(t(f"Niveau personnel observé : {fmt(level)} (synchro non déduite).",f"Observed personal level: {fmt(level)} (sync not inferred)."))
+    limits.append(t("Historique : effets enregistrés sur la session ; le combat en direct filtre les fenêtres hostiles.","History: recorded session effects; live combat filters hostile windows."))
     limits.append(t("Pas de comparaison de niveau, d'équipement, de mécanique ou de temps mort sans données fiables.","No level, gear, mechanic or downtime comparison without reliable data."))
     return good, review, limits
