@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.5
+
+- History > Performance trend: compare up to 20 recorded fights through the selected fight in a confirmed matching duty, character, job, observed level and outcome context. Explicit sync confirmation is recognized in Auto; manual synced/unsynced annotations are available. Gear and actual sync level are not inferred. / Historique > Évolution : jusqu’à 20 combats comparables de même instance, personnage, job, niveau observé et issue. Auto reconnaît une confirmation explicite de synchro ; annotations manuelles synchronisé/désynchronisé. Aucun équipement ou niveau réel de synchro déduit.
+- Shareable combat report: preview and export standalone local HTML, anonymized by default; opt in to real names, print to PDF from the browser. No automatic sharing. / Rapport de combat partageable : aperçu et export HTML autonome local, anonymisé par défaut ; noms réels sur choix explicite, impression en PDF depuis le navigateur. Aucun partage automatique.
+- Individual player review: measured strengths, areas to review and data limitations, with role-specific observations; no arbitrary skill grade or inferred responsibility. / Bilan individuel : points forts mesurés, axes à revoir et limites, selon le rôle ; aucune note arbitraire ni responsabilité déduite.
+- Improve direct-heal confirmation: reject unknown or conflicting action-result sequences, label partial coverage and show possible direct-overheal bounds. Periodic healing and shield absorption are not attributed; old summaries remain unchanged. / Confirmation des soins directs renforcée : séquences inconnues ou contradictoires rejetées, couverture partielle et fourchette d’overheal direct. Soins périodiques et absorption non attribués ; anciens résumés inchangés.
+- Persist live MVP, Tank, DPS and Heal rankings in fight history with calculation version and coverage. Whole-duty snapshots cover the instance, not individual phases. Legacy summaries are explicitly recalculated where sufficient data exists, otherwise unavailable. / Classements live MVP, Tank, DPS et Heal conservés dans l’historique, avec version et couverture. Instantanés d’instance entière, pas de phases isolées. Anciens résumés recalculés uniquement si les données suffisent, sinon indisponibles.
+
 ## 2.0.4
 
 - Generate native FFXIV crafting macros in FR/EN/DE/JA, with up to 20 lines per block; numbered tabs, explicit order, separate copying and copied-block feedback. Copy and run every required block manually. / Macros natives FFXIV en FR/EN/DE/JA, jusqu'à 20 lignes par bloc ; onglets numérotés, ordre explicite et copie distincte avec confirmation. Copier et exécuter manuellement tous les blocs nécessaires.
